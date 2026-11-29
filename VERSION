@@ -1,4 +1,10 @@
-3.32
+3.33
+«Migliora impostazioni» più efficace: ora fa una terza ricerca con impostazioni in più, che prima non provava:
+Stop Loss più largo del segnale, margine del pareggio, trailing stop, solo BUY / solo SELL e Take Profit anticipato.
+Le tiene solo se migliorano anche sui mesi mai usati per sceglierle (niente risultati «fortunati»).
+Il Radar ora simula anche il trailing stop, come la copia vera.
+Nuove voci in Impostazioni → Trading e nel ⚙ di ogni canale: «Stop Loss più largo di», «Take Profit anticipato di»,
+«Direzione» e «Trailing stop». Le analisi già fatte restano valide.
 L'assistente su Telegram ora conosce il Radar: «cosa dice il radar?», «quanto avrei guadagnato con Segnali Pro?»,
 «impostazioni consigliate» (risultati di Migliora impostazioni), anche per periodo («il radar di novembre»).
 Capisce anche: «dove trovo…?» e «come faccio a…?» nell'app, «il programma è sicuro?», «quando arriva il prossimo segnale?»,

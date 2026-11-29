@@ -179,7 +179,7 @@ def main():
     check(set(res["series"]) == {"attuali"} | set(res["picks"]) and all(len(v) > 30 for v in res["series"].values()),
           "curve per il grafico")
 
-    check(any(c.get("sl_adjust_points") == 300 or c.get("trailing_points") == 800 for c, _m in r.rows),
+    check(any(c.get("sl_adjust_points") == 300 or c.get("trailing_points") == 800 for c in (row["cfg"] for row in r.rows)),
           "terza ricerca fatta: provate anche le impostazioni in più")
     # ---- terza ricerca: impostazioni in più (Stop Loss più largo, pareggio, trailing, direzione, TP anticipato)
     fake = [(dict(c, be_after_points=b), {"tot": 100 - i * 10 - b, "weeks": [5, 5, 5, 5, 5, 5]})
@@ -212,6 +212,10 @@ def main():
     check(("Stop Loss più largo di", "no (come il segnale)", "300 punti") in ch and
           ("Trailing stop", "spento", "a 800 punti") in ch and any(c[2] == "solo SELL" for c in ch),
           "le impostazioni in più spiegate nelle differenze", ch)
+    part = {k: v for k, v in cur0.items() if k not in ("direction_filter", "be_offset_points", "trailing_points")}
+    ch = optimizer.changes(dict(cur0, trailing_points=None), dict(part, sl_adjust_points=300, trailing_points=0))
+    check(ch == [("Stop Loss più largo di", "no (come il segnale)", "300 punti")] and not any("None" in str(c) for c in ch),
+          "differenze: le voci non toccate dalla proposta non compaiono (niente «None»)", ch)
 
     # ---- se nessuna combinazione è migliore delle attuali, nessuna proposta
     rows = optimizer.evaluate([({"a": 1}, res["current"]["m"])])

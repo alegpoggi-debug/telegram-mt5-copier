@@ -83,7 +83,7 @@ def describe_value(key, value, s=None) -> str:
     if key in ("sl_adjust_points", "tp_adjust_points"):
         return "no (come il segnale)" if not value else f"{value} punti"
     if key == "be_offset_points":
-        return f"{value} punti" + (" (pareggio esatto)" if not value else "")
+        return f"{value or 0} punti" + (" (pareggio esatto)" if not value else "")
     if key == "trailing_points":
         return "spento" if not value else f"a {value} punti"
     if key == "direction_filter":
@@ -98,6 +98,8 @@ def describe_value(key, value, s=None) -> str:
 def changes(current: dict, proposal: dict) -> list[tuple[str, str, str]]:
     """Solo le impostazioni che cambiano: (nome, adesso, proposta)."""
     out = []
+    # una voce che la proposta non tocca resta com'è adesso (la simulazione usa le impostazioni attuali)
+    proposal = {**{k: current.get(k) for k in KEYS}, **proposal}
     for k in KEYS:
         if k == "tp_index" and proposal.get("multi_tp_mode") != "index":
             continue
@@ -111,7 +113,9 @@ def changes(current: dict, proposal: dict) -> list[tuple[str, str, str]]:
                 old = "non usato"
             if k in ("be_on_tp1", "lot_split") and current.get("multi_tp_mode") != "split":
                 old = "non usato"
-            out.append((LABELS[k], old, describe_value(k, proposal.get(k), proposal)))
+            new = describe_value(k, proposal.get(k), proposal)
+            if new != old:
+                out.append((LABELS[k], old, new))
     return out
 
 
