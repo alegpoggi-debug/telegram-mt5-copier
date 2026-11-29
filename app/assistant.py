@@ -57,11 +57,15 @@ HELP = ("Scrivimi come scriveresti a una persona, anche con errori o abbreviazio
         "📡 <b>Canali e segnali</b>: «quale canale rende di più?», «ultimo segnale», «perché non ha copiato?», "
         "«aggiornami»\n"
         "💰 <b>Conto e mercato</b>: «quanto ho sul conto?», «prezzo dell'oro», «il mercato è aperto?»\n"
+        "📡 <b>Radar</b>: «cosa dice il radar?», «quanto avrei fatto con Segnali Pro?», «impostazioni consigliate»\n"
         "📖 <b>Spiegazioni</b>: «cos'è lo spread?», «cosa vuol dire pareggio?», «come funziona il Radar?»\n"
+        "🧭 <b>L'app</b>: «dove trovo il radar?», «come aggiungo un canale?», «il programma è sicuro?»\n"
+        "🔔 <b>Notifiche</b>: «riepilogo alle 21», «non mandarmi le notifiche delle chiusure»\n"
         "⚙️ <b>Programma</b>: «tutto ok?», «che lotto uso?», «che versione sei?»\n"
         "🛠 <b>Azioni</b>: «chiudi tutto», «chiudi metà oro», «metti a pareggio», «pausa», «riprendi» "
         "(chiedo sempre conferma)\n\n"
-        "Se non sono sicuro di aver capito ti chiedo «Intendevi…?»: dalla tua risposta imparo.")
+        "Se non sono sicuro di aver capito ti chiedo «Intendevi…?»: dalla tua risposta imparo. Puoi anche dirmi "
+        "«ripeti», «non ho capito» o chiedermi «cosa non hai capito?».")
 
 JOKES = [
     "Perché il trader non gioca a nascondino? Perché ogni volta che si nasconde… lo Stop Loss lo trova 😅",
@@ -143,17 +147,27 @@ class Assistant:
         self.started = time.time()
         self.suggested: dict[str, tuple] = {}   # «Intendevi…?» in attesa di risposta
         self.user_name = None
-        self.learned = self._load_memory()
+        self.last_answer = None
+        self.learned, self.missed = self._load_memory()
         self.semantic = Semantic(list(_example_pairs()) + [(i, t) for i, t in self.learned])
 
     # ------------------------------------------------------------ memoria (frasi imparate)
     @staticmethod
-    def _load_memory() -> list:
+    def _load_memory() -> tuple[list, list]:
         try:
             data = json.loads(MEMORY.read_text(encoding="utf-8"))
-            return [(str(i), str(t)) for i, t in data.get("learned", []) if i in LABELS or i == "negated"]
+            learned = [(str(i), str(t)) for i, t in data.get("learned", []) if i in LABELS or i == "negated"]
+            missed = [(float(ts), str(q)) for ts, q in data.get("missed", [])]
+            return learned, missed
         except (OSError, ValueError, TypeError, AttributeError):
-            return []
+            return [], []
+
+    def _save_memory(self):
+        try:
+            MEMORY.write_text(json.dumps({"learned": self.learned, "missed": self.missed}, ensure_ascii=False, indent=1),
+                              encoding="utf-8")
+        except OSError as e:
+            log.warning("memoria dell'assistente: %s", e)
 
     def learn(self, text: str, intent: str):
         """Ricorda che questa frase vuol dire questa richiesta (resta salvato anche dopo il riavvio)."""
@@ -162,10 +176,8 @@ class Assistant:
             return
         self.learned = [(i, t) for i, t in self.learned if clean(t) != key][-299:] + [(intent, text)]
         self.semantic = Semantic(list(_example_pairs()) + list(self.learned))
-        try:
-            MEMORY.write_text(json.dumps({"learned": self.learned}, ensure_ascii=False, indent=1), encoding="utf-8")
-        except OSError as e:
-            log.warning("memoria dell'assistente: %s", e)
+        self.missed = [(ts, q) for ts, q in self.missed if clean(q) != key]      # ora la so
+        self._save_memory()
 
     def _channel_names(self) -> list[str]:
         """Tutti i canali che conosco: copiati, osservati dal Radar e quelli dei segnali ricevuti."""
@@ -264,6 +276,8 @@ class Assistant:
             return {}
 
     async def say(self, text: str, markup: dict | None = None) -> dict:
+        if len(text) > 40 and not text.startswith(("❓", "🤔")):
+            self.last_answer = (text[2:] if text.startswith("🔁 ") else text, markup)
         s = self.engine.settings.get()
         data = {"chat_id": s["notify_chat_id"], "text": text[:4000], "parse_mode": "HTML",
                 "disable_web_page_preview": "true"}
@@ -411,9 +425,11 @@ class Assistant:
             return
         a = analyze(text, names, self.semantic)
         intent = a["intent"]
-        if intent == "unknown" and a["suggest"]:
-            await self.ask_meaning(text, a["suggest"])
-            return
+        if intent == "unknown":
+            self._record_missed(text)                     # «cosa non hai capito?» le mostra
+            if a["suggest"]:
+                await self.ask_meaning(text, a["suggest"])
+                return
         await self._answer(intent, text, ctx)
 
     async def _answer(self, intent: str, text: str, ctx: dict | None = None):
@@ -589,13 +605,18 @@ class Assistant:
 
     async def do_howto(self, text):
         t = clean(text)
-        # «come faccio a vedere quanto ho guadagnato?» → rispondo direttamente alla domanda
+        # «come faccio a vedere/sapere quanto ho guadagnato?» → rispondo direttamente alla domanda
         rest = re.sub(r"^.*?\b(come (si|faccio|posso|devo)|cosa devo fare per|in che modo|spiegami come)\b( a| ad)?\s*",
                       "", t)
-        inner = understand(rest) if rest else "unknown"
-        if inner not in ("unknown", "howto", "help") and inner not in DANGER and inner not in CHAT:
-            await self._answer(inner, rest, self.ctx)
-            return
+        if re.match(r"(vedere|sapere|capire|controllare|conoscere|leggere|guardare|trovare|vedo|so)\b", rest):
+            inner = understand(re.sub(r"^\w+\s*", "", rest))
+            if inner not in ("unknown", "howto", "help", "navigation") and inner not in DANGER and inner not in CHAT:
+                await self._answer(inner, re.sub(r"^\w+\s*", "", rest), self.ctx)
+                return
+        for pat, how in self.HOWTO:
+            if _has(t, pat):
+                await self.say("💡 " + how)
+                return
         if _has(t, r"chiud"):
             msg = ("Per chiudere scrivimi «chiudi tutto», «chiudi l'oro», «chiudi metà» oppure premi ✖️ sotto "
                    "un'operazione (scrivi «aperte» per vederle). Ti chiedo sempre conferma.")
@@ -611,6 +632,10 @@ class Assistant:
         elif _has(t, r"canal"):
             msg = "I canali da copiare si scelgono nell'app: Impostazioni → Telegram. Qui posso dirti quali copio e come rendono."
         else:
+            for pat, where in self.NAV:
+                if _has(t, pat):
+                    await self.say("💡 " + where)
+                    return
             msg = HELP
         await self.say("💡 " + msg)
 
@@ -655,7 +680,7 @@ class Assistant:
             lines.append("\n" + _pick("Tutto a posto 👌", "Tutto regolare, sto lavorando 💪", "Va tutto bene ✅"))
         await self.say("\n".join(lines))
 
-    async def do_account(self, _text):
+    async def do_account(self, _text=""):
         why = self._mt5()
         if why:
             await self.say(why)
@@ -673,34 +698,62 @@ class Assistant:
             lines.append(f"Oggi: <b>{money(st['today_pl'], ccy)}</b>")
         lines.append(f"Operazioni aperte: {len(st['positions'])}"
                      + (f" · in corso {money(floating, ccy)}" if st["positions"] else ""))
+        if acc.get("server"):
+            lines.append(f"Server del broker: {html.escape(str(acc['server']))}")
+        if _has(clean(_text), r"\b(leva|leverage)\b"):
+            lines.append("La leva non mi arriva da MetaTrader: la vedi nell'app MetaTrader, nelle informazioni del conto.")
         await self.say("\n".join(lines))
 
-    async def do_settings(self, _text):
-        s = self.engine.settings.get()
+    async def do_settings(self, text):
+        from .settings import CHANNEL_KEYS
+        eng = self.engine
+        general = eng.settings.get()
+        s = general
+        title = "⚙️ <b>Impostazioni generali</b>"
+        custom = []
+        named = find_channels(text, self._channel_names())
+        if named:
+            ids = [cid for cid, n in eng.channels.items() if n == named[0]] + \
+                  [c.get("id") for c in general.get("radar_channels", []) if c.get("name") == named[0]]
+            over = (general.get("channel_overrides") or {}).get(str(ids[0]), {}) if ids else {}
+            s = dict(general, **{k: v for k, v in over.items() if k in CHANNEL_KEYS})
+            custom = [k for k in over if k in CHANNEL_KEYS]
+            title = f"⚙️ <b>Impostazioni di {html.escape(named[0])}</b>" + (
+                " (personalizzate ⚙)" if custom else " (usa quelle generali)")
         ccy = self._ccy()
         lot = {"fixed": f"lotto fisso <b>{num(s['fixed_lot'])}</b> per posizione",
                "risk_percent": f"rischio <b>{num(s['risk_percent'], 1)}%</b> del saldo per segnale",
                "risk_money": f"rischio <b>{num(s['risk_money'])} {ccy}</b> per segnale"}.get(s["lot_mode"], s["lot_mode"])
         tp = {"split": "una posizione per ogni TP", "first": "solo il primo TP", "last": "solo l'ultimo TP",
               "index": f"solo il TP n° {s.get('tp_index', 1)}"}.get(s["multi_tp_mode"], s["multi_tp_mode"])
-        lines = ["⚙️ <b>Impostazioni generali</b>",
+        lines = [title,
                  ("🧪 Modalità prova (non apre ordini)" if s["dry_run"] else "💼 Modalità reale")
                  + (" · ⏸ in pausa" if s["paused"] else ""),
                  f"Lotto: {lot}",
                  f"Lotto massimo per operazione: {num(s['max_lot_per_trade'])}",
                  f"Operazioni aperte al massimo: {s['max_open_trades']} (per strumento: {s['max_trades_per_symbol']})",
-                 f"Segnali con più TP: {tp}"]
+                 f"Segnali con più TP: {tp}",
+                 "Aspetta il prezzo del segnale: " + (f"sì, fino a {s['zone_wait_seconds']} secondi"
+                                                      if s.get("zone_wait") else "no")]
         if s.get("min_sl_distance_pips"):
             lines.append(f"Distanza minima dallo Stop Loss: {s['min_sl_distance_pips']} pips")
-        if s.get("zone_wait"):
-            lines.append(f"Aspetta il prezzo del segnale: sì, fino a {s['zone_wait_seconds']} secondi")
         if s.get("daily_loss_limit"):
             lines.append(f"Stop alla perdita giornaliera: {num(s['daily_loss_limit'])} {ccy}")
         if s.get("daily_profit_target"):
             lines.append(f"Obiettivo giornaliero: {num(s['daily_profit_target'])} {ccy}")
-        if s.get("channel_overrides"):
-            lines.append(f"Canali con impostazioni personalizzate: {len(s['channel_overrides'])}")
-        lines.append("\nSi cambiano dall'app sul Mac: Impostazioni → Trading (o ⚙ accanto a un canale).")
+        if custom:
+            from .optimizer import LABELS as OPT_LABELS
+            lines.append("Personalizzate per questo canale: " + ", ".join(
+                html.escape(OPT_LABELS.get(k, k.replace("_", " "))) for k in custom))
+        elif not named and general.get("channel_overrides"):
+            lines.append(f"Canali con impostazioni personalizzate: {len(general['channel_overrides'])}")
+        if not named:
+            lines.append("🔔 Notifiche: aperture " + ("✅" if general.get("notify_open", True) else "❌")
+                         + " · chiusure " + ("✅" if general.get("notify_close", True) else "❌")
+                         + " · riepilogo " + (f"alle {general.get('notify_summary_time', '22:00')} ✅"
+                                              if general.get("notify_summary", True) else "❌"))
+        lines.append("\nSi cambiano dall'app sul Mac: Impostazioni → Trading (o ⚙ accanto a un canale). Le notifiche "
+                     "anche da qui («riepilogo alle 21»).")
         await self.say("\n".join(lines))
 
     async def do_channels(self, _text):
@@ -817,6 +870,16 @@ class Assistant:
             return "be" if close_to_entry else "sl"
         return "other"
 
+    def _pips(self, c: dict) -> float:
+        """Pips di un'operazione chiusa (1 pip = 10 punti, come nel resto del programma)."""
+        info = ((self.engine.state or {}).get("symbols") or {}).get(c["symbol"]) or {}
+        pt = info.get("point")
+        if not pt:
+            up, p0 = c["symbol"].upper(), abs(c["entry_price"])
+            pt = 0.001 if "JPY" in up else (0.01 if p0 >= 500 else (0.001 if p0 >= 20 else 0.00001))
+        move = (c["exit_price"] - c["entry_price"]) * (1 if c["side"] == "BUY" else -1)
+        return move / (10 * pt)
+
     @staticmethod
     def _stats(sel: list) -> dict:
         tot = sum(c["profit"] for c in sel)
@@ -882,6 +945,8 @@ class Assistant:
                 if parts:
                     lines.append("Come sono finite: " + " · ".join(parts))
                 lines.append(f"<b>Risultato: {money(s['tot'], ccy)}</b>")
+                pips = sum(self._pips(c) for c in sel)
+                lines.append(f"Pips: {'+' if pips >= 0 else '−'}{num(abs(pips), 1)}")
                 days = max(1, round((min(end, (now or now_guess) // 86400 * 86400 + 86400) - start) / 86400))
                 if days > 1:
                     lines.append(f"Media: {money(s['tot'] / days, ccy)} al giorno")
@@ -1452,6 +1517,378 @@ class Assistant:
                        + (f" · canale {html.escape(c['channel'])}" if c["channel"] else ""),
                        {"inline_keyboard": [[{"text": "📈 Vedi il grafico", "callback_data": f"g:{c['pos']}"}]]})
 
+    # ------------------------------------------------------------ Radar e «Migliora impostazioni»
+    def _broker_now(self) -> int:
+        """Ora del broker (i tempi del Radar sono quelli di MetaTrader)."""
+        from . import radar as R
+        try:
+            base = json.loads((R.RADAR_DIR / "ora_broker.json").read_text())["offset"]
+            return int(time.time() + R.server_offset(time.time(), int(base)))
+        except (OSError, ValueError, KeyError, TypeError):
+            return int(time.time())
+
+    def _radar_channels(self, text: str):
+        """[(nome, id)] dei canali del Radar (o di quelli nominati) e se ne è stato nominato qualcuno."""
+        eng = self.engine
+        s = eng.settings.get()
+        chans = [(c.get("name") or str(c.get("id")), c.get("id")) for c in s.get("radar_channels", [])
+                 if c.get("id") is not None]
+        named = find_channels(text, self._channel_names())
+        if named:
+            sel = [c for c in chans if c[0] in named]
+            if not sel:       # anche un canale copiato può avere un'analisi del Radar
+                sel = [(n, cid) for cid, n in eng.channels.items() if n in named]
+            return sel, True
+        return chans, False
+
+    def _radar_stats(self, rep, text: str):
+        """Statistiche del Radar (con il lotto della stima), anche solo per un periodo se è nominato."""
+        from . import radar as R
+        s = self.engine.settings.get()
+        prefs = R.prefs()
+        lot = float(prefs.get("lot", s["fixed_lot"]))
+        comm = float(prefs.get("commission", 0.0))
+        sigs, msgs = rep.signals, rep.messages
+        label = f"degli ultimi {rep.days} giorni"
+        if mentions_period(text):
+            plabel, kind, n = period(text)
+            a, b = bounds(kind, n, self._broker_now())
+            sigs = [x for x in sigs if a <= x.t < b]
+            msgs = [m for m in msgs if a <= m.t < b]
+            label = plabel
+        stats, _eq = R.summarize(sigs, msgs, rep.stats.get("duplicates", 0) if not mentions_period(text) else 0,
+                                 lot, getattr(rep, "usd_to_acc", None), comm)
+        ccy = rep.currency if (getattr(rep, "usd_to_acc", None) or getattr(rep, "precise", False)) else "USD"
+        return stats, label, lot, ccy
+
+    @staticmethod
+    def _ago_text(stamp: str) -> str:
+        try:
+            d = dt.datetime.strptime(stamp, "%d/%m/%Y %H:%M")
+            return _ago((dt.datetime.now() - d).total_seconds())
+        except (TypeError, ValueError):
+            return ""
+
+    def _radar_value(self, st: dict, ccy: str) -> str:
+        if st.get("in_money") and st.get("money") is not None:
+            return money(st["money"], ccy)
+        return f"{st.get('points', 0):+.0f} punti".replace(".", ",")
+
+    async def do_radar(self, text):
+        from . import optimizer as O, radar as R
+        t = clean(text)
+        sel, named = self._radar_channels(text)
+        if not sel:
+            await self.say("👀 Nel Radar non c'è ancora nessun canale. Nell'app: Impostazioni → Telegram → accendi "
+                           "«Radar» accanto ai canali da osservare, poi Impostazioni → Radar → «Aggiorna».")
+            return
+        refresh = _has(t, r"\b(aggiorn\w*|fai partire|avvia|rifai|ricalcola|lancia)\b")
+        reps = [(name, cid, R.load_report(int(cid))) for name, cid in sel]
+        if len(reps) == 1 or named:
+            name, cid, rep = reps[0]
+            if rep is None:
+                await self.say(f"📡 <b>{html.escape(name)}</b> è nel Radar ma non è ancora stato analizzato: nell'app, "
+                               "Impostazioni → Radar → scegli il canale → «Aggiorna».")
+                return
+            st, label, lot, ccy = self._radar_stats(rep, text)
+            closed = st["wins"] + st["losses"]
+            ties = max(0, st["executed"] - st["open"] - closed)
+            lines = [f"📡 <b>Radar · {html.escape(name)}</b> — simulazione {label}",
+                     f"🗓 Analisi del {html.escape(rep.generated)}" + (f" ({self._ago_text(rep.generated)})"
+                                                                       if self._ago_text(rep.generated) else "")]
+            if rep.error:
+                lines.append(f"⚠️ {html.escape(rep.error)}")
+            lines.append(f"Segnali: {st['signals']} · simulati: {st['executed']} · ignorati: {st['ignored']}"
+                         + (f" · senza prezzi: {st['no_data']}" if st["no_data"] else ""))
+            if closed or ties:
+                lines.append(f"Vinti {st['wins']} · persi {st['losses']}" + (f" · pareggi {ties}" if ties else "")
+                             + (f" ({num(st['winrate'], 0)}% vinti)" if st["winrate"] is not None else ""))
+            lines.append(f"<b>Risultato" + (f" con {num(lot)} lotti" if st.get("in_money") else "") +
+                         f": {self._radar_value(st, ccy)}</b>")
+            dd = money(-st["max_drawdown"], ccy) if st.get("in_money") else f"{-st['max_drawdown']:.0f} punti"
+            lines.append(f"Calo massimo: {dd} · serie peggiore: {_plural(st['worst_streak'], 'perso', 'persi')} di fila")
+            if st["duplicates"] or st["edited"]:
+                lines.append(f"Doppioni: {st['duplicates']} · messaggi modificati dal canale: {st['edited']}")
+            if not mentions_period(text) and rep.days:
+                lines.append(f"Circa {num(st['signals'] / max(1, rep.days), 1)} segnali al giorno")
+            data = O.load_result(cid)
+            if data and data.get("result", {}).get("picks", {}).get("consigliata"):
+                res = data["result"]
+                pm = res["picks"]["consigliata"]["m"]["tot"] / max(1e-9, (res.get("weeks") or 1) / 4.345)
+                lines.append(f"🔧 Migliora impostazioni consiglia una combinazione da circa {money(pm, 'EUR')} al mese: "
+                             f"scrivimi «impostazioni consigliate per {html.escape(name)}»")
+            if refresh:
+                lines.append("\n🔄 Per aggiornare l'analisi apri l'app: Impostazioni → Radar → «Aggiorna» (da qui non "
+                             "posso farlo partire: serve la finestra del programma).")
+            lines.append("<i>È una simulazione con i prezzi veri: non apre niente.</i>")
+            kb = [[{"text": "🔧 Consigliate", "callback_data": _cb(f"t:impostazioni consigliate {name}")},
+                   {"text": "📡 Tutti i canali", "callback_data": "t:radar"}]]
+            await self.say("\n".join(lines), {"inline_keyboard": kb})
+            return
+        rows = []
+        for name, cid, rep in reps:
+            if rep is None:
+                rows.append((name, None, None, None))
+                continue
+            st, label, _lot, ccy = self._radar_stats(rep, text)
+            rows.append((name, st, ccy, rep))
+        done = [r for r in rows if r[1] is not None]
+        done.sort(key=lambda r: -(r[1]["money"] if r[1].get("in_money") and r[1].get("money") is not None
+                                  else r[1].get("points", 0)))
+        plabel = period(text)[0] if mentions_period(text) else "dell'ultima analisi"
+        lines = [f"📡 <b>Radar</b> · {_plural(len(rows), 'canale osservato', 'canali osservati')} ({plabel})"]
+        medals = ["🥇", "🥈", "🥉"]
+        for i, (name, st, ccy, rep) in enumerate(done):
+            lines.append(f"{medals[i] if i < 3 else '•'} {html.escape(name)}: <b>{self._radar_value(st, ccy)}</b> · "
+                         f"{_plural(st['executed'], 'segnale', 'segnali')}"
+                         + (f", {num(st['winrate'], 0)}% vinti" if st["winrate"] is not None else "")
+                         + (f" ({rep.days} giorni)" if not mentions_period(text) else ""))
+        for name, st, _c, _r in rows:
+            if st is None:
+                lines.append(f"• {html.escape(name)}: non ancora analizzato")
+        if len(done) > 1:
+            lines.append(f"\n👉 Il migliore secondo il Radar: <b>{html.escape(done[0][0])}</b>.")
+        lines.append("Scrivimi «radar di» e il nome del canale per i dettagli.")
+        if refresh:
+            lines.append("🔄 Per aggiornare le analisi: nell'app, Impostazioni → Radar → «Aggiorna».")
+        await self.say("\n".join(lines))
+
+    async def do_optimizer(self, text):
+        from . import optimizer as O
+        eng = self.engine
+        s = eng.settings.get()
+        named = find_channels(text, self._channel_names())
+        cands = [(c.get("id"), c.get("name")) for c in s.get("radar_channels", [])] + list(eng.channels.items())
+        seen, items = set(), []
+        for cid, name in cands:
+            if cid is None or cid in seen:
+                continue
+            seen.add(cid)
+            if named and name not in named:
+                continue
+            data = O.load_result(cid)
+            if data:
+                items.append((name, data))
+        if not items:
+            who = f" per {html.escape(named[0])}" if named else ""
+            await self.say(f"🔧 Non hai ancora usato «Migliora impostazioni»{who}. Nell'app: Impostazioni → Radar → scegli "
+                           "il canale → «Migliora impostazioni». Prova migliaia di combinazioni sui segnali passati e ti "
+                           "propone quella più costante, quella che guadagna di più e la più tranquilla.")
+            return
+        for name, data in items[:3]:
+            res = data["result"]
+            nweeks = res.get("weeks") or 1
+
+            def pm(tot):
+                return tot / max(1e-9, nweeks / 4.345)
+            cur = res["current"]
+            picks = res.get("picks", {})
+            lines = [f"🔧 <b>Migliora impostazioni · {html.escape(name)}</b>",
+                     f"Calcolo del {html.escape(str(data.get('saved_at', '?')))} · "
+                     f"{res.get('tested', '?')} combinazioni provate"
+                     + (f" · stima con {num(float(data['lot']))} lotti" if data.get("lot") else ""),
+                     f"Le tue impostazioni attuali: {money(pm(cur['m']['tot']), 'EUR')} al mese · calo massimo "
+                     f"{money(-cur['m']['dd'], 'EUR')}"]
+            for key, title in (("consigliata", "★ Consigliata"), ("guadagno", "💰 Più guadagno"),
+                               ("tranquilla", "😌 Più tranquilla")):
+                r = picks.get(key)
+                if not r:
+                    continue
+                lines.append(f"\n<b>{title}</b>: {money(pm(r['m']['tot']), 'EUR')} al mese · calo massimo "
+                             f"{money(-r['m']['dd'], 'EUR')}")
+                for nm, old, new in O.changes(cur["cfg"], r["cfg"])[:5]:
+                    lines.append(f"• {html.escape(nm)}: {html.escape(str(old))} → <b>{html.escape(str(new))}</b>")
+            if not picks:
+                lines.append("\n👍 Non ha trovato combinazioni davvero migliori delle tue: vanno già bene così.")
+            else:
+                lines.append("\nPer applicarle: nell'app, Impostazioni → Radar → il canale → «Migliora impostazioni» → "
+                             "«Applica a questo canale». <i>Sono stime sul passato, non garanzie.</i>")
+            await self.say("\n".join(lines))
+
+    # ------------------------------------------------------------ l'app: dove si trova, come si fa, sicurezza
+    NAV = [
+        (r"migliora|ottimizz|consigliat", "Impostazioni → Radar → scegli il canale → <b>«Migliora impostazioni»</b>."),
+        (r"radar|simulaz", "Impostazioni → <b>Radar</b> (menu a sinistra). I canali da osservare si accendono in "
+                           "Impostazioni → Telegram con l'interruttore «Radar»."),
+        (r"notific|riepilog|bot", "Impostazioni → <b>Notifiche</b>."),
+        (r"lott|rischi|distanza|attesa|aspetta|margine|pareggio|trailing|spread|massim|minim|tp|stop|prova",
+         "Impostazioni → <b>Trading</b>. Per un solo canale: Impostazioni → Telegram → <b>⚙</b> accanto al canale."),
+        (r"canal|telegram|account", "Impostazioni → <b>Telegram</b>: lì scegli i canali da copiare (interruttore «Copia») "
+                                    "e da osservare («Radar»). Se manca un canale premi «Aggiorna elenco»."),
+        (r"metatrader|mt5|ponte|bridge|ea\b", "Impostazioni → <b>MetaTrader</b>."),
+        (r"grafic|foto|candel", "Nella Home: <b>doppio clic</b> su un'operazione della tabella. Oppure chiedimelo qui: "
+                                "«grafico dell'ultima operazione»."),
+        (r"attivita|log|messaggi", "Nella Home, nel riquadro <b>Attività</b> a sinistra."),
+        (r"aggiorn|versione", "Quando esce una versione nuova, nella Home compare un riquadro con <b>«Aggiorna ora»</b>."),
+        (r"pausa|riprendi", "Nella Home, in alto: pulsante <b>«Pausa»</b> (o scrivimi «pausa»)."),
+        (r"conto|saldo|operazion|posizion", "Nella Home: i riquadri in alto (conto, oggi, aperte) e la tabella delle "
+                                            "operazioni."),
+    ]
+    HOWTO = [
+        (r"aggiorn", "Quando esce una versione nuova, nella Home compare «Aggiorna ora»: premilo e il programma si "
+                     "riavvia da solo. Impostazioni, accesso a Telegram e dati restano come sono."),
+        (r"aggiung\w* (un |il |i )?canal|nuovo canal|copiare un canal",
+         "Impostazioni → Telegram: accendi l'interruttore «Copia» accanto al canale (se non lo vedi premi «Aggiorna "
+         "elenco»). Le scelte si salvano subito."),
+        (r"collego|colleg\w* metatrader|metatrader|ponte|bridge",
+         "Impostazioni → MetaTrader → «Installa il ponte». Poi in MetaTrader apri TelegramBridge (in MetaEditor premi "
+         "«Compila» la prima volta), trascinalo su un grafico e accendi Algo Trading."),
+        (r"migliora|ottimizz", "Impostazioni → Radar → scegli il canale → «Migliora impostazioni». Alla fine ti propone "
+                               "3 combinazioni: con «Applica a questo canale» le metti con un clic."),
+        (r"radar|canale (e )?buono|canale funziona|capire se un canal",
+         "Impostazioni → Telegram → accendi «Radar» accanto al canale; poi Impostazioni → Radar → scegli il periodo → "
+         "«Aggiorna». Vedi come sarebbero andati i suoi segnali, senza aprire niente. Da qui puoi chiedermi «cosa dice "
+         "il radar?»."),
+        (r"notific|bot", "Impostazioni → Notifiche: crea un bot gratis con @BotFather, incolla il codice e premi "
+                         "«Collega». Da qui puoi anche dirmi «non mandarmi il riepilogo» o «riepilogo alle 21»."),
+        (r"prova|demo|simulaz", "Impostazioni → Trading → «Modalità prova»: legge i segnali e scrive cosa farebbe, "
+                                "senza aprire ordini veri."),
+    ]
+
+    async def do_navigation(self, text):
+        t = clean(text)
+        for pat, where in self.NAV:
+            if _has(t, pat):
+                await self.say("🧭 " + where)
+                return
+        await self.say("🧭 Quasi tutto si trova in <b>Impostazioni</b> (in alto a destra nella Home): Telegram (canali), "
+                       "MetaTrader, Trading (lotto, rischio, TP…), Prova un messaggio, Notifiche e Radar. Dimmi cosa "
+                       "cerchi e ti dico dov'è.")
+
+    async def do_change_settings(self, text):
+        s = self.engine.settings.get()
+        t = clean(text)
+        ccy = self._ccy()
+        if _has(t, r"\b(rischi\w*)\b"):
+            now = (f"rischio {num(s['risk_percent'], 1)}% del saldo" if s["lot_mode"] == "risk_percent" else
+                   f"rischio {num(s['risk_money'])} {ccy}" if s["lot_mode"] == "risk_money" else
+                   f"lotto fisso {num(s['fixed_lot'])} (il rischio dipende dallo Stop Loss)")
+        elif _has(t, r"\b(distanza|minim\w*)\b"):
+            now = f"distanza minima dallo Stop Loss {s.get('min_sl_distance_pips', 0)} pips"
+        elif _has(t, r"\b(attesa|aspetta|margine)\b"):
+            now = (f"aspetta il prezzo del segnale fino a {s['zone_wait_seconds']} secondi" if s.get("zone_wait")
+                   else "non aspetta il prezzo del segnale")
+        elif _has(t, r"\b(massim\w*)\b"):
+            now = f"al massimo {s['max_open_trades']} operazioni aperte e {num(s['max_lot_per_trade'])} lotti per operazione"
+        else:
+            now = {"fixed": f"lotto fisso {num(s['fixed_lot'])} per posizione",
+                   "risk_percent": f"rischio {num(s['risk_percent'], 1)}% del saldo per segnale",
+                   "risk_money": f"rischio {num(s['risk_money'])} {ccy} per segnale"}.get(s["lot_mode"], "")
+        await self.say("🔒 Per sicurezza le impostazioni di trading si cambiano solo dall'app sul Mac: così nessuno, e "
+                       "nessun errore di battitura, può cambiarle da qui.\n"
+                       "Dove: Impostazioni → <b>Trading</b> (per un solo canale: Impostazioni → Telegram → ⚙).\n"
+                       f"Adesso: <b>{now}</b>.\n\n"
+                       "Le notifiche invece puoi cambiarle anche da qui: per esempio «riepilogo alle 21» o «non mandarmi "
+                       "le notifiche delle chiusure».")
+
+    async def do_safety(self, _text):
+        s = self.engine.settings.get()
+        await self.say(
+            "🛡 <b>Sicurezza</b>\n"
+            "• Le operazioni aperte hanno lo Stop Loss e il Take Profit del segnale direttamente su MetaTrader, cioè sul "
+            "server del broker: si chiudono anche se il Mac si spegne o va via internet.\n"
+            "• Se il programma è spento però non copia i segnali nuovi e non esegue i messaggi del canale (chiudete, "
+            "pareggio, TP raggiunto).\n"
+            f"• Protezioni attive: massimo {s['max_open_trades']} operazioni aperte, {num(s['max_lot_per_trade'])} lotti "
+            f"per operazione"
+            + (f", distanza minima dallo SL {s['min_sl_distance_pips']} pips" if s.get("min_sl_distance_pips") else "")
+            + ", niente doppioni" + (", conto reale bloccato finché non lo permetti" if not s.get("allow_real") else "")
+            + (", <b>modalità prova</b> (nessun ordine vero)" if s.get("dry_run") else "") + ".\n"
+            "• Da qui posso chiudere o mettere in pausa solo dopo la tua conferma, e rispondo solo a te.\n"
+            "• Il trading resta rischioso: usa lotti che puoi permetterti di perdere 🙏")
+
+    async def do_next_signal(self, text):
+        from . import radar as R
+        hours: dict = {}
+        total = 0
+        sel, _named = self._radar_channels(text)
+        for _name, cid in sel:
+            rep = R.load_report(int(cid))
+            for x in (rep.signals if rep else []):
+                h = dt.datetime.fromtimestamp(x.t, dt.timezone.utc).hour // 2 * 2
+                hours[h] = hours.get(h, 0) + 1
+                total += 1
+        lines = ["⏳ Non posso sapere quando arriverà il prossimo segnale: dipende dai canali. Appena arriva te lo "
+                 "scrivo" + (" (le notifiche sono accese ✅)." if self.engine.settings.get().get("notify_open", True)
+                             else ".")]
+        if total >= 5:
+            top = sorted(hours.items(), key=lambda kv: -kv[1])[:2]
+            parts = [f"tra le {h} e le {h + 2} ({round(100 * c / total)}%)" for h, c in top]
+            lines.append(f"Di solito arrivano soprattutto {' e '.join(parts)}, ora del broker (in base a {total} "
+                         "segnali del Radar).")
+        last = [j for j in list(getattr(self.engine, "journal", [])) if j.get("kind") == "signal"][-1:]
+        if last:
+            lines.append(f"L'ultimo è arrivato {_ago(time.time() - last[0]['t'])} da {html.escape(last[0]['channel'])}.")
+        await self.say("\n".join(lines))
+
+    # ------------------------------------------------------------ notifiche, «ripeti», «non ho capito», non capite
+    def _notify_change(self, text: str):
+        t = clean(text)
+        m = re.search(r"\balle (\d{1,2})(?:[:.](\d{2}))?\b", t)
+        if m and _has(t, r"\b(riepilog\w*|resoconto)\b") and int(m.group(1)) < 24 and int(m.group(2) or 0) < 60:
+            hhmm = f"{int(m.group(1)):02d}:{int(m.group(2) or 0):02d}"
+            return {"notify_summary": True, "notify_summary_time": hhmm}, f"Ti mando il riepilogo ogni sera alle {hhmm}?"
+        off = _has(t, r"\b(non|smetti\w*|spegni|disattiva|togli|basta)\b")
+        keys = []
+        if _has(t, r"\b(apert\w*|apertur\w*)\b"):
+            keys.append(("notify_open", "le notifiche delle aperture"))
+        if _has(t, r"\b(chius\w*|chiusur\w*)\b"):
+            keys.append(("notify_close", "le notifiche delle chiusure"))
+        if _has(t, r"\b(riepilog\w*|resoconto)\b"):
+            keys.append(("notify_summary", "il riepilogo serale"))
+        if not keys:
+            keys = [("notify_open", ""), ("notify_close", ""), ("notify_summary", "")]
+            what = "tutte le notifiche (aperture, chiusure e riepilogo)"
+        else:
+            what = " e ".join(d for _k, d in keys)
+        return {k: not off for k, _d in keys}, (f"Smetto di mandarti {what}?" if off else f"Riattivo {what}?")
+
+    async def do_notify_control(self, text):
+        data, desc = self._notify_change(text)
+        await self.ask("notify", None, desc, data=data)
+
+    async def do_repeat(self, _text):
+        last = getattr(self, "last_answer", None)
+        if not last:
+            await self.say("Non ho ancora detto niente da ripetere 🙂 Chiedimi pure.")
+            return
+        text, markup = last
+        await self.say("🔁 " + text, markup)
+
+    async def do_confused(self, _text):
+        last = getattr(self, "last_answer", None)
+        terms = []
+        if last:
+            lt = f" {norm(re.sub(r'<[^>]+>', ' ', last[0]))} "
+            for aliases, title, _body in knowledge.TERMS:
+                if any(f" {a} " in lt for a in aliases) and len(terms) < 4:
+                    terms.append((aliases[0], title))
+        if terms:
+            kb = [[{"text": f"📖 {title}", "callback_data": _cb(f"t:cos e {alias}")}] for alias, title in terms]
+            await self.say("Nessun problema 🙂 Dimmi quale parte non è chiara, oppure tocca una parola qui sotto e te "
+                           "la spiego in parole semplici.", {"inline_keyboard": kb})
+        else:
+            await self.say("Scusa! 🙏 Dimmi quale parte non ti è chiara e te la spiego meglio, oppure fammi la "
+                           "domanda con altre parole.")
+
+    def _record_missed(self, text: str):
+        if not text.strip():
+            return
+        self.missed = [(ts, q) for ts, q in getattr(self, "missed", []) if clean(q) != clean(text)][-99:]
+        self.missed.append((time.time(), text.strip()[:200]))
+        self._save_memory()
+
+    async def do_missed(self, _text):
+        items = list(getattr(self, "missed", []))[-20:][::-1]
+        if not items:
+            await self.say("Finora ho capito tutto quello che mi hai chiesto 🙂")
+            return
+        lines = ["📝 <b>Domande che non ho capito</b> (le più recenti prima)"]
+        for ts, q in items:
+            lines.append(f"• {dt.datetime.fromtimestamp(ts):%d/%m %H:%M} — «{html.escape(q)}»")
+        lines.append("\nSe vuoi, copiale e mandale a chi ti aiuta con il programma: così me le insegna.")
+        await self.say("\n".join(lines))
+
     # ------------------------------------------------------------ operazioni aperte
     async def do_floating(self, _text):
         why = self._mt5()
@@ -1664,13 +2101,14 @@ class Assistant:
                            f"{money(float(p.get('profit') or 0), ccy)})")
         return ", ".join(out)
 
-    async def ask(self, action: str, tickets, question: str, percent: float = 50):
+    async def ask(self, action: str, tickets, question: str, percent: float = 50, data: dict | None = None):
         nonce = uuid.uuid4().hex[:10]
         now = time.time()
         self.pending = {k: v for k, v in self.pending.items() if now - v["t"] < CONFIRM_TTL}
-        self.pending[nonce] = {"action": action, "tickets": tickets, "t": now, "what": question, "percent": percent}
+        self.pending[nonce] = {"action": action, "tickets": tickets, "t": now, "what": question, "percent": percent,
+                               "data": data or {}}
         yes = {"close": "✅ Sì, chiudi", "half": "✅ Sì, chiudi", "breakeven": "✅ Sì, a pareggio",
-               "pause": "✅ Sì, metti in pausa", "resume": "✅ Sì, riprendi"}[action]
+               "pause": "✅ Sì, metti in pausa", "resume": "✅ Sì, riprendi", "notify": "✅ Sì"}[action]
         await self.say(f"❓ {question}\n<i>(puoi anche rispondere «sì» o «no»)</i>",
                        {"inline_keyboard": [[{"text": yes, "callback_data": f"y:{nonce}"},
                                              {"text": "Annulla", "callback_data": f"n:{nonce}"}]]})
@@ -1789,6 +2227,15 @@ class Assistant:
     async def execute(self, job: dict, message_id):
         eng = self.engine
         action, tickets = job["action"], job["tickets"]
+        if action == "notify":
+            eng.settings.update(job.get("data") or {})
+            eng.ui.on_log("Da Telegram: notifiche cambiate", "info")
+            s = eng.settings.get()
+            state = (f"aperture {'✅' if s.get('notify_open', True) else '❌'} · chiusure "
+                     f"{'✅' if s.get('notify_close', True) else '❌'} · riepilogo "
+                     + (f"alle {s.get('notify_summary_time', '22:00')} ✅" if s.get("notify_summary", True) else "❌"))
+            await self.edit(message_id, f"🔔 Fatto. Notifiche: {state}")
+            return
         if action in ("pause", "resume"):
             eng.settings.update({"paused": action == "pause"})
             eng.ui.on_log("Da Telegram: " + ("copia in pausa" if action == "pause" else "copia ripresa"), "warn")

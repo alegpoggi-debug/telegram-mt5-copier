@@ -135,6 +135,12 @@ def main():
     check(tot >= 380 and answered / tot >= 0.97, "capisce le frasi nuove", misses[:8])
     check(suggested / tot >= 0.98, "frasi nuove: la risposta giusta o tra le proposte", misses[:8])
 
+    # ---- domande sul Radar, su «Migliora impostazioni», sull'app e da chat
+    from tests.brain_new_phrases import APP, APP_ALSO_OK, APP_CHANNELS
+    wrong = [(w, brain.route(q, APP_CHANNELS), q) for w, qs in APP.items() for q in qs
+             if brain.route(q, APP_CHANNELS) not in {w} | APP_ALSO_OK.get(q, set())]
+    check(sum(len(v) for v in APP.values()) >= 130 and not wrong, "capisce le domande su Radar, app e notifiche", wrong[:6])
+
     # ---- sicurezza: una frase che non è un comando non diventa mai «chiudi/pausa/pareggio», neanche con errori
     rnd = random.Random(9)
     danger_wrong = []

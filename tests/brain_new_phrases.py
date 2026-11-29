@@ -34,3 +34,34 @@ NEW = {
 # risposte accettabili anche diverse da quella indicata (frasi che si possono intendere in due modi)
 ALSO_OK = {"le chiuse di oggi come sono andate": {"report"}, "📊 come va?": {"report", "howareyou"},
            "che operazioni stanno andando": {"report", "positions"}}
+
+# domande sul Radar, su «Migliora impostazioni», sull'app e da chat (canali: Segnali Pro, Canale Oro VIP, FREE TRADİNG SİGNALS)
+APP_CHANNELS = ['Segnali Pro', 'Canale Oro VIP', 'FREE TRADİNG SİGNALS']
+APP = {
+    'radar': ['cosa dice il radar?', 'risultati del radar', 'il radar del canale segnali pro', 'come va segnali pro nel radar', 'quanto avrei guadagnato con segnali pro?', 'se avessi copiato free trading quanto avrei fatto', 'simulazione del canale oro vip', 'radar', "com'è andata la simulazione", 'quale canale del radar è il migliore', 'quanti segnali ha mandato segnali pro', 'percentuale di vincite nel radar', 'risultato del radar in soldi', 'che canali sto osservando col radar', 'il radar quanto dice che avrei perso', 'analisi del canale free trading', 'quanto rende segnali pro secondo il radar', 'dammi i numeri del radar', 'cosa dice il radar di oggi?', "il radar questa settimana com'è andato", 'quanto avrebbe fatto oro vip il mese scorso', 'risultati radar di novembre', 'aggiorna il radar', 'fai partire il radar', 'il radar è aggiornato?'],
+    'optimizer': ['cosa consiglia migliora impostazioni?', 'quali impostazioni mi consigli per segnali pro', 'impostazioni consigliate', 'la combinazione consigliata', 'risultato di migliora impostazioni', "cosa ha trovato l'ottimizzatore", 'proposte per free trading', 'quale impostazione conviene secondo il radar', 'che impostazioni dovrei usare'],
+    'missed': ['cosa non hai capito?', 'domande non capite', 'quali frasi non hai capito'],
+    'navigation': ['dove trovo il radar?', 'dove si cambia il lotto', 'dove vedo le notifiche', 'dove aggiungo un canale', 'dove trovo migliora impostazioni', "in che punto dell'app vedo il grafico"],
+    'howto': ['come aggiorno il programma?', 'come aggiungo un canale', 'come collego metatrader', 'come faccio a usare il radar', 'come cambio il lotto', 'come attivo le notifiche', 'come metto il programma in prova', 'come faccio a vedere il radar?', 'come si usa migliora impostazioni', 'come posso sapere se un canale è buono'],
+    'change_settings': ['cambia il lotto a 0,05', 'metti il lotto a 0.02', 'alza il rischio al 2%', 'abbassa il lotto', 'imposta la distanza minima a 30 pips', 'modifica le impostazioni'],
+    'settings': ['che impostazioni ha segnali pro?', 'a che ora mi mandi il riepilogo?', 'le notifiche sono attive?', 'il canale free trading ha impostazioni personalizzate?', 'aspetta il prezzo è attivo?', 'qual è la distanza minima dallo stop loss'],
+    'safety': ['il programma è sicuro?', 'posso fidarmi?', 'è rischioso?', 'cosa succede se va via internet?', 'e se si spegne il mac?'],
+    'next_signal': ['quando arriva il prossimo segnale?', 'quando mandano il prossimo segnale', 'a che ora arrivano di solito i segnali?'],
+    'explain': ["cos'è il radar?", 'come funziona migliora impostazioni?', "cos'è la fascia di entrata", 'cosa sono i doppioni', 'cosa vuol dire tp hit', 'cosa significa ignorato nel radar', 'cosa vuol dire senza prezzi', "cos'è il margine?", 'perché si chiama pareggio?', 'cosa vuol dire chiuso dal canale'],
+    'report': ['quanti pips ho fatto oggi?', 'quanti pips questa settimana', 'resoconto in pips', 'quanto ho fatto in tutto con segnali pro questo mese', 'quante operazioni ho fatto con oro vip', 'quanto ho guadagnato con le buy questa settimana'],
+    'channel_info': ['il canale segnali pro è affidabile?', "segnali pro com'è?", 'parlami di free trading'],
+    'status': ['metatrader non si collega', 'il ponte non funziona', 'perché non apre operazioni?', 'telegram è collegato?', "c'è qualche errore?", 'tutto funziona?'],
+    'account': ['con che broker sono?', 'che leva ho?', 'qual è il mio numero di conto', 'su che server sono'],
+    'positions': ["a che prezzo è entrata l'ultima operazione aperta?", "dov'è lo sl dell'operazione aperta", 'quanti lotti ho aperti in totale', 'quanto margine sto usando'],
+    'chart': ["com'è andata l'ultima operazione?", "fammi vedere l'ultima chiusa", "il grafico dell'ultima di segnali pro"],
+    'history': ["quanto ho preso con l'ultima operazione chiusa", "l'ultima chiusa quanto ha fatto"],
+    'last_signal': ['cosa ha scritto oro vip oggi?', "mostrami l'ultimo messaggio di segnali pro", "l'ultimo segnale dell'oro"],
+    'time': ['che ora è sul broker?', 'che ore sono adesso'],
+    'notify_control': ['non mandarmi più il riepilogo', 'mandami il riepilogo alle 21', 'smetti di mandarmi le notifiche delle aperture', 'riattiva le notifiche', 'non voglio più le notifiche', 'spegni le notifiche delle chiusure'],
+    'repeat': ['ripeti', 'puoi ripetere?', 'ridimmelo', 'me lo rimandi?'],
+    'confused': ['non ho capito', 'non capisco', 'in che senso?', 'spiegami meglio', 'cioè?'],
+    'help': ['cosa sai fare in più?', 'che altre cose sai fare', 'hai altre funzioni?'],
+    'identity': ['sei chatgpt?', 'sei intelligente?', 'chi ti ha programmato?'],
+}
+APP_ALSO_OK = {"perché non apre operazioni?": {"why"}, "a che prezzo è entrata l'ultima operazione aperta?": {"chart"},
+               "quanto margine sto usando": {"account"}, "quanto ho preso con l'ultima operazione chiusa": {"chart"}}

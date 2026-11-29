@@ -1,7 +1,8 @@
-3.31
-Assistente su Telegram al massimo, sempre gratis e tutto sul Mac: capisce anche frasi mai viste, abbreviazioni
-(xké, nn, cmq, qnt) e più domande nello stesso messaggio; quando non è sicuro chiede «Intendevi…?» e impara
-dalla tua scelta. Nuove risposte: spiegazioni delle parole del trading, «aggiornami», confronti (oggi/ieri, BUY/SELL,
-canali, strumenti), giorni e orari migliori, medie e profit factor, stime per fine mese, serie di fila, record,
-scheda di ogni canale («come va Segnali Pro?»), mesi e date («a novembre», «il 15/11», «dal 1 al 10»).
-«Non chiudere» annulla subito una richiesta. Il resto del programma non cambia.
+3.32
+L'assistente su Telegram ora conosce il Radar: «cosa dice il radar?», «quanto avrei guadagnato con Segnali Pro?»,
+«impostazioni consigliate» (risultati di Migliora impostazioni), anche per periodo («il radar di novembre»).
+Capisce anche: «dove trovo…?» e «come faccio a…?» nell'app, «il programma è sicuro?», «quando arriva il prossimo segnale?»,
+le impostazioni di un singolo canale, il server del conto, i pips nei resoconti, «ripeti», «non ho capito»
+(spiega le parole della risposta) e «cosa non hai capito?» (elenco delle domande non capite, salvate).
+Le notifiche si possono cambiare anche dal bot, con conferma: «riepilogo alle 21», «non mandarmi le notifiche delle chiusure».
+Le impostazioni di trading restano modificabili solo dall'app.

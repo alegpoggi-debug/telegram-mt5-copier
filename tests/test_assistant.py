@@ -2,6 +2,7 @@
 QT_QPA_PLATFORM=offscreen python -m tests.test_assistant
 """
 import collections
+import datetime as dt
 import math
 import os
 import sys
@@ -242,6 +243,31 @@ def main():
         "13": {"channel": "Canale Oro VIP", "tickets": [3003], "chat_id": -1},
         "14": {"channel": "Segnali Pro", "tickets": [3004], "chat_id": -1},
         "15": {"channel": "Segnali Pro", "tickets": [3005], "chat_id": -1}}}
+    # ---- Radar e «Migliora impostazioni» salvati sul disco, come li salva l'app
+    from app import optimizer as O, radar as R
+    eng.settings.update({"radar_channels": [{"id": -100, "name": "Segnali Pro"}, {"id": -300, "name": "Oro Radar Club"}]})
+    R.save_prefs(lot=0.1, commission=0.0)
+    now_l = int(time.time())
+
+    def rsig(i, status, pts, hours_ago):
+        t = now_l - hours_ago * 3600
+        return R.RSignal(msg_id=i, t=t, symbol="XAUUSD", side="buy", otype="MARKET", entry=2000.0, entry2=None,
+                         sl=1990.0, tps=[2010.0], text="BUY GOLD 2000", status=status, points=pts, entry_t=t,
+                         exit_t=t + 3600, vpp=1.0, vpp_acc=1.0)
+    gen = (dt.datetime.now() - dt.timedelta(hours=2)).strftime("%d/%m/%Y %H:%M")
+    R.save_report(R.Report(-100, "Segnali Pro", 30, gen,
+                           [rsig(1, "vinto", 500, 30), rsig(2, "perso", -300, 60), rsig(3, "vinto", 400, 90),
+                            rsig(4, "ignorato: doppione", 0, 100), rsig(5, "senza prezzi", 0, 120)],
+                           [], {"duplicates": 1}, [], currency="EUR", usd_to_acc=1.0, precise=True))
+    R.save_report(R.Report(-300, "Oro Radar Club", 30, gen, [rsig(1, "vinto", 1000, 40)], [], {}, [],
+                           currency="EUR", usd_to_acc=1.0, precise=True))
+    cur_cfg = {"multi_tp_mode": "split", "tp_index": 1, "be_on_tp1": False, "lot_split": "", "zone_wait": False,
+               "zone_margin_points": 0, "zone_wait_seconds": 15, "be_after_points": 0, "tp_hit_action": "none",
+               "min_sl_distance_pips": 40}
+    best_cfg = dict(cur_cfg, zone_wait=True, zone_margin_points=500, zone_wait_seconds=7200)
+    O.save_result(-100, {"current": {"cfg": cur_cfg, "m": {"tot": 59.84, "dd": 30.0, "n": 3}},
+                         "picks": {"consigliata": {"cfg": best_cfg, "m": {"tot": 89.76, "dd": 10.0, "n": 3}}},
+                         "tested": 1234, "weeks": 13}, {"saved_at": "28/11/2026 10:00", "lot": 0.1})
     eng.notifier.post = fake_post
     eng.assistant.post_photo = fake_photo
     photos = ChartPhotos()
@@ -384,6 +410,80 @@ def main():
     check(["positions", "mostrami tutto"] in _json.loads(MEMORY.read_text())["learned"], "impara anche dopo il riavvio")
     t, _d = reply("i dati")
     check("Prova a dirmelo" in t, "frase senza senso: non tira a indovinare", t)
+
+    # ------------------------------------------------ 4d) Radar, impostazioni consigliate, l'app, notifiche, «ripeti»…
+    t, _d = reply("cosa dice il radar?")
+    check("Radar" in t and t.index("Oro Radar Club") < t.index("Segnali Pro") and "+100,00 €" in t and "+60,00 €" in t
+          and "Il migliore secondo il Radar: <b>Oro Radar Club</b>" in t, "risultati del Radar di tutti i canali", t)
+    t, _d = reply("e Segnali Pro?")
+    check("Radar · Segnali Pro" in t, "«e Segnali Pro?» dopo il Radar: il Radar di quel canale", t)
+    t, d = reply("quanto avrei guadagnato con oro radar club?")
+    check("Radar · Oro Radar Club" in t and "+100,00 €" in t and "con 0,10 lotti" in t, "«quanto avrei guadagnato…»", t)
+    t, d = reply("il radar di segnali pro")
+    check("Vinti 2 · persi 1" in t and "67% vinti" in t and "ignorati: 1" in t and "senza prezzi: 1" in t
+          and "<b>Risultato con 0,10 lotti: +60,00 €</b>" in t and "Calo massimo: −30,00 €" in t and "Doppioni: 1" in t
+          and "+30,00 €" in t and "t:impostazioni consigliate Segnali Pro" in d.get("reply_markup", ""),
+          "dettagli del Radar di un canale (con l'ottimizzazione salvata)", t)
+    t, _d = reply("impostazioni consigliate per segnali pro")
+    check("Migliora impostazioni · Segnali Pro" in t and "+20,00 € al mese" in t and "+30,00 € al mese" in t
+          and "Aspetta il prezzo del segnale: spento → <b>acceso</b>" in t and "1234 combinazioni" in t,
+          "risultato di «Migliora impostazioni»", t)
+    t, _d = reply("cosa consiglia migliora impostazioni per oro radar club?")
+    check("Non hai ancora usato «Migliora impostazioni» per Oro Radar Club" in t, "nessun calcolo salvato: lo dice", t)
+    t, _d = reply("aggiorna il radar")
+    check("Per aggiornare" in t, "aggiornare il Radar: spiega come", t)
+    t, _d = reply("cosa significa ignorato nel radar")
+    check("Segnale «ignorato» (Radar)" in t, "spiega gli esiti del Radar", t)
+    t, _d = reply("quando arriva il prossimo segnale?")
+    check("Non posso sapere" in t and "Di solito arrivano" in t, "prossimo segnale: quando arrivano di solito", t)
+    t, _d = reply("dove trovo il radar?")
+    check("Impostazioni → <b>Radar</b>" in t, "dove si trova il Radar", t)
+    t, _d = reply("come aggiungo un canale?")
+    check("interruttore «Copia»" in t, "come si aggiunge un canale", t)
+    t, _d = reply("come collego metatrader?")
+    check("Installa il ponte" in t, "come si collega MetaTrader", t)
+    t, _d = reply("cambia il lotto a 0,05")
+    check("Per sicurezza" in t and "lotto fisso 0,01" in t, "cambiare il lotto: spiega dove e dice quello attuale", t)
+    t, _d = reply("il programma è sicuro?")
+    check("Sicurezza" in t and "massimo 6 operazioni" in t and "server del broker" in t, "sicurezza", t)
+    t, _d = reply("che impostazioni ha segnali pro?")
+    check("Impostazioni di Segnali Pro" in t and "usa quelle generali" in t, "impostazioni di un canale", t)
+    t, _d = reply("le notifiche sono attive?")
+    check("🔔 Notifiche: aperture ✅" in t, "stato delle notifiche", t)
+    t, _d = reply("su che server sono?")
+    check("Server del broker: Demo-Server" in t, "server del broker", t)
+    t, _d = reply("com'è andata oggi?")
+    check("Pips: −60,0" in t, "i resoconti dicono anche i pips", t)
+    # notifiche dal bot (con conferma)
+    t, d = reply("riepilogo alle 21")
+    check("Ti mando il riepilogo ogni sera alle 21:00?" in t, "cambiare l'ora del riepilogo: chiede", t)
+    press("y:" + d["reply_markup"].split('"y:')[1].split('"')[0])
+    check(wait_until(lambda: eng.settings["notify_summary_time"] == "21:00"), "ora del riepilogo cambiata")
+    t, d = reply("non mandarmi le notifiche delle chiusure")
+    check("Smetto di mandarti le notifiche delle chiusure?" in t, "spegnere le notifiche delle chiusure: chiede", t)
+    n0 = len(SENT)
+    write("sì")
+    check(wait_until(lambda: eng.settings["notify_close"] is False and any("🔔 Fatto" in x for x in texts(n0))),
+          "notifiche delle chiusure spente")
+    t, d = reply("riattiva le notifiche")
+    press("y:" + d["reply_markup"].split('"y:')[1].split('"')[0])
+    check(wait_until(lambda: eng.settings["notify_close"] is True), "notifiche riattivate")
+    # «ripeti», «non ho capito», domande non capite
+    t1, _d = reply("guadagno medio")
+    t, _d = reply("ripeti")
+    check(t.startswith("🔁") and "Per operazione" in t, "ripete l'ultima risposta", t)
+    t, d = reply("non ho capito")
+    kb = d.get("reply_markup", "")
+    check("quale parte" in t and "t:cos e profit factor" in kb, "«non ho capito»: propone di spiegare le parole", kb)
+    n0 = len(SENT)
+    press("t:cos e profit factor")
+    check(wait_until(lambda: any("<b>Profit factor</b>" in x for x in texts(n0))), "spiega la parola scelta")
+    t, _d = reply("xyzzy plugh")
+    t, _d = reply("cosa non hai capito?")
+    check("«xyzzy plugh»" in t and "«mostrami tutto»" not in t, "elenco delle domande non capite (non quelle imparate)", t)
+    from app.assistant import MEMORY as _MEM
+    import json as _json2
+    check(any(q == "xyzzy plugh" for _ts, q in _json2.loads(_MEM.read_text())["missed"]), "le domande non capite restano salvate")
 
     # ------------------------------------------------ 5) foto del grafico
     n = len(PHOTOS)

@@ -145,6 +145,31 @@ TERMS: list[tuple[list[str], str, str]] = [
      "Se un canale ripete lo stesso segnale (stessi valori), il programma non lo apre due volte."),
 ]
 
+TERMS += [
+    (["ignorato", "ignorati", "ignorata"], "Segnale «ignorato» (Radar)",
+     "Nel Radar vuol dire che, con le tue impostazioni, quel segnale non sarebbe stato copiato: per esempio era un "
+     "doppione, arrivava in un giorno o orario escluso, lo spread era troppo alto, il prezzo era già troppo vicino "
+     "allo Stop Loss o era già scappato via. Accanto trovi il motivo preciso."),
+    (["senza prezzi"], "Segnale «senza prezzi» (Radar)",
+     "Il Radar non ha trovato i prezzi di quel momento su MetaTrader (storico non disponibile per quello strumento o "
+     "quel periodo), quindi non può simulare com'è andato. Non conta nei risultati."),
+    (["scaduto", "scaduta", "mai eseguito", "ordine mai eseguito"], "Ordine «scaduto» / «mai eseguito» (Radar)",
+     "Era un ordine in attesa (LIMIT o STOP) e il prezzo non è mai arrivato al livello di entrata nel tempo previsto: "
+     "nessuna operazione, nessun guadagno né perdita."),
+    (["tp hit", "tp raggiunto", "tp1 hit", "tp preso"], "«TP raggiunto»",
+     "È il messaggio con cui il canale avvisa che un obiettivo è stato preso. In Impostazioni → Trading scegli cosa fare "
+     "quando arriva: niente, chiudere una parte, mettere a pareggio, o tutte e due."),
+    (["chiuso dal canale", "chiusa dal canale", "chiudete"], "Chiuso dal canale",
+     "Il canale ha scritto di chiudere (per esempio «chiudete ora») prima che si arrivasse a TP o SL: il programma ha "
+     "chiuso come da impostazioni."),
+    (["modificato dal canale", "messaggio modificato", "modificati"], "Messaggio modificato dal canale",
+     "Il canale ha cambiato il testo del segnale dopo averlo pubblicato (per esempio ha corretto lo Stop Loss): il "
+     "programma se ne accorge e aggiorna l'operazione, se lo hai permesso nelle impostazioni."),
+    (["lotto della stima", "lotto del radar"], "Lotto della stima del Radar",
+     "È il lotto che il Radar usa per trasformare i punti in soldi. Si cambia in Impostazioni → Radar, in basso "
+     "(«Stima in denaro»). Non cambia niente della copia vera."),
+]
+
 APP_OVERVIEW = (
     "🤖 <b>Come funziona il Copier</b>\n"
     "1. Legge i messaggi dei canali Telegram che hai scelto.\n"

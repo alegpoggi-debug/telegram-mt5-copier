@@ -26,7 +26,8 @@ ci sono operazioni aperte?|quante operazioni aperte ho|mostrami le posizioni|le 
 come vanno le operazioni aperte|come vanno le posizioni|operazioni in corso|trade in corso|ordini pendenti
 dove è lo stop loss|a quanto è lo stop loss dell'oro|quanto manca al tp|quanto manca al take profit|dov'è il tp
 fammi vedre le operazoni aperte|posizzioni aperte|operazini aperte
-che posizioni ho|dimmi le operazioni in corso|cosa sta girando adesso|cosa c'è in ballo|ho qualcosa di aperto?""",
+che posizioni ho|dimmi le operazioni in corso|cosa sta girando adesso|cosa c'è in ballo|ho qualcosa di aperto?
+quanti lotti ho aperti in totale""",
 "chart": """fammi vedere l'ultima operazione|mandami la foto dell'ultima operazione|foto|grafico|il grafico
 grafico dell'oro|foto dell'oro|mostrami il grafico|screenshot|mandami uno screen|immagine dell'ultima operazione
 📈 Ultima operazione|ultima operazione|quella operazione|fammi vedere il grafico della 123456|mostrami la 123456
@@ -34,7 +35,8 @@ la precedente|precedente|un'altra|la successiva|grafco dell'oro|fotto dell'ultim
 voglio vedere il grafico|mandami una foto|fammi vedere le candele""",
 "account": """quanto ho sul conto?|saldo|il saldo|conto|💰 Conto|qual è il mio saldo|quanti soldi ho
 quanto ho nel conto|equity|margine libero|quanto capitale ho|il mio conto|patrimonio|sldo|contto
-quanto vale il mio conto|quanto c'è sul conto""",
+quanto vale il mio conto|quanto c'è sul conto
+con che broker sono?|che leva ho?|qual è il mio numero di conto|su che server sono""",
 "history": """ultime operazioni chiuse|storico|lo storico|operazioni chiuse|le ultime chiuse|ultimi trade chiusi
 fammi vedere lo storico|storico operazioni|operazioni passate""",
 "close": """chiudi tutto|chiudi tutte le operazioni|chiudile tutte|chiudi l'oro|chiudi metà|chiudi metà oro
@@ -48,12 +50,14 @@ smetti di copiare""",
 "negated": """non chiudere|non chiudere niente|non chiuderla|non mettere in pausa|non fermarti|non toccare niente
 non chiudere l'oro|aspetta non chiudere|no non chiuderle""",
 "status": """tutto ok?|ci sei?|funziona?|il programma funziona?|sei acceso?|sei collegato?|stai lavorando?
-ci sono problemi?|è tutto collegato?|sei online""",
+ci sono problemi?|è tutto collegato?|sei online
+metatrader non si collega|il ponte non funziona|telegram è collegato?|c'è qualche errore?|tutto funziona?""",
 "why": """perché non ha copiato?|perché non ha aperto l'ultimo segnale|come mai non è entrato|perché hai chiuso?
 perché ho perso?|perché si è chiusa|come mai è andata in stop|perche non ha preso il segnale|motivo della chiusura
 perché è in pausa""",
 "last_signal": """ultimo segnale|📡 Ultimo segnale|qual è l'ultimo segnale|cosa ha mandato il canale|è arrivato qualcosa?
-ci sono segnali?|nuovi segnali|ultimi messaggi|che canale ha mandato l'ultimo segnale|segnali di oggi""",
+ci sono segnali?|nuovi segnali|ultimi messaggi|che canale ha mandato l'ultimo segnale|segnali di oggi
+cosa ha scritto oro vip oggi?|mostrami l'ultimo messaggio di segnali pro|l'ultimo segnale dell'oro""",
 "channels_rank": """quale canale rende di più?|qual è il canale migliore|canale migliore|🏆 Canale migliore|canale peggiore
 quale canale guadagna di più|classifica dei canali|quale canale funziona meglio|quali canali perdono""",
 "channels": """quali canali copi?|che canali segui|canali|lista dei canali|quanti canali copi|elenco canali""",
@@ -63,7 +67,8 @@ a quanto sta eurusd|prezzo del nasdaq|quanto costa l'argento|oro|bitcoin""",
 "market": """il mercato è aperto?|mercato aperto?|quando apre il mercato|a che ora apre|il mercato è chiuso?
 quando riapre la borsa|i mercati sono aperti""",
 "settings": """che lotto uso?|quanto rischio?|le impostazioni|impostazioni|sei in modalità prova?|che lotti usi
-quante operazioni posso avere al massimo|come sei impostato|configurazione|a che ora mi mandi il riepilogo""",
+quante operazioni posso avere al massimo|come sei impostato|configurazione|a che ora mi mandi il riepilogo
+che impostazioni ha segnali pro?|le notifiche sono attive?|aspetta il prezzo è attivo?|qual è la distanza minima dallo stop loss""",
 "drawdown": """calo massimo|drawdown|qual è la perdita massima|serie peggiore|calo massimo del mese""",
 "floating": """sto guadagnando?|sto perdendo?|quanto sto guadagnando adesso|in questo momento sono in positivo?
 profitto in corso|quanto stanno guadagnando|al momento sto guadagnando?|flottante""",
@@ -76,7 +81,8 @@ cos'è il drawdown|spiegami cos'è il margine|a cosa serve il radar|come funzion
 come funziona?|cos'è la leva|cosa sono gli swap|che significa sl|cos'è un ordine limit|cosa vuol dire long
 cos'è il profit factor|definizione di equity|che cos'è lo slippage|cos'è la modalità prova
 a cosa serve migliora impostazioni|cos'è il magic number|cosa significa trailing stop
-che differenza c'è tra saldo ed equity|differenza tra buy e sell""",
+che differenza c'è tra saldo ed equity|differenza tra buy e sell
+cos'è il radar?|come funziona migliora impostazioni?|cosa sono i doppioni|cosa vuol dire tp hit|cosa significa ignorato nel radar|cosa vuol dire senza prezzi|perché si chiama pareggio?|cosa vuol dire chiuso dal canale""",
 "digest": """aggiornami|cosa è successo?|cosa mi sono perso?|novità?|fammi il punto della situazione|riassunto
 come siamo messi?|situazione|dammi un riassunto|cosa è successo oggi|ci sono novità|fammi un riassunto della giornata""",
 "compare": """oggi rispetto a ieri|confronta questa settimana con la scorsa|questo mese è meglio del mese scorso?
@@ -96,10 +102,33 @@ se va avanti così quanto guadagno|stima per fine mese""",
 quante ne ho perse di fila|quante vinte di fila|sto vincendo di fila?""",
 "records": """record|operazione più grande|la perdita più grande|il guadagno più grosso|miglior operazione di sempre
 peggiore di sempre|massimo guadagno|il mio record|la vincita più grande""",
+"radar": """cosa dice il radar?|risultati del radar|il radar del canale segnali pro|come va segnali pro nel radar
+quanto avrei guadagnato con segnali pro?|se avessi copiato free trading quanto avrei fatto|simulazione del canale oro vip|radar
+com'è andata la simulazione|quale canale del radar è il migliore|quanti segnali ha mandato segnali pro
+percentuale di vincite nel radar|risultato del radar in soldi|che canali sto osservando col radar
+il radar quanto dice che avrei perso|quanto rende segnali pro secondo il radar|dammi i numeri del radar
+cosa dice il radar di oggi?|il radar questa settimana com'è andato|quanto avrebbe fatto oro vip il mese scorso
+risultati radar di novembre|aggiorna il radar|il radar è aggiornato?""",
+"optimizer": """cosa consiglia migliora impostazioni?|quali impostazioni mi consigli per segnali pro|impostazioni consigliate
+la combinazione consigliata|risultato di migliora impostazioni|cosa ha trovato l'ottimizzatore|proposte per free trading
+quale impostazione conviene secondo il radar|che impostazioni dovrei usare""",
+"missed": """cosa non hai capito?|domande non capite|quali frasi non hai capito""",
+"navigation": """dove trovo il radar?|dove si cambia il lotto|dove vedo le notifiche|dove aggiungo un canale
+dove trovo migliora impostazioni|in che punto dell'app vedo il grafico""",
+"change_settings": """cambia il lotto a 0,05|metti il lotto a 0.02|alza il rischio al 2%|abbassa il lotto
+imposta la distanza minima a 30 pips|modifica le impostazioni""",
+"safety": """il programma è sicuro?|posso fidarmi?|è rischioso?|cosa succede se va via internet?|e se si spegne il mac?""",
+"next_signal": """quando arriva il prossimo segnale?|quando mandano il prossimo segnale|a che ora arrivano di solito i segnali?""",
+"notify_control": """non mandarmi più il riepilogo|mandami il riepilogo alle 21|smetti di mandarmi le notifiche delle aperture
+riattiva le notifiche|non voglio più le notifiche|spegni le notifiche delle chiusure""",
+"repeat": """ripeti|puoi ripetere?|ridimmelo|me lo rimandi?""",
+"confused": """non ho capito|non capisco|in che senso?|spiegami meglio|cioè?""",
 "greet": """ciao|ciao!|buongiorno|buonasera|hey|ehi|salve|ciao bot|ciao come va|buongiorno come stai|/start|start|menu""",
-"help": """aiuto|help|cosa sai fare?|cosa puoi fare|comandi|❓ Aiuto|cosa posso chiederti|istruzioni""",
+"help": """aiuto|help|cosa sai fare?|cosa puoi fare|comandi|❓ Aiuto|cosa posso chiederti|istruzioni
+cosa sai fare in più?|che altre cose sai fare|hai altre funzioni?""",
 "howareyou": """come stai?|come va?|tutto bene te?|come te la passi|stai bene?|tutto bene?""",
-"identity": """chi sei?|come ti chiami?|sei un robot?|sei un'ai?|sei umano?|chi ti ha creato?|cosa sei""",
+"identity": """chi sei?|come ti chiami?|sei un robot?|sei un'ai?|sei umano?|chi ti ha creato?|cosa sei
+sei chatgpt?|sei intelligente?|chi ti ha programmato?""",
 "joke": """raccontami una barzelletta|fammi ridere|dimmi una battuta|una barzelletta""",
 "time": """che ore sono?|che giorno è oggi?|che ora è|che data è""",
 "version": """che versione sei?|versione|sei aggiornato?|c'è un aggiornamento?""",

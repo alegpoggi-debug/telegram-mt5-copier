@@ -62,6 +62,11 @@ annulla conferma procedi lascia stare perdere dormire domani notte loro solo dop
 quella quello quelle quelli configurazione quando
 gira girando girano gli conti configurazione rischiando graficamente proteggi
 aggiornato aggiornata creato daccordo dati dato
+simulazione simulazioni simulato simulata ottimizzatore ottimizzazione consigliate consigliata consigliato
+consigliati proposte proposta notifiche notifica combinazione combinazioni osservati osservato
+configurato configurata configurati impostato impostata impostati collegato collegata
+ripeti ripetere broker leva server chatgpt intelligente mandarmi inviarmi scrivermi mandarlo
+aggiorna aggiungi collega cambia attiva disattiva imposta usa togli rimuovi installa configura apri scegli accendi spegni trova avvia lancia rifai ricalcola
 aggiornato aggiornata creato proteggi
 scusa scusami senti ascolta allora dimmi dici favore piacere perfavore please raga ragazzi bro zio
 ehi hey beh ehm uhm mmm sapresti puoi dirmi vorrei sapere potresti quando puoi
@@ -210,21 +215,55 @@ def _has(t: str, pattern: str) -> bool:
 
 # ============================================================================ intenzioni
 # (nome, schema che la riconosce, schema che la esclude). Conta l'ordine: vince la prima che corrisponde.
-_Q_HOW = r"\b(come (si|faccio|posso|devo)|cosa devo fare per|in che modo|spiegami come)\b"
+_Q_HOW = (r"\b(come (si|faccio|posso|devo)|cosa devo fare per|in che modo|spiegami come|come (aggiorno|aggiungo|collego|"
+          r"cambio|attivo|disattivo|metto|imposto|uso|utilizzo|tolgo|rimuovo|installo|configuro|apro|scelgo|accendo|spengo|"
+          r"vedo|trovo|faccio a))\b")
 RULES = [
     ("greet_short", r"^(ciao|salve|buongiorno|buonasera|buon pomeriggio|hey|ehi|ei|hola|yo|eccomi|bot)( \w+)?"
                     r"( come (va|stai))?$", None),
+    ("missed", r"\b(cosa non hai capito|domande non capite|frasi non capite|cosa non sei riuscit\w*|"
+               r"(quali|che) (frasi|domande|messaggi) non hai capito|domande che non hai capito)\b", None),
+    ("repeat", r"^(ripeti|ripetilo|ripetimelo|ridimmelo|ridimmi|ridillo|puoi ripetere|me lo (rimandi|ripeti|ridici)|"
+               r"rimandamelo|rimandalo|di nuovo|ancora una volta|ripeti per favore|puoi ripeterlo)$", None),
+    ("confused", r"^(non ho capito|non capisco|non ho capito bene|in che senso|cioe|cosa intendi|spiegami meglio|"
+                 r"non e chiaro|non mi e chiaro|come scusa|scusa non ho capito|eh|cosa|che vuol dire|che significa|"
+                 r"non capisco cosa (intendi|vuoi dire)|me lo spieghi meglio)$", None),
+    ("notify_control", r"\b(non (manda\w*|invia\w*|scrive\w*|scrivi\w*|voglio)( piu)?|smetti\w*|spegni|disattiva|togli|"
+                       r"basta( con)?|riattiva|attiva|accendi|rimetti)\b.*\b(notific\w*|riepilog\w*|avvisi)\b"
+                       r"|\b(riepilogo|resoconto)\b.*\balle \d{1,2}([:.]\d{2})?\b|\balle \d{1,2}([:.]\d{2})?\b.*\b(riepilogo|resoconto)\b",
+     None),
+    ("help", r"\b(altre funzioni|altre cose|cos altro|cosa altro|che altro (sai|fai|puoi)|cosa sai fare in piu|"
+             r"cosa sai fare di piu|funzioni nuove|novita del bot)\b", None),
     ("digest", r"\b(aggiornami|cosa (e|mi sono|ho) (successo|perso)|che (e )?successo|cos e successo|novita|"
                r"fammi (un |il )?riassunto|riassunto|riassumi|cosa mi sono perso|come siamo messi|situazione|"
                r"fammi il punto|punto della situazione|cosa e cambiato|cos e cambiato|che e cambiato|"
                r"ci sono cambiamenti|c e di nuovo|ce di nuovo|niente di nuovo|qualcosa di nuovo)\b",
      r"\b(guadagn\w*|profitt\w*|perdit\w*|soldi|risultat\w*)\b"),
+    ("navigation", r"\b(dove (trovo|si trova|si trovano|vedo|si vede|si vedono|si cambia|si cambiano|cambio|metto|"
+                   r"si mette|aggiungo|si aggiunge|attivo|si attiva|imposto|si imposta|clicco|premo|tocco|vado)|"
+                   r"in che punto|in quale (pagina|parte|schermata|menu)|in che (pagina|schermata|menu))\b", None),
     ("howto", _Q_HOW, None),
     ("explain", r"\b(cos e|cosa e|che cos e|che cosa e|cosa significa|che significa|cosa vuol dire|che vuol dire|"
                 r"cosa vuole dire|cosa si intende|significato|definizione|spiegami (cos|cosa|che|il|la|lo|l|un|una|"
                 r"gli|le|i)|a cosa serve|a cosa servono|a che serve|come funziona|come funzionano|cosa sono|"
-                r"che sono|che differenza|differenza tra|cosa intendi (per|con)|che intendi (per|con))\b",
+                r"che sono|che differenza|differenza tra|cosa intendi (per|con)|che intendi (per|con)|"
+                r"perche si chiama|perche si dice)\b",
      r"\b(e successo|e cambiato|arrivat\w*|mandato|scritto|pubblicato)\b"),
+    ("optimizer", r"\b(migliora impostazioni|ottimizzator\w*|ottimizzazion\w*|ottimizza\w*|impostazion\w* consigliat\w*|"
+                  r"combinazion\w* consigliat\w*|combinazioni|cosa consiglia|consigliat[ae]|propost[ae]|"
+                  r"(che|quali|quale) impostazion\w* (dovrei|devo|conviene|mi consigli|uso|usare|metto|mettere)|"
+                  r"impostazion\w* (migliori|ideali|giuste|perfette)|quale impostazione)\b", None),
+    ("radar", r"\b(radar|simulazion\w*|simula|simulare|simulato|simulati|avrei (fatto|guadagnato|perso|vinto)|"
+              r"avremmo (fatto|guadagnato|perso)|avrebbe\w* (fatto|guadagnato|perso|reso|vinto)|se avessi copiato|"
+              r"se copiassi|analisi del canale|sto osservando|"
+              r"osservati|osservo|quanti segnali (ha|hanno) (mandato|inviato|pubblicato))\b", None),
+    ("next_signal", r"\b(prossimo segnale|prossimi segnali|prossima operazione|prossima entrata|quando arriva\w* (il |un |i |dei )?"
+                    r"(prossimo |nuovo |nuovi |altro |altri )?segnal\w*|quando (mandano|manda|mandera|manderanno|"
+                    r"pubblica|pubblicano)|(a che ora|quando) arrivano (di solito |solitamente )?(i )?segnali)\b",
+     r"\b(migliori|migliore|peggiori|peggiore|guadagn\w*|rendono)\b"),
+    ("safety", r"\b(e sicuro|sicurezza|rischioso|pericoloso|posso fidarmi|mi posso fidare|e affidabile|cosa succede se|"
+               r"e se (si spegne|va via|cade|salta|manca|si blocca|si chiude)|se (va via|manca|cade|salta) (la corrente|"
+               r"internet|la connessione|la luce|il wifi))\b", r"\bcanal\w*\b"),
     ("projection", r"\b(se continuo|se va avanti|se andiamo avanti|se continua|proiezion\w*|proietta\w*|"
                    r"di questo passo|a questo ritmo|continuando cosi|andando avanti cosi|quanto (faro|guadagnero|"
                    r"potrei fare|potrei guadagnare|avro fatto|avro guadagnato)|a fine (mese|anno|settimana)|"
@@ -237,7 +276,7 @@ RULES = [
                 r"toccar\w*|tocca\w*|vendere|comprare)\b", None),
     ("close", r"\b(chiudi|chiudere|chiudile|chiudila|chiudilo|chiudimele|chiudetele|chiudimi|close|esci|"
               r"liquida|incassa|prendi (il )?profitto)\b", r"\b(quando|quante|quanti|ha chiuso|hai chiuso)\b"),
-    ("breakeven", r"\b(metti|porta|portale|portala|sposta|fai|mettile|mettila|mettilo)\b.*\b(pareggio|break ?even|be|"
+    ("breakeven", r"\b(metti|mettimi|porta|portale|portala|portami|sposta|spostami|fai|mettile|mettila|mettilo)\b.*\b(pareggio|break ?even|be|"
                   r"in pari|all entrata|a entrata|al prezzo di entrata|al prezzo d entrata)\b"
                   r"|^(a |in )?(pareggio|break ?even)\b|\bproteggi\w*\b|\brisk ?free\b"
                   r"|\b(stop|sl|stop loss) (a|in|al) (pareggio|pari|be|break ?even|entrata)\b", None),
@@ -252,11 +291,13 @@ RULES = [
                r"lavorare)|riprendere|ripartire|riattivare|ricominciare)\b",
      None),
     ("status", r"\b(stai andando|stai girando|stai funzionando|sei attivo|sei acceso|sei collegato|sei online|"
-               r"sei vivo|sei sveglio)\b", None),
+               r"sei vivo|sei sveglio|non si collega|non si connette|non funziona|non va|non parte|si e bloccato|"
+               r"e bloccato|disconness\w*|scollegat\w*|non e collegat\w*)\b", r"\b(canal\w*|perche)\b"),
     ("joke", r"\b(barzellett\w*|battut\w*|fammi ridere|scherzo|fai ridere|qualcosa di divertente)\b", None),
     ("identity", r"\b(chi sei|come ti chiami|sei un robot|sei un bot|sei (una |un )?(ai|ia|intelligenza|umano|persona|"
                  r"vero)|chi ti ha (fatto|creato|programmato)|cosa sei|tuo nome|con chi (sto parlando|parlo)|"
-                 r"sei un (programma|software|app|computer|robottino))\b", None),
+                 r"sei un (programma|software|app|computer|robottino)|chatgpt|chat gpt|gpt|sei intelligente|"
+                 r"quanto sei intelligente|sei furbo|sei sveglio di testa)\b", None),
     ("howareyou", r"^(e )?(come stai|tutto bene|come va|come te la passi|stai bene|come butta)( tu| te)?$", None),
     ("market", r"\b(mercato|mercati|borsa|weekend|fine settimana)\b.*\b(aperto|aperti|chiuso|chiusi|apre|aprono|chiude|"
                r"chiudono)\b|\b(quando|a che ora) (apre|aprono|riapre|riaprono|chiude|chiudono)\b"
@@ -267,7 +308,7 @@ RULES = [
     ("price", r"\b(prezzo|prezzi|quotazion\w*|quota|quanto (vale|sta|costa)|a quanto (sta|e|si trova)|valore attuale|"
               r"livello attuale|dov e il prezzo|dove sta|quanto fa|a quanto e arrivat\w*|dove e arrivat\w*)\b",
      r"\b(aperta a|entrata|stop loss|take profit|sl|tp|conto|saldo|patrimonio|equity|capitale|soldi|media|"
-     r"mediamente|ho fatto|abbiamo fatto|oggi|ieri)\b"),
+     r"mediamente|ho fatto|abbiamo fatto|oggi|ieri|aspetta il prezzo|attesa)\b"),
     ("time", r"\b(che ore sono|che ora e|che ora sono|che giorno e|che data e|data di oggi|orario attuale)\b",
      r"\b(migliori|migliore|peggiori|peggiore|guadagn\w*)\b"),
     ("version", r"\b(versione|aggiornat\w*|ultima versione|aggiornamento|aggiornamenti)\b", None),
@@ -280,7 +321,12 @@ RULES = [
                       r"piu forte|profittevol\w*|fa perdere|fanno perdere|fa guadagnare|fanno guadagnare)\b"
                       r"|\b(miglior\w*|peggior\w*|quale) canal\w*\b|\bclassifica\b", None),
     ("channels", r"\b(quali|che|quanti|lista|elenco|segui|copi|ascolti|osservi)\b.*\bcanal\w*\b|^canal\w*$", None),
-    ("settings", r"\b(lott\w*|rischio|rischi|rischiando|rischiare|rischi per|impostazion\w*|modalita prova|in prova|conto reale|quante operazioni "
+    ("change_settings", r"\b(cambia|cambiare|cambiami|modifica|modificare|imposta|impostare|metti|mettimi|alza|alzare|"
+                        r"abbassa|abbassare|aumenta|aumentare|diminuisci|diminuire|riduci|ridurre|porta|setta|settare)\b.*"
+                        r"\b(lott\w*|rischio|distanza|attesa|margine|impostazion\w*|lot|massimo|minimo)\b"
+                        r"|\b(lotto|rischio) (a|al) \d", None),
+    ("positions", r"\b(lotti (ho )?apert\w*|lotti in totale|volume aperto|quanti lotti ho)\b", None),
+    ("settings", r"\b(notific\w*|aspetta il prezzo|attesa del prezzo|fascia di entrata|lott\w*|rischio|rischi|rischiando|rischiare|rischi per|impostazion\w*|modalita prova|in prova|conto reale|quante operazioni "
                  r"(posso|al massimo)|massimo di|distanza minima|come sei impostato|configurazion\w*|configurat\w*|"
                  r"riepilogo serale|a che ora (mi )?(mandi|invii|arriva|arrivano|manderai) (il )?(riepilogo|"
                  r"resoconto|notific\w*))\b", None),
@@ -309,8 +355,9 @@ RULES = [
     ("chart", r"\b(foto|fotografia|grafico|grafici|graficamente|immagine|immagini|screenshot|screen|chart|candele)\b"
               r"|\b(ultim[ao]|quell[ao]|precedente|prossima|successiva) (operazione|trade|posizione)\b"
               r"|^(la |l )?(precedente|successiva|prossima|un altra|altra)$|\b(com e|come e) andata l ultima\b"
-              r"|\b(vedere|mostra\w*|vedi|guarda)\b.*#?\b\d{4,}\b", None),
-    ("account", r"\b(saldo|conto|equity|margine|capitale|soldi|patrimonio|portafoglio|quanto ho)\b",
+              r"|\b(vedere|mostra\w*|vedi|guarda)\b.*#?\b\d{4,}\b|\b(vedere|mostra\w*|vedi) (l |la )?ultima\b", None),
+    ("account", r"\b(saldo|conto|equity|margine|capitale|soldi|patrimonio|portafoglio|quanto ho|broker|leva|leverage|"
+                r"server|numero di conto|numero del conto|login|intestat\w*)\b",
      r"\b(ho|abbiamo) (guadagnato|perso|fatto|vinto)\b"),
     ("history", r"\b(storico|storia|ultime operazioni|ultimi trade|chiuse|chiusi|chiusa|chiuso|operazioni passate|"
                 r"concluse|conclusi|terminate|terminati|completate)\b",
@@ -320,7 +367,7 @@ RULES = [
                   r"stop loss|take profit|sl|tp|quanto manca|a che punto|in ballo|in piedi|(sta|stanno) girando|"
                   r"dove (sono|e|sta|stanno) (gli |lo |il |i )?(stop|sl|tp|take|target)|(che|quali) (operazioni|trade|"
                   r"posizioni) (stanno|sono|ci sono|ho))\b",
-     r"\b(quant[ei]|quanti)\b.*\b(ho|hai|ha|abbiamo) apert\w*"),
+     r"\b(quant[ei]|quanti)\b(?!.*\blotti\b).*\b(ho|hai|ha|abbiamo) apert\w*"),
     ("report", r"\b(resocont\w*|riepilog\w*|report|bilancio|rendiconto|sommario|risultat\w*|guadagn\w*|profitt\w*|"
                r"pers[oaie]|perdit\w*|vint[oaie]|vincit\w*|percentual\w*|win ?rate|andando|andata|andato|andate|"
                r"quanto|quante|quanti|statistic\w*|oggi|ieri|settiman\w*|mese|anno|giorni|ho fatto|abbiamo fatto|"
@@ -355,14 +402,15 @@ _COMMON_TARGETS = sorted(COMMON)
 _COMPILED = [(n, re.compile(p), re.compile(x) if x else None) for n, p, x in RULES]
 
 # azioni: cambiano qualcosa (chiedono sempre conferma) → mai indovinate dal «senso della frase», mai in più domande
-DANGER = {"close", "breakeven", "pause", "resume", "negated"}
+DANGER = {"close", "breakeven", "pause", "resume", "negated", "notify_control"}
 # richieste che non vanno sostituite dal discorso di prima («e l'oro?» non trasforma un «chiudi» in un resoconto)
 ACTIONS = DANGER | {"why", "advice", "howto", "explain"}
 # chiacchiere: da sole non bastano per «più domande in un messaggio»
 CHAT = {"greet", "thanks", "ack", "yes", "no", "praise", "insult", "goodnight", "howareyou", "joke", "identity", "help"}
 # richieste che possono continuare con «e ieri?», «e l'oro?», «e il canale X?»
 FOLLOW_UP = {"report", "positions", "chart", "history", "drawdown", "channels_rank", "price", "spread", "account",
-             "compare", "best_time", "averages", "projection", "streak", "records", "channel_info"}
+             "compare", "best_time", "averages", "projection", "streak", "records", "channel_info", "radar", "optimizer",
+             "settings", "next_signal"}
 # cosa proporre quando non è sicuro («Intendevi…?»)
 LABELS = {
     "report": "📊 Un resoconto", "positions": "📂 Le operazioni aperte", "chart": "📈 Il grafico di un'operazione",
@@ -376,7 +424,11 @@ LABELS = {
     "compare": "⚖️ Un confronto", "best_time": "🕐 Giorni e orari migliori", "averages": "➗ Le medie",
     "projection": "🔮 Una stima per il futuro", "streak": "🔥 Le serie di fila", "records": "🏅 I record",
     "help": "❓ Cosa so fare", "time": "🕐 L'ora", "version": "🧩 La versione", "identity": "🤖 Chi sono",
-    "joke": "😄 Una battuta", "channel_info": "📡 Un canale",
+    "joke": "😄 Una battuta", "channel_info": "📡 Un canale", "radar": "📡 I risultati del Radar",
+    "optimizer": "🔧 Le impostazioni consigliate", "navigation": "🧭 Dove trovare qualcosa nell'app",
+    "change_settings": "⚙️ Cambiare un'impostazione", "safety": "🛡 La sicurezza", "next_signal": "⏳ Il prossimo segnale",
+    "missed": "📝 Le domande che non ho capito", "notify_control": "🔔 Cambiare le notifiche",
+    "repeat": "🔁 Ripetere l'ultima risposta", "confused": "🤔 Spiegare meglio",
 }
 
 
