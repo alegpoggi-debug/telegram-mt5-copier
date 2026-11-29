@@ -104,6 +104,7 @@ class Engine:
         self._prev_positions: dict[int, dict] = {}
         self._last_modify: dict[int, float] = {}
         self._seen: dict = {}   # impronte dei messaggi recenti (protezione dai doppi)
+        self.journal: collections.deque = collections.deque(maxlen=80)   # ultimi messaggi e cosa ne è stato
         self._phone = None
         self._handlers_added = False
 
@@ -365,6 +366,9 @@ class Engine:
                 results = [f"errore: {e}"]
             for x in results:
                 self.ui.on_log(f"  → {x}", "trade")
+            # diario degli ultimi messaggi (solo lettura: serve all'assistente per rispondere ai «perché?»)
+            self.journal.append({"t": time.time(), "channel": channel, "text": text[:600], "kind": r.get("kind"),
+                                 "reading": describe(r), "results": list(results), "edited": edited})
 
     async def process(self, r, s, cid, channel, msg_id, reply_id, text, edited) -> list[str]:
         kind = r["kind"]

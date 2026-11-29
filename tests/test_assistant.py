@@ -103,6 +103,10 @@ class FakeEA(threading.Thread):
             lines = [f"deal|{'|'.join(map(str, d))}" for d in self.deals]
             (self.dir / f"data_{cid}.txt").write_text("\r\n".join(lines) + "\r\n")
             return {"ok": 1, "msg": f"data_{cid}.txt", "price": NOW}
+        if a == "QUOTE":
+            if not kv.get("symbol", "").startswith("XAU"):
+                return {"ok": 0, "msg": "simbolo sconosciuto"}
+            return {"ok": 1, "price": 2000.10, "msg": "ask:2000.35 point:0.01000000"}
         if a == "CLOSE":
             with self.lock:
                 self.positions.pop(int(kv["ticket"]), None)
@@ -180,33 +184,11 @@ def reply(text, method="sendMessage"):
 
 
 def main():
-    # ------------------------------------------------ 1) capire le frasi
-    cases = {
-        "ciao": "help", "/start": "help", "cosa sai fare?": "help", "❓ Aiuto": "help",
-        "com'è andata oggi?": "report", "come sta andando": "report", "resoconto della settimana": "report",
-        "quanto ho guadagnato questo mese?": "report", "📊 Oggi": "report", "📅 Settimana": "report",
-        "quante operazioni ho aperto oggi": "report", "chiuse oggi": "report",
-        "operazioni aperte": "positions", "📂 Aperte": "positions", "come vanno le posizioni?": "positions",
-        "fammi vedere l'ultima operazione": "chart", "📈 Ultima operazione": "chart", "grafico dell'oro": "chart",
-        "mandami la foto del trade": "chart", "mostrami la 123456": "chart",
-        "quanto ho sul conto?": "account", "💰 Conto": "account", "saldo": "account",
-        "ultime operazioni chiuse": "history", "storico": "history",
-        "chiudi tutto": "close", "chiudi metà oro": "close", "Chiudila": "close",
-        "metti a pareggio": "breakeven", "pareggio": "breakeven", "porta tutto a break even": "breakeven",
-        "pausa": "pause", "⏸ Pausa": "pause", "fermati": "pause", "stop": "pause",
-        "riprendi": "resume", "▶️ Riprendi": "resume",
-        "tutto ok?": "status", "ci sei?": "status", "il programma funziona?": "status",
-        "grazie!": "thanks", "asdfgh": "unknown",
-        "lo stop loss era troppo stretto": "unknown",
-    }
+    # ------------------------------------------------ 1) capire le frasi (i casi completi sono in test_brain)
+    cases = {"ciao": "greet", "com'è andata oggi?": "report", "operazioni aperte": "positions", "chiudi tutto": "close",
+             "fammi vedere l'ultima operazione": "chart", "pausa": "pause", "asdfgh": "unknown"}
     wrong = {k: (A.understand(k), v) for k, v in cases.items() if A.understand(k) != v}
     check(not wrong, "capisce le frasi scritte normalmente", wrong)
-    check(A.period("resoconto di oggi")[1:] == (0, -1) and A.period("ieri")[1:] == (1, 0)
-          and A.period("settimana")[1] == 6 and A.period("ultimi 3 giorni")[1] == 2 and A.period("mese")[1] == 29,
-          "periodi (oggi, ieri, settimana, ultimi N giorni, mese)")
-    check(A.match_symbols("chiudi l'oro", {"XAUUSD.m", "EURUSD"}) == {"XAUUSD.m"}
-          and A.match_symbols("chiudi eurusd", {"XAUUSD.m", "EURUSD.m"}) == {"EURUSD.m"}
-          and A.match_symbols("grazie mille", {"XAUUSD", "EURUSD"}) == set(), "riconosce i simboli nominati")
 
     # ------------------------------------------------ 2) programma avviato con MetaTrader simulato
     app = QApplication.instance() or QApplication([])
@@ -249,7 +231,8 @@ def main():
 
     # ------------------------------------------------ 4) conversazione
     t, d = reply("ciao")
-    check("assistente" in t and "keyboard" in d.get("reply_markup", ""), "saluto con i pulsanti del menu", t)
+    check("aiuto" in t and "oggi sei a" in t and "2 operazioni aperte" in t and "keyboard" in d.get("reply_markup", ""),
+          "saluto con la situazione e i pulsanti del menu", t)
     t, _d = reply("tutto ok?")
     check("MetaTrader: collegato" in t and "Operazioni aperte: 2" in t, "stato del programma", t)
     t, _d = reply("quanto ho sul conto?")
@@ -267,6 +250,50 @@ def main():
     t, d = reply("ultime operazioni chiuse")
     check("Ultime operazioni chiuse" in t and "(SL)" in t and "(TP)" in t and "EURUSD" not in t, "storico", t)
 
+    # ------------------------------------------------ 4b) domande di ogni tipo e discorso che continua
+    eng.journal.append({"t": time.time() - 600, "channel": "Segnali Pro", "text": "BUY GOLD 1999 SL 1990 TP 2010",
+                        "kind": "signal", "reading": "SEGNALE BUY", "edited": False,
+                        "results": ["NON eseguito: prezzo troppo vicino allo Stop Loss (35 pips, minimo 40)"]})
+    t, _d = reply("e ieri?")
+    check("Resoconto di ieri" in t, "«e ieri?» continua il resoconto", t)
+    t, _d = reply("resoconto della settimana")
+    t, _d = reply("e l'oro?")
+    check("della settimana" in t and "su 🥇 Oro (XAUUSD)" in t, "«e l'oro?»: stesso periodo, solo l'oro", t)
+    t, _d = reply("scusa mi dici le operazoni aperet per favore?")
+    check("Operazioni aperte (2)" in t, "capisce anche con errori e parole in più", t)
+    t, _d = reply("e l'oro?")
+    check("Operazioni aperte (2)" in t, "«e l'oro?» dopo le aperte: le aperte dell'oro", t)
+    t, _d = reply("perché non ha copiato l'ultimo segnale?")
+    check("Non l'ho copiato" in t and "Stop Loss" in t and "Segnali Pro" in t and "rischioso" in t,
+          "spiega perché un segnale non è stato copiato", t)
+    t, _d = reply("perché si è chiusa in perdita?")
+    check("Stop Loss" in t and "−18,20 €" in t and "#4002" in t, "spiega perché un'operazione si è chiusa", t)
+    t, _d = reply("ultimo segnale")
+    check("Segnali Pro" in t and "BUY GOLD 1999" in t and "Non copiato" in t, "ultimo segnale ricevuto", t)
+    t, _d = reply("prezzo dell'oro")
+    check("2.000,10" in t and "spread 25 punti" in t, "prezzo e spread dall'EA", t)
+    t, _d = reply("quanto vale il bitcoin?")
+    check("non disponibile" in t, "strumento non disponibile: lo dice", t)
+    t, _d = reply("il mercato è aperto?")
+    check("mercato" in t, "mercato aperto o chiuso", t)
+    t, _d = reply("quale canale rende di più?")
+    check("Classifica dei canali" in t and t.index("Canale Oro VIP") < t.index("Segnali Pro") and "+29,80 €" in t,
+          "classifica dei canali", t)
+    t, _d = reply("calo massimo del mese")
+    check("Calo massimo" in t and "−18,20 €" in t and "1 perdita di fila" in t, "calo massimo", t)
+    t, _d = reply("che lotto uso?")
+    check("Lotto" in t and "Modalità reale" in t, "impostazioni attuali", t)
+    t, _d = reply("sto guadagnando?")
+    check("stai guadagnando" in t and "+8,20 €" in t, "profitto in corso", t)
+    t, _d = reply("quali canali copi?")
+    check("Canali" in t, "elenco dei canali", t)
+    for q, want in [("come stai?", "Brief"), ("chi sei?", "assistente"), ("raccontami una barzelletta", ""),
+                    ("che ore sono?", "Sono le"), ("che versione sei?", "versione"), ("devo comprare?", "Non posso"),
+                    ("grazie!", ""), ("sei stupido", ""), ("buonanotte", ""), ("👍", ""),
+                    ("come faccio a chiudere?", "chiudi tutto")]:
+        t, _d = reply(q)
+        check(t and (want in t or want == "Brief" and "operazioni aperte" in t), f"risponde a «{q}»", t)
+
     # ------------------------------------------------ 5) foto del grafico
     n = len(PHOTOS)
     write("fammi vedere l'ultima operazione")
@@ -280,6 +307,16 @@ def main():
     check(wait_until(lambda: len(PHOTOS) > n, 15), "foto di un'operazione chiusa dal pulsante")
     check("#4001" in PHOTOS[-1][1] and "uscita" in PHOTOS[-1][1] and "+29,80 €" in PHOTOS[-1][1], "chiusa: risultato",
           PHOTOS[-1][1])
+    n = len(PHOTOS)
+    write("fammi vedere l'ultima operazione")
+    check(wait_until(lambda: len(PHOTOS) > n, 15), "di nuovo l'ultima")
+    n = len(PHOTOS)
+    write("la precedente")
+    check(wait_until(lambda: len(PHOTOS) > n, 15) and "#5001" in PHOTOS[-1][1], "«la precedente»: quella prima",
+          PHOTOS[-1][1])
+    n = len(PHOTOS)
+    press("g:prev")
+    check(wait_until(lambda: len(PHOTOS) > n, 15) and "#4002" in PHOTOS[-1][1], "pulsante «Precedente»", PHOTOS[-1][1])
 
     # ------------------------------------------------ 6) azioni: sempre con conferma
     closes = lambda: [c for c in ea.received if c["action"] == "CLOSE"]        # noqa: E731
@@ -324,6 +361,17 @@ def main():
     t, _d = reply("pausa")
     check("già in pausa" in t, "già in pausa", t)
     t, d = reply("riprendi")
+    n = len(SENT)
+    write("sì")
+    check(wait_until(lambda: not eng.settings["paused"] and any("di nuovo attiva" in x for x in texts(n))),
+          "«sì» scritto vale come conferma")
+    t, d = reply("pausa")
+    n = len(SENT)
+    write("no")
+    check(wait_until(lambda: any("Annullato" in x for x in texts(n))) and not eng.settings["paused"],
+          "«no» scritto annulla")
+    eng.settings.update({"paused": True})
+    t, d = reply("riprendi")
     press("y:" + d["reply_markup"].split('"y:')[1].split('"')[0])
     check(wait_until(lambda: not eng.settings["paused"]), "copia ripresa da Telegram")
 
@@ -337,7 +385,7 @@ def main():
 
     # ------------------------------------------------ 7) casi difficili
     t, _d = reply("asdfgh")
-    check("Non sono sicuro" in t, "frase non capita: spiega cosa sa fare", t)
+    check("Prova a dirmelo" in t and "aiuto" in t, "frase non capita: spiega cosa sa fare", t)
     eng.assistant.renderer = lambda *a: (_ for _ in ()).throw(RuntimeError("rotto"))
     t, _d = reply("grafico")
     check("Non sono riuscito a disegnare" in t, "errore nel disegno: messaggio chiaro", t)
@@ -349,7 +397,7 @@ def main():
     QTest.qWait(600)
     check(not texts(n), "assistente spento: non risponde")
     eng.settings.update({"notify_chat": True})
-    check(wait_until(lambda: any("assistente" in x for x in texts(n))), "riacceso: risponde (anche al messaggio di prima)")
+    check(wait_until(lambda: any("aiuto" in x for x in texts(n))), "riacceso: risponde (anche al messaggio di prima)")
 
     # MetaTrader scollegato
     eng.bridge, saved = None, eng.bridge
