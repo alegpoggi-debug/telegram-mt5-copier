@@ -789,7 +789,7 @@ class ChannelSettingsDialog(QDialog):
 
 
 class SettingsDialog(QDialog):
-    PAGES = ["Telegram", "MetaTrader", "Trading", "Prova un messaggio", "Radar"]
+    PAGES = ["Telegram", "MetaTrader", "Trading", "Prova un messaggio", "Notifiche", "Radar"]
 
     def __init__(self, parent, engine, start_page=None, embedded=False):
         super().__init__(parent)
@@ -811,7 +811,8 @@ class SettingsDialog(QDialog):
         self.nav.setFixedWidth(180)
         self.stack = QStackedWidget()
         for name, page in (("Telegram", self._page_telegram()), ("MetaTrader", self._page_mt5()),
-                           ("Trading", self._page_trading()), ("Prova un messaggio", self._page_test())):
+                           ("Trading", self._page_trading()), ("Prova un messaggio", self._page_test()),
+                           ("Notifiche", self._page_notify())):
             QListWidgetItem(name, self.nav)
             self.stack.addWidget(self._scroll(page))
         from .radar_ui import RadarPanel
@@ -1521,6 +1522,114 @@ class SettingsDialog(QDialog):
         }
 
     # ------------------------------------------------------------ prova messaggio
+    # ------------------------------------------------------------ notifiche su Telegram
+    def _page_notify(self):
+        s = self.s
+        w, lay = self._page("Notifiche", "Ricevi su Telegram un messaggio quando il programma apre o chiude "
+                                         "un'operazione, e ogni sera il riepilogo della giornata.")
+        c1, l1 = _card(spacing=10)
+        l1.addWidget(_label("IL TUO BOT", "section"))
+        self.lbl_notify_state = _label("", "h2")
+        l1.addWidget(self.lbl_notify_state)
+        l1.addWidget(_label(
+            "Serve un bot tuo, gratis, così il telefono suona quando arriva un messaggio:\n"
+            "1. In Telegram cerca <b>@BotFather</b> (con la spunta blu) e scrivigli /newbot\n"
+            "2. Scegli un nome (es. «Il mio Copier») e poi un nome utente che finisce con «bot»\n"
+            "3. BotFather ti risponde con un codice tipo 123456789:ABC…: copialo qui sotto e premi «Collega»"
+            .replace("\n", "<br>"), "muted", wrap=True))
+        row = QHBoxLayout()
+        self.ed_bot = QLineEdit(s.get("notify_bot_token", ""))
+        self.ed_bot.setPlaceholderText("Codice del bot (da @BotFather)")
+        row.addWidget(self.ed_bot, 1)
+        row.addWidget(_btn("Apri @BotFather", lambda: QDesktopServices.openUrl(QUrl("https://t.me/BotFather")), "ghost"))
+        row.addWidget(_btn("Collega", self.notify_connect, "primary"))
+        l1.addLayout(row)
+        lay.addWidget(c1)
+
+        c2, l2 = _card(spacing=14)
+        l2.addWidget(_label("COSA TI MANDA", "section"))
+        self.sw_n_open = Switch(s.get("notify_open", True))
+        self._row(l2, "Operazione aperta", "Canale, BUY/SELL, lotti, prezzo, SL e TP, con il messaggio del canale.",
+                  self.sw_n_open)
+        self.sw_n_close = Switch(s.get("notify_close", True))
+        self._row(l2, "Operazione chiusa", "Risultato in euro (con commissioni e swap) e se è andata a TP, SL o pareggio.",
+                  self.sw_n_close)
+        self.sw_n_sum = Switch(s.get("notify_summary", True))
+        self.tm_sum = QTimeEdit(QTime.fromString(s.get("notify_summary_time", "22:00"), "HH:mm"))
+        self.tm_sum.setDisplayFormat("HH:mm")
+        self.tm_sum.setFixedWidth(80)
+        self.tm_sum.setAlignment(Qt.AlignCenter)
+        sum_box = QHBoxLayout()
+        sum_box.addWidget(_label("alle", "muted"))
+        sum_box.addWidget(self.tm_sum)
+        sum_box.addWidget(self.sw_n_sum)
+        self._row(l2, "Riepilogo della giornata", "Operazioni aperte e chiuse, vinte e perse, guadagno della giornata, "
+                  "conto e operazioni ancora aperte con il loro messaggio. Ora del Mac.", sum_box)
+        for sw in (self.sw_n_open, self.sw_n_close, self.sw_n_sum):
+            sw.toggled.connect(lambda _c: self._notify_prefs())
+        self.tm_sum.timeChanged.connect(lambda _t: self._notify_prefs())
+        btns = QHBoxLayout()
+        btns.addStretch(1)
+        self.btn_n_test = _btn("Manda il riepilogo adesso", self.notify_summary_now)
+        self.btn_n_off = _btn("Scollega", self.notify_disconnect, "ghost")
+        btns.addWidget(self.btn_n_off)
+        btns.addWidget(self.btn_n_test)
+        l2.addLayout(btns)
+        lay.addWidget(c2)
+        lay.addStretch(1)
+        self._notify_refresh()
+        return w
+
+    def _notify_prefs(self):
+        """Le scelte delle notifiche si salvano subito."""
+        vals = {"notify_open": self.sw_n_open.isChecked(), "notify_close": self.sw_n_close.isChecked(),
+                "notify_summary": self.sw_n_sum.isChecked(), "notify_summary_time": self.tm_sum.time().toString("HH:mm")}
+        self.engine.settings.update(vals)
+        self.s.update(vals)
+
+    def _notify_refresh(self):
+        st = self.engine.settings.get()
+        on = bool(st.get("notify_enabled") and st.get("notify_bot_token") and st.get("notify_chat_id"))
+        self.lbl_notify_state.setText(_pill(GREEN if on else MUTED, "Notifiche attive" if on else "Non collegato"))
+        self.btn_n_test.setEnabled(on)
+        self.btn_n_off.setVisible(on)
+
+    def notify_connect(self):
+        token = self.ed_bot.text().strip()
+        if ":" not in token or len(token) < 20:
+            QMessageBox.warning(self, "Codice del bot", "Incolla il codice che ti ha dato @BotFather "
+                                "(è fatto così: 123456789:ABC…).")
+            return
+        try:
+            name = _busy(lambda: self.engine.call(self.engine.notifier.connect(token), timeout=40))
+        except Exception as e:
+            QMessageBox.warning(self, "Notifiche", f"Collegamento non riuscito:\n{e}")
+            return
+        self.s.update({k: self.engine.settings[k] for k in ("notify_bot_token", "notify_chat_id", "notify_enabled")})
+        self._notify_refresh()
+        QMessageBox.information(self, "Notifiche", f"Collegato al bot @{name}.\n\nTi ho mandato un messaggio di prova "
+                                "su Telegram.")
+
+    def notify_summary_now(self):
+        try:
+            ok = _busy(lambda: self.engine.call(self.engine.notifier.summary(force=True), timeout=40))
+        except Exception as e:
+            ok = False
+            QMessageBox.warning(self, "Notifiche", f"Riepilogo non inviato:\n{e}")
+            return
+        if ok:
+            QMessageBox.information(self, "Notifiche", "Riepilogo inviato su Telegram.")
+        else:
+            QMessageBox.warning(self, "Notifiche", "Riepilogo non inviato: controlla che MetaTrader e il bot siano collegati.")
+
+    def notify_disconnect(self):
+        if QMessageBox.question(self, "Notifiche", "Smettere di mandare le notifiche su Telegram?") != QMessageBox.Yes:
+            return
+        vals = {"notify_enabled": False, "notify_chat_id": ""}
+        self.engine.settings.update(vals)
+        self.s.update(vals)
+        self._notify_refresh()
+
     def _page_test(self):
         w, lay = self._page("Prova un messaggio", "Incolla un messaggio del canale: vedi come viene letto e cosa verrebbe "
                                                     "eseguito con le impostazioni attuali. Non viene inviato nulla.")

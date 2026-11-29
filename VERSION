@@ -1,4 +1,4 @@
-3.25
-Corretto «Migliora impostazioni»: con «una posizione per ogni TP» il lotto ora si divide in parti uguali tra le posizioni,
-così il rischio totale è lo stesso delle altre scelte (prima 3 TP = 3 volte i soldi in gioco e cali molto più grandi).
-Applicando una proposta così, la ripartizione viene messa anche per il canale. Nuovo logo dell'app.
+3.26
+Nuove notifiche su Telegram (Impostazioni → Notifiche): un tuo bot ti scrive quando si apre un'operazione
+(con il messaggio del canale), quando si chiude (risultato esatto e TP/SL/pareggio) e ogni sera il riepilogo
+della giornata (aperte, chiuse, vinte/perse, guadagno, conto e operazioni ancora aperte).

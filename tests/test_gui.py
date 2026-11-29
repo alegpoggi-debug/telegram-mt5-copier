@@ -64,7 +64,7 @@ class FakeClient:
 
 telethon.TelegramClient = FakeClient
 
-from PySide6.QtCore import QPoint, Qt  # noqa: E402
+from PySide6.QtCore import QPoint, Qt, QTime  # noqa: E402
 from PySide6.QtTest import QTest  # noqa: E402
 from PySide6.QtWidgets import QApplication, QInputDialog, QMessageBox  # noqa: E402
 
@@ -420,6 +420,46 @@ def main():
     d.test_in.setPlainText("XAUUSD BUY 2350\nSL 2340\nTP1 2355\nTP2 2360")
     d.run_test()
     check("SEGNALE BUY" in d.test_out.text() and "Verrebbe inviato" in d.test_out.text(), "prova un messaggio", d.test_out.text())
+    d.reject()
+
+    # ---------------------------------------------------- 5a) notifiche su Telegram
+    tok = "123456789:ABCdefGhIJKlmNoPQRstuVWXyz_0123456"
+    sent = []
+
+    def fake_post(token, method, data, timeout=15):
+        if method == "getMe":
+            return {"ok": token == tok, "result": {"username": "mio_bot"}}
+        if method == "getUpdates":
+            return {"ok": True, "result": [{"message": {"chat": {"id": 77, "type": "private"}}}]}
+        sent.append(data)
+        return {"ok": True}
+    eng.notifier.post = fake_post
+    eng.tg_authorized_saved = eng.tg_authorized
+    d = gui.SettingsDialog(win, eng, "Notifiche")
+    d.show()
+    check(d.stack.currentIndex() == d.PAGES.index("Notifiche") and "Non collegato" in d.lbl_notify_state.text(),
+          "pagina Notifiche, non collegato")
+    check(not d.btn_n_test.isEnabled(), "riepilogo disattivato finché non è collegato")
+    d.ed_bot.setText("sbagliato")
+    d.notify_connect()
+    check(MSGS and MSGS[-1][0] == "warn" and not eng.settings["notify_enabled"], "codice non valido: avviso")
+    d.ed_bot.setText(tok)
+    d.notify_connect()
+    check(eng.settings["notify_enabled"] and eng.settings["notify_chat_id"] and "attive" in d.lbl_notify_state.text(),
+          "bot collegato dalla pagina", (eng.settings["notify_chat_id"], d.lbl_notify_state.text()))
+    check(sent and "Notifiche collegate" in sent[-1]["text"], "messaggio di prova")
+    d.sw_n_close.setChecked(False)
+    d.tm_sum.setTime(QTime(21, 30))
+    check(eng.settings["notify_close"] is False and eng.settings["notify_summary_time"] == "21:30",
+          "scelte delle notifiche salvate subito")
+    d.sw_n_close.setChecked(True)
+    before = eng.settings.get()
+    d.save()
+    check({k for k in before if before[k] != eng.settings.get()[k]} == set(), "salvare non cambia le notifiche")
+    d = gui.SettingsDialog(win, eng, "Notifiche")
+    ANSWER["q"] = QMessageBox.Yes
+    d.notify_disconnect()
+    check(not eng.settings["notify_enabled"] and "Non collegato" in d.lbl_notify_state.text(), "«Scollega»")
     d.reject()
 
     # ---------------------------------------------------- 5b) tutto in un'unica finestra, con «← Indietro»

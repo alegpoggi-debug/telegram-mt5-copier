@@ -63,7 +63,15 @@ DEFAULTS = {
     "radar_channels": [],  # canali solo osservati dal Radar: lista di {"id": int, "name": str}
     "radar_days": 30,
     "channel_overrides": {},  # impostazioni personalizzate per canale: {"id canale": {chiave: valore}}
-    "removed_chats": [],      # canali tolti dall'elenco con il cestino
+    "removed_chats": [],
+    # notifiche su Telegram (bot dell'utente)
+    "notify_enabled": False,
+    "notify_bot_token": "",
+    "notify_chat_id": "",
+    "notify_open": True,
+    "notify_close": True,
+    "notify_summary": True,
+    "notify_summary_time": "22:00",      # canali tolti dall'elenco con il cestino
     "zone_wait": False,
     "zone_wait_seconds": 15,
     "min_sl_distance_pips": 40,   # non entra se il prezzo è a questi pips (o meno) dallo Stop Loss; 0 = no

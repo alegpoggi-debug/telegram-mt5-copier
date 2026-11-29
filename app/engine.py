@@ -86,6 +86,8 @@ class Engine:
     def __init__(self, ui):
         self.ui = ui
         self.settings = SettingsStore(DATA_DIR / "settings.json")
+        from .notifier import Notifier
+        self.notifier = Notifier(self)
         self.db = SignalDB(DATA_DIR / "signals.json")
         self.bridge: Bridge | None = None
         self.tg = None
@@ -184,6 +186,10 @@ class Engine:
                 if self.mt5_connected():
                     self._track_day()
                     await self._auto_manage()
+                    try:
+                        await self.notifier.tick()       # notifiche: chiusure e riepilogo serale
+                    except Exception:
+                        log.exception("notifiche")
                 self.ui.on_status(self.status_snapshot())
             except Exception:
                 log.exception("errore ciclo stato")
@@ -658,6 +664,7 @@ class Engine:
             q = await self._quote(orders[0]["symbol"])
             if q:
                 expected = (q[1] if orders[0]["side"] == "BUY" else q[0], q[2])
+        sent = []
         for o in orders:
             o["comment"] = f"TG#{key}" if key else "TG#manuale"
             desc = _desc(o)
@@ -669,6 +676,7 @@ class Engine:
             except BridgeError as e:
                 out.append(f"ERRORE {desc}: {e}")
                 continue
+            sent.append((o, res))
             if res.get("ok") == "1":
                 t = int(res.get("ticket") or 0)
                 if key:
@@ -677,6 +685,11 @@ class Engine:
                 self._slippage_alert(o, expected, res.get("price"), s)
             else:
                 out.append(f"RIFIUTATO {desc}: {res.get('msg')} (codice {res.get('retcode')})")
+        if sent:
+            try:
+                await self.notifier.on_open(key, [o for o, _r in sent], [r for _o, r in sent], s)
+            except Exception:
+                log.exception("notifica di apertura")
         return out
 
     def _slippage_alert(self, order, expected, filled, s):
