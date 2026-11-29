@@ -1,5 +1,4 @@
-3.24
-Radar più preciso: considera lo spread massimo come la copia vera (con lo spread troppo alto aspetta o salta il segnale).
-«Migliora impostazioni» ora calcola gli euro esattamente come il Radar (lotto per posizione, swap e commissioni)
-e usa i dati del broker salvati dal Radar. «Ferma» chiude subito tutti i calcoli.
-Nuovo design della schermata principale: riquadri con conto, guadagno di oggi, operazioni aperte e profitto in corso.
+3.25
+Corretto «Migliora impostazioni»: con «una posizione per ogni TP» il lotto ora si divide in parti uguali tra le posizioni,
+così il rischio totale è lo stesso delle altre scelte (prima 3 TP = 3 volte i soldi in gioco e cali molto più grandi).
+Applicando una proposta così, la ripartizione viene messa anche per il canale. Nuovo logo dell'app.

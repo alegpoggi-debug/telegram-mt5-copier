@@ -475,6 +475,8 @@ class OptimizeDialog(QDialog):
             if k in CHANNEL_KEYS and k in cfg:
                 if k == "tp_index" and cfg.get("multi_tp_mode") != "index":
                     continue
+                if k == "lot_split" and cfg.get("multi_tp_mode") != "split":
+                    continue
                 mine[k] = cfg[k]
         all_over[str(self.cid)] = mine
         self.engine.settings.update({"channel_overrides": all_over})

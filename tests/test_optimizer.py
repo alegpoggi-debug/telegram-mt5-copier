@@ -186,6 +186,17 @@ def main():
           any("Solo il primo TP" in c[2] for c in ch), "elenco delle impostazioni che cambiano", ch)
     check(next(c for c in ch if c[0] == "Margine")[1] == "non usato", "margine «non usato» se l'attesa è spenta", ch)
     check(optimizer.changes(cur, cur) == [], "nessuna differenza se uguali")
+    # «una posizione per ogni TP»: il lotto si divide in parti uguali → stesso rischio totale di una posizione sola
+    split_cfgs = [c for n, c in optimizer.TP_CHOICES if c["multi_tp_mode"] == "split"]
+    check(split_cfgs and all(c.get("lot_split") == optimizer.EQUAL_SPLIT for c in split_cfgs),
+          "proposte con più posizioni: lotto diviso in parti uguali")
+    sx = dict(radar_s, multi_tp_mode="split", lot_split=optimizer.EQUAL_SPLIT)
+    sig3 = radar.RSignal(1, T0 + 600, "XAUUSD", "buy", "market", None, None, 1990.0, [2010.0, 2020.0, 2030.0], "x")
+    radar.simulate_signal(sig3, bars, [], sx, point=0.01)
+    check(sig3.n_pos == 3 and abs(sig3.lots - 1.0) < 1e-9, "3 posizioni con un terzo del lotto ciascuna", (sig3.n_pos, sig3.lots))
+    ch = optimizer.changes(dict(cur, multi_tp_mode="split", lot_split=""), dict(cur, multi_tp_mode="split",
+                                                                               lot_split=optimizer.EQUAL_SPLIT))
+    check(any(c[0] == "Ripartizione del lotto tra i TP" and "parti uguali" in c[2] for c in ch), "spiegata nelle differenze", ch)
 
     # ---- interruzione
     stop = optimizer.Run(payload, workers=1)

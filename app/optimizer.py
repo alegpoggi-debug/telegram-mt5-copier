@@ -22,12 +22,16 @@ from . import radar
 from .parser import parse_message
 
 # impostazioni che il miglioramento può cambiare (tutte esistono anche nel ⚙ del canale)
-KEYS = ["multi_tp_mode", "tp_index", "be_on_tp1", "zone_wait", "zone_margin_points", "zone_wait_seconds",
+KEYS = ["multi_tp_mode", "tp_index", "be_on_tp1", "lot_split", "zone_wait", "zone_margin_points", "zone_wait_seconds",
         "be_after_points", "tp_hit_action", "min_sl_distance_pips"]
 
+# con «una posizione per ogni TP» il lotto si divide in parti uguali tra le posizioni: stesso rischio totale
+# del segnale delle altre scelte (altrimenti 3 TP = 3 volte i soldi in gioco e 3 volte i cali)
+EQUAL_SPLIT = "1,1,1,1,1,1,1,1,1,1"
+
 TP_CHOICES = [
-    ("split", {"multi_tp_mode": "split", "be_on_tp1": False}),
-    ("split_be", {"multi_tp_mode": "split", "be_on_tp1": True}),
+    ("split", {"multi_tp_mode": "split", "be_on_tp1": False, "lot_split": EQUAL_SPLIT}),
+    ("split_be", {"multi_tp_mode": "split", "be_on_tp1": True, "lot_split": EQUAL_SPLIT}),
     ("first", {"multi_tp_mode": "first", "be_on_tp1": False}),
     ("tp2", {"multi_tp_mode": "index", "tp_index": 2, "be_on_tp1": False}),
     ("last", {"multi_tp_mode": "last", "be_on_tp1": False}),
@@ -45,7 +49,7 @@ LABELS = {
     "zone_wait": "Aspetta il prezzo del segnale", "zone_margin_points": "Margine",
     "zone_wait_seconds": "Tempo massimo di attesa", "be_after_points": "Pareggio automatico dopo",
     "tp_hit_action": "Messaggio «TP raggiunto»", "min_sl_distance_pips": "Distanza minima dallo Stop Loss",
-    "tp_index": "TP scelto",
+    "tp_index": "TP scelto", "lot_split": "Ripartizione del lotto tra i TP",
 }
 
 
@@ -66,6 +70,10 @@ def describe_value(key, value, s=None) -> str:
                 "partial_be": "Chiudi una parte e SL a pareggio"}.get(value, str(value))
     if key == "min_sl_distance_pips":
         return "nessun controllo" if not value else f"{value} pips"
+    if key == "lot_split":
+        if not value:
+            return "lotto intero su ogni posizione"
+        return "in parti uguali (stesso rischio totale)" if value == EQUAL_SPLIT else str(value)
     return str(value)
 
 
@@ -77,13 +85,13 @@ def changes(current: dict, proposal: dict) -> list[tuple[str, str, str]]:
             continue
         if k in ("zone_margin_points", "zone_wait_seconds") and not proposal.get("zone_wait"):
             continue
-        if k == "be_on_tp1" and proposal.get("multi_tp_mode") != "split":
+        if k in ("be_on_tp1", "lot_split") and proposal.get("multi_tp_mode") != "split":
             continue
         if current.get(k) != proposal.get(k):
             old = describe_value(k, current.get(k), current)
             if k in ("zone_margin_points", "zone_wait_seconds") and not current.get("zone_wait"):
                 old = "non usato"
-            if k == "be_on_tp1" and current.get("multi_tp_mode") != "split":
+            if k in ("be_on_tp1", "lot_split") and current.get("multi_tp_mode") != "split":
                 old = "non usato"
             out.append((LABELS[k], old, describe_value(k, proposal.get(k), proposal)))
     return out

@@ -5,9 +5,10 @@ import datetime as dt
 import html
 import threading
 import time
+from pathlib import Path
 
 from PySide6.QtCore import QObject, QRectF, QSize, Qt, QTime, QUrl, Signal
-from PySide6.QtGui import QColor, QDesktopServices, QPainter
+from PySide6.QtGui import QColor, QDesktopServices, QPainter, QPixmap
 from PySide6.QtWidgets import (
     QAbstractButton, QAbstractItemView, QApplication, QComboBox, QDialog, QDoubleSpinBox, QFileDialog, QFrame,
     QHBoxLayout, QHeaderView, QInputDialog, QLabel, QLineEdit, QListWidget, QListWidgetItem, QMainWindow,
@@ -173,10 +174,17 @@ class MainWindow(QMainWindow):
         _fit_to_screen(self, 1240, 780)
 
         # ---- intestazione
-        logo = QLabel("C")
-        logo.setObjectName("logo")
-        logo.setFixedSize(30, 30)
-        logo.setAlignment(Qt.AlignCenter)
+        logo = QLabel()
+        logo.setFixedSize(32, 32)
+        icon_path = Path(__file__).resolve().parent / "icon.png"
+        pm = QPixmap(str(icon_path)) if icon_path.exists() else QPixmap()
+        if not pm.isNull():
+            pm.setDevicePixelRatio(2.0)
+            logo.setPixmap(pm.scaled(64, 64, Qt.KeepAspectRatio, Qt.SmoothTransformation))
+        else:
+            logo.setText("C")
+            logo.setObjectName("logo")
+            logo.setAlignment(Qt.AlignCenter)
         title = _label("Copier", "h1")
         self.lbl_tg, self.lbl_mt5 = (_label("", "pill") for _ in range(2))
         self.lbl_mode = _label("", "pill")
