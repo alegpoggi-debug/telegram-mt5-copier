@@ -1,17 +1,24 @@
 """Il «cervello» dell'assistente: capisce cosa gli scrivi in italiano normale.
 
-Niente servizi esterni: frasi, sinonimi, modi di dire e piccoli errori di battitura vengono riconosciuti qui.
-- norm():        minuscole, senza accenti né emoji
-- fix_typos():   corregge le parole scritte male («resocnto» → «resoconto»)
-- understand():  che cosa vuoi (resoconto, foto, chiudere, prezzo, saluto…)
-- period():      di che periodo parli (oggi, ieri, settimana scorsa, da lunedì, ultimi 3 giorni…)
-- match_symbols / symbol_names: di quale strumento parli («oro», «bitcoin», «eurusd»…)
+Niente servizi esterni e niente costi: tutto gira sul Mac.
+- norm():          minuscole, senza accenti né emoji
+- fix_typos():     corregge le parole scritte male («resocnto» → «resoconto»)
+- understand():    che cosa vuoi, con le regole (resoconto, foto, chiudere, prezzo, saluto…)
+- Semantic:        il «senso della frase»: confronta le frasi mai viste con centinaia di esempi (e con quelle che
+                   ti ha insegnato tu) per capire cosa vuoi dire anche con parole diverse
+- analyze():       regole + canali/periodi/strumenti nominati + senso della frase, con il grado di sicurezza
+- split_multi():   più domande nello stesso messaggio («com'è andata oggi e cosa ho aperto?»)
+- period()/bounds(): di che periodo parli (oggi, ieri, settimana scorsa, novembre, 15/11, dal 1 al 10…)
+- symbol_names / match_symbols / find_channels: di quale strumento o canale parli
 """
 from __future__ import annotations
 
+import datetime as dt
 import difflib
+import math
 import re
 import unicodedata
+from collections import Counter
 
 # ============================================================================ parole
 VOCAB = set("""
@@ -39,6 +46,10 @@ drawdown calo media totale sempre inizio dall
 oro gold argento silver bitcoin euro dollaro sterlina petrolio nasdaq
 barzelletta battuta barzellette robot intelligente intelligenza umano consiglio consigli conviene comprare
 vendere previsione previsioni versione orario adesso ancora tutto tutte tutti metà meta parte
+gennaio febbraio marzo aprile maggio giugno luglio agosto settembre ottobre novembre dicembre
+media medie medio durata record proiezione stima striscia consecutive filotto confronta confronto paragona
+rispetto differenza significa spiegami definizione serve aggiornami novita successo riassunto situazione
+fascia orari giornata migliore peggiore sempre ultime ore quest
 """.split())
 
 COMMON = set("""
@@ -49,11 +60,30 @@ copiato copiare copiati preso presa entrato entrata ignorato ignorati saltato
 corso corsa prendi take profit stop loss massima massimi perdono perde rendono guadagnano devo dovrei start menu
 annulla conferma procedi lascia stare perdere dormire domani notte loro solo dopo prima poi qui
 quella quello quelle quelli configurazione quando
+gira girando girano gli conti configurazione rischiando graficamente proteggi
+aggiornato aggiornata creato daccordo dati dato
 aggiornato aggiornata creato proteggi
 scusa scusami senti ascolta allora dimmi dici favore piacere perfavore please raga ragazzi bro zio
 ehi hey beh ehm uhm mmm sapresti puoi dirmi vorrei sapere potresti quando puoi
+letto tetto molto tutto detto scritto dentro sotto sopra forse meglio peggio sempre qualcosa nessuno niente ogni
+altro altri altre subito presto tardi sera mattina mattino pomeriggio casa lavoro tempo volta volte modo punto mano
+vita cosa cose fare farai faccio fanno fatte dice dico detto vado vai andare andiamo vieni venire torna tornare
+sento senti visto vista vedo vede guardo stesso stessa stessi proprio davvero veramente sicuro sicura certo certa
+bello bella brutto brutta buono buona cattivo grande piccolo piccola nuovo nuova vecchio vecchia lungo lunga corto
+alto alta basso bassa primo prima ultimo seconda secondo terzo terza oppure comunque mentre dove come quale quali
+nostro nostra vostro vostra loro suoi sue mio mia miei mie tuo tua tuoi tue suo sua questo questa questi queste
+quello quella quelli quelle qualche ciascuno tanto tanti tante poco pochi poche troppo troppi troppe abbastanza
+lettera parola parole numero numeri soldi euro dollari volere potere dovere sapere avere essere stare dare
+dormire mangiare bere uscire entrare parlare chiedere rispondere aspettare aspetta aspetto capire capisco
+lasciare lascia prendere metto mette mettere tenere tieni tiene porta portare usare usa uso cercare trova
+trovare pensare penso credo credere sembra piace piacere serve servire basta bastano stasera stanotte domattina
+amico amici amica famiglia moglie marito figlio figlia mamma papa fratello sorella ragazzo ragazza persona gente
+telefono computer internet messaggio messaggi chat gruppo programma programmi app applicazione
 """.split())
 
+MONTHS = ["gennaio", "febbraio", "marzo", "aprile", "maggio", "giugno", "luglio", "agosto", "settembre", "ottobre",
+          "novembre", "dicembre"]
+_M = "|".join(MONTHS)
 NUMBERS = {"un": 1, "uno": 1, "una": 1, "due": 2, "tre": 3, "quattro": 4, "cinque": 5, "sei": 6, "sette": 7,
            "otto": 8, "nove": 9, "dieci": 10, "quindici": 15, "venti": 20, "trenta": 30}
 WEEKDAYS = ["lunedi", "martedi", "mercoledi", "giovedi", "venerdi", "sabato", "domenica"]
@@ -117,6 +147,8 @@ def _closest(w: str, words, best=None) -> tuple:
         if d > limit or d > best[1]:
             continue
         r = difflib.SequenceMatcher(None, w, c).ratio()
+        if len(w) <= 5 and r < 0.8:                     # parole corte: solo se davvero quasi uguali
+            continue
         if d < best[1] or r > best[2]:
             best = (c, d, r)
     return best
@@ -153,8 +185,23 @@ def strip_fillers(t: str) -> str:
     return t
 
 
+# abbreviazioni da chat → parole intere
+ABBREV = {"xke": "perche", "xk": "perche", "perke": "perche", "pk": "perche", "nn": "non", "cmq": "comunque",
+          "qnt": "quanto", "qnto": "quanto", "qnte": "quante", "qnti": "quanti", "ke": "che", "k": "che", "x": "per",
+          "tt": "tutto", "tvb": "ti voglio bene", "sn": "sono", "qlc": "qualcosa", "qlcs": "qualcosa",
+          "msg": "messaggio", "op": "operazione", "ops": "operazioni", "pos": "posizioni", "sett": "settimana",
+          "risp": "rispondi", "pls": "per favore", "plz": "per favore", "thx": "grazie", "grz": "grazie",
+          "nulla": "niente", "dv": "dove", "qnd": "quando", "qndo": "quando", "cn": "con", "sl": "sl", "be": "be",
+          "anke": "anche", "kosa": "cosa", "ki": "chi", "ankora": "ancora", "kome": "come", "pke": "perche",
+          "ce": "c e", "cè": "c e", "gg": "giorni", "h": "ore", "min": "minuti", "eur": "euro"}
+
+
+def expand(t: str) -> str:
+    return " ".join(ABBREV.get(w, w) for w in t.split())
+
+
 def clean(text: str) -> str:
-    return strip_fillers(fix_typos(strip_fillers(norm(text))))
+    return strip_fillers(fix_typos(expand(strip_fillers(norm(text)))))
 
 
 def _has(t: str, pattern: str) -> bool:
@@ -167,64 +214,128 @@ _Q_HOW = r"\b(come (si|faccio|posso|devo)|cosa devo fare per|in che modo|spiegam
 RULES = [
     ("greet_short", r"^(ciao|salve|buongiorno|buonasera|buon pomeriggio|hey|ehi|ei|hola|yo|eccomi|bot)( \w+)?"
                     r"( come (va|stai))?$", None),
+    ("digest", r"\b(aggiornami|cosa (e|mi sono|ho) (successo|perso)|che (e )?successo|cos e successo|novita|"
+               r"fammi (un |il )?riassunto|riassunto|riassumi|cosa mi sono perso|come siamo messi|situazione|"
+               r"fammi il punto|punto della situazione|cosa e cambiato|cos e cambiato|che e cambiato|"
+               r"ci sono cambiamenti|c e di nuovo|ce di nuovo|niente di nuovo|qualcosa di nuovo)\b",
+     r"\b(guadagn\w*|profitt\w*|perdit\w*|soldi|risultat\w*)\b"),
     ("howto", _Q_HOW, None),
+    ("explain", r"\b(cos e|cosa e|che cos e|che cosa e|cosa significa|che significa|cosa vuol dire|che vuol dire|"
+                r"cosa vuole dire|cosa si intende|significato|definizione|spiegami (cos|cosa|che|il|la|lo|l|un|una|"
+                r"gli|le|i)|a cosa serve|a cosa servono|a che serve|come funziona|come funzionano|cosa sono|"
+                r"che sono|che differenza|differenza tra|cosa intendi (per|con)|che intendi (per|con))\b",
+     r"\b(e successo|e cambiato|arrivat\w*|mandato|scritto|pubblicato)\b"),
+    ("projection", r"\b(se continuo|se va avanti|se andiamo avanti|se continua|proiezion\w*|proietta\w*|"
+                   r"di questo passo|a questo ritmo|continuando cosi|andando avanti cosi|quanto (faro|guadagnero|"
+                   r"potrei fare|potrei guadagnare|avro fatto|avro guadagnato)|a fine (mese|anno|settimana)|"
+                   r"stima|stime|stimami|stimare|in un anno quanto)\b", None),
     ("advice", r"\b(devo|dovrei|conviene|mi consigli\w*|consiglio|cosa compro|compro o vendo|previsione|previsioni|"
-               r"prevedi|salira|scendera|andra su|andra giu|sale o scende|cosa faresti|investire|investo)\b", None),
+               r"prevedi|salira|scendera|andra su|andra giu|sale o scende|cosa faresti|investire|investo)\b",
+     r"\b(canal\w*|giorno della settimana|giorni della settimana|ora del giorno|orario|orari)\b"),
     ("why", r"\b(perche|come mai|motivo|per quale ragione)\b", None),
+    ("negated", r"\b(non|mai) (chiuder\w*|chiud\w*|mettere|metterla|metterle|metterlo|metti|fermar\w*|ferma\w*|"
+                r"toccar\w*|tocca\w*|vendere|comprare)\b", None),
     ("close", r"\b(chiudi|chiudere|chiudile|chiudila|chiudilo|chiudimele|chiudetele|chiudimi|close|esci|"
               r"liquida|incassa|prendi (il )?profitto)\b", r"\b(quando|quante|quanti|ha chiuso|hai chiuso)\b"),
-    ("breakeven", r"\b(metti|porta|portale|portala|sposta|fai|mettile|mettila|mettilo)\b.*\b(pareggio|break ?even|be)\b"
-                  r"|^(a |in )?(pareggio|break ?even)\b|\bproteggi\w*\b|\brisk ?free\b", None),
-    ("pause", r"\b(pausa|fermati|ferma|ferma tutto|sospendi|stoppa|blocca|non copiare|smetti)\b|\bstop\b(?! ?loss)",
-     r"\b(quanto|perche|e in pausa|sei in pausa)\b"),
-    ("resume", r"\b(riprendi|riparti|riattiva|ricomincia|sblocca|riavvia la copia|torna a copiare|ricomincia a copiare)\b",
+    ("breakeven", r"\b(metti|porta|portale|portala|sposta|fai|mettile|mettila|mettilo)\b.*\b(pareggio|break ?even|be|"
+                  r"in pari|all entrata|a entrata|al prezzo di entrata|al prezzo d entrata)\b"
+                  r"|^(a |in )?(pareggio|break ?even)\b|\bproteggi\w*\b|\brisk ?free\b"
+                  r"|\b(stop|sl|stop loss) (a|in|al) (pareggio|pari|be|break ?even|entrata)\b", None),
+    ("pause", r"\b(pausa|fermati|ferma|ferma tutto|sospendi|stoppa|blocca|non copiare|smetti|basta (copiare|"
+              r"segnali|operare|trading|operazioni)|stand ?by|smettila|smetti di aprire|non aprire (piu|altre|nuove)|"
+              r"non (aprire|copiare) (piu|altro|nient\w*)|per oggi basta|basta per oggi|basta cosi per oggi)\b"
+              r"|\bstop\b(?! ?loss)",
+     r"\b(quanto|perche|e in pausa|sei in pausa|dove|gli stop|lo stop|sposta|spostare|metti lo stop|"
+     r"stop (a|in|al) (pareggio|pari|be|entrata)|loro stop|con (gli |i loro )?stop|stop delle|stop dell)\b"),
+    ("resume", r"\b(riprendi|riparti|riattiva|riattivati|ricomincia|sblocca|riavvia la copia|torna a copiare|"
+               r"ricomincia a copiare|torna operativo|rimettiti a copiare|torna a lavorare|tornare a (copiare|operare|"
+               r"lavorare)|riprendere|ripartire|riattivare|ricominciare)\b",
      None),
+    ("status", r"\b(stai andando|stai girando|stai funzionando|sei attivo|sei acceso|sei collegato|sei online|"
+               r"sei vivo|sei sveglio)\b", None),
     ("joke", r"\b(barzellett\w*|battut\w*|fammi ridere|scherzo|fai ridere|qualcosa di divertente)\b", None),
     ("identity", r"\b(chi sei|come ti chiami|sei un robot|sei un bot|sei (una |un )?(ai|ia|intelligenza|umano|persona|"
-                 r"vero)|chi ti ha (fatto|creato|programmato)|cosa sei|tuo nome)\b", None),
+                 r"vero)|chi ti ha (fatto|creato|programmato)|cosa sei|tuo nome|con chi (sto parlando|parlo)|"
+                 r"sei un (programma|software|app|computer|robottino))\b", None),
     ("howareyou", r"^(e )?(come stai|tutto bene|come va|come te la passi|stai bene|come butta)( tu| te)?$", None),
     ("market", r"\b(mercato|mercati|borsa|weekend|fine settimana)\b.*\b(aperto|aperti|chiuso|chiusi|apre|aprono|chiude|"
-               r"chiudono)\b|\b(quando|a che ora) (apre|aprono|riapre|chiude|chiudono)\b|\bmercato (e )?aperto\b", None),
+               r"chiudono)\b|\b(quando|a che ora) (apre|aprono|riapre|riaprono|chiude|chiudono)\b"
+               r"|\bmercato (e )?aperto\b|\b(aperto|aperti|chiuso|chiusi) (il |i |la )?(mercato|mercati|borsa)\b"
+               r"|\b(si opera|si puo operare|si lavora|si fa trading|si puo fare trading|si puo tradare)\b"
+               r"|^(ora |adesso )?(e )?(aperto|chiuso)( ora| adesso| oggi)?$", None),
     ("spread", r"\bspread\b", None),
     ("price", r"\b(prezzo|prezzi|quotazion\w*|quota|quanto (vale|sta|costa)|a quanto (sta|e|si trova)|valore attuale|"
-              r"livello attuale|dov e il prezzo|dove sta)\b", r"\b(aperta a|entrata|stop loss|take profit|sl|tp)\b"),
-    ("time", r"\b(che ore sono|che ora e|che ora sono|che giorno e|che data e|data di oggi|orario attuale)\b", None),
+              r"livello attuale|dov e il prezzo|dove sta|quanto fa|a quanto e arrivat\w*|dove e arrivat\w*)\b",
+     r"\b(aperta a|entrata|stop loss|take profit|sl|tp|conto|saldo|patrimonio|equity|capitale|soldi|media|"
+     r"mediamente|ho fatto|abbiamo fatto|oggi|ieri)\b"),
+    ("time", r"\b(che ore sono|che ora e|che ora sono|che giorno e|che data e|data di oggi|orario attuale)\b",
+     r"\b(migliori|migliore|peggiori|peggiore|guadagn\w*)\b"),
     ("version", r"\b(versione|aggiornat\w*|ultima versione|aggiornamento|aggiornamenti)\b", None),
     ("last_signal", r"\b(ultim\w* (segnal\w*|messagg\w*)|segnali di oggi|nuovi segnali|cosa ha (mandato|scritto|"
-                    r"detto)|e arrivato qualcosa|arrivato (un |qualche )?segnale|ci sono segnali)\b", None),
+                    r"detto)|e arrivato qualcosa|arrivato (un |qualche )?segnale|ci sono segnali|segnali (sono )?arrivati|"
+                    r"arrivati (dei |i )?segnali|che segnali|(hanno|ha) (mandato|scritto|pubblicato)|"
+                    r"arrivato (dai|dal|da) canal\w*|e arrivato)\b", None),
     ("channels_rank", r"\b(canal\w*)\b.*\b(miglior\w*|peggior\w*|rend\w*|guadagn\w*|classifica|meglio|peggio|"
-                      r"funziona|perde|perdono)\b|\b(miglior\w*|peggior\w*|quale) canal\w*\b|\bclassifica\b", None),
+                      r"funziona|perde|perdono|piu bravo|piu bravi|va meglio|vanno meglio|conviene|piu soldi|"
+                      r"piu forte|profittevol\w*|fa perdere|fanno perdere|fa guadagnare|fanno guadagnare)\b"
+                      r"|\b(miglior\w*|peggior\w*|quale) canal\w*\b|\bclassifica\b", None),
     ("channels", r"\b(quali|che|quanti|lista|elenco|segui|copi|ascolti|osservi)\b.*\bcanal\w*\b|^canal\w*$", None),
-    ("settings", r"\b(lott\w*|rischio|rischi|impostazion\w*|modalita prova|in prova|conto reale|quante operazioni "
-                 r"(posso|al massimo)|massimo di|distanza minima|come sei impostato|configurazion\w*)\b", None),
+    ("settings", r"\b(lott\w*|rischio|rischi|rischiando|rischiare|rischi per|impostazion\w*|modalita prova|in prova|conto reale|quante operazioni "
+                 r"(posso|al massimo)|massimo di|distanza minima|come sei impostato|configurazion\w*|configurat\w*|"
+                 r"riepilogo serale|a che ora (mi )?(mandi|invii|arriva|arrivano|manderai) (il )?(riepilogo|"
+                 r"resoconto|notific\w*))\b", None),
+    ("compare", r"\b(rispetto (a|al|alla|allo|ai|alle|agli)|confronta\w*|confronto|paragona\w*|paragone|contro|vs|"
+                r"versus)\b|\b(meglio|peggio) (di|del|della|dello|dei|delle|degli|rispetto)\b"
+                r"|\b(meglio|peggio)\b.*\b(o|oppure)\b|\b(era|e stata|e stato|sono stati|andava|andata) (meglio|peggio)\b",
+     r"\b(di solito|a che ora|in che ora|che giorno|quale giorno|in che giorno)\b"),
+    ("best_time", r"\b(giorn\w* (migliore|peggiore|migliori|peggiori)|(miglior|peggior) giorn\w*|a che ora|in che ora|"
+                  r"orari\w* (migliore|migliori|peggiore)|ora migliore|ora peggiore|fascia oraria|"
+                  r"(che|quale) giorno della settimana|giorno della settimana|quando guadagno di piu|"
+                  r"quando (va|vanno|vado) meglio|che ora del giorno|in (quale|che) giorno|quale giorno|"
+                  r"momento migliore|momenti migliori|giorno in cui|ora in cui|orario in cui|giorni in cui|"
+                  r"ora del giorno|ore del giorno|giorn\w* con (piu|meno)|ora con (piu|meno)|ore (sono )?le migliori|"
+                  r"ore migliori|ore peggiori|che ore sono le)\b",
+     r"\b(mercato|apre|chiude|riepilogo|notifica|notifiche)\b"),
     ("drawdown", r"\b(drawdown|draw down|calo massimo|perdita massima|serie (peggiore|negativa|di perdite)|"
                  r"periodo peggiore|quanto ho perso al massimo)\b", None),
-    ("floating", r"\b(sto|stiamo|stanno|sono) (guadagn\w*|perd\w*|andando|in positivo|in negativo)\b|\b(in questo momento|al momento|adesso|"
+    ("streak", r"\b(di fila|consecutiv\w*|striscia|serie (attuale|positiva|vincente|in corso)|filotto)\b", None),
+    ("records", r"\b(record|piu grande|piu grosso|piu grossa|massimo guadagno|guadagno massimo|maggior guadagno|"
+                r"vincita piu|perdita piu|peggior perdita|di sempre)\b", None),
+    ("averages", r"\b(in media|media|medie|medio|mediamente|profit factor|fattore di profitto|aspettativa|expectancy|"
+                 r"quanto (dura|durano)|durata)\b", None),
+    ("floating", r"\b(sto|stiamo|stanno|sono) (guadagn\w*|perd\w*|in positivo|in negativo)\b|\b(in questo momento|al momento|adesso|"
                  r"ora|attualmente|in corso)\b.*\b(guadagn\w*|perd\w*|profitt\w*|in positivo|in negativo|verde|rosso)\b"
                  r"|\b(profitto|guadagno) (in corso|flottante|attuale)\b|\bflottante\b", None),
-    ("chart", r"\b(foto|fotografia|grafico|grafici|immagine|immagini|screenshot|screen|chart|candele)\b"
+    ("chart", r"\b(foto|fotografia|grafico|grafici|graficamente|immagine|immagini|screenshot|screen|chart|candele)\b"
               r"|\b(ultim[ao]|quell[ao]|precedente|prossima|successiva) (operazione|trade|posizione)\b"
-              r"|^(la |l )?(precedente|successiva|prossima|un altra|altra)$"
+              r"|^(la |l )?(precedente|successiva|prossima|un altra|altra)$|\b(com e|come e) andata l ultima\b"
               r"|\b(vedere|mostra\w*|vedi|guarda)\b.*#?\b\d{4,}\b", None),
     ("account", r"\b(saldo|conto|equity|margine|capitale|soldi|patrimonio|portafoglio|quanto ho)\b",
-     r"\b(quanto ho (guadagnato|perso|fatto|vinto))\b"),
-    ("history", r"\b(storico|storia|ultime operazioni|ultimi trade|chiuse|chiusi|chiusa|chiuso|operazioni passate)\b",
+     r"\b(ho|abbiamo) (guadagnato|perso|fatto|vinto)\b"),
+    ("history", r"\b(storico|storia|ultime operazioni|ultimi trade|chiuse|chiusi|chiusa|chiuso|operazioni passate|"
+                r"concluse|conclusi|terminate|terminati|completate)\b",
      r"\b(oggi|ieri|settiman\w*|mese|anno|giorni|lunedi|martedi|mercoledi|giovedi|venerdi|sabato|domenica|"
-     r"stamattina|totale|quante|quanti)\b"),
-    ("positions", r"\b(aperte|aperta|aperti|aperto|in corso|posizioni|posizione|pendenti|ordini|attive|stop loss|"
-                  r"take profit|sl|tp|quanto manca)\b", r"\b(quant[ei]|quanti)\b.*\b(ho|hai|ha|abbiamo) apert\w*"),
+     r"stamattina|totale|quante|quanti|" + _M + r")\b"),
+    ("positions", r"\b(aperte|aperta|aperti|aperto|in corso|posizioni|posizione|pendenti|ordini|attive|attivi|"
+                  r"stop loss|take profit|sl|tp|quanto manca|a che punto|in ballo|in piedi|(sta|stanno) girando|"
+                  r"dove (sono|e|sta|stanno) (gli |lo |il |i )?(stop|sl|tp|take|target)|(che|quali) (operazioni|trade|"
+                  r"posizioni) (stanno|sono|ci sono|ho))\b",
+     r"\b(quant[ei]|quanti)\b.*\b(ho|hai|ha|abbiamo) apert\w*"),
     ("report", r"\b(resocont\w*|riepilog\w*|report|bilancio|rendiconto|sommario|risultat\w*|guadagn\w*|profitt\w*|"
                r"pers[oaie]|perdit\w*|vint[oaie]|vincit\w*|percentual\w*|win ?rate|andando|andata|andato|andate|"
                r"quanto|quante|quanti|statistic\w*|oggi|ieri|settiman\w*|mese|anno|giorni|ho fatto|abbiamo fatto|"
                r"totale|in tutto|migliore operazione|peggiore operazione|operazione migliore|operazione peggiore|"
-               r"rendimento|com e andata|come e andata|come sta andando|come va)\b", None),
+               r"rendimento|com e andata|come e andata|come sta andando|come va|i conti|conti di|" + _M + r")\b", None),
     ("status", r"\b(stato|funzion\w*|acces[oa]|spent[oa]|attivo|attiva|collegat\w*|online|ci sei|tutto ok|tutto bene|"
-               r"problem\w*|errori|sei sveglio|sei li|stai lavorando)\b", None),
-    ("goodnight", r"\b(buonanotte|notte|a domani|ci sentiamo|a dopo|ciao ciao|arrivederci|vado a dormire)\b", None),
+               r"problem\w*|errori|sei sveglio|sei li|stai lavorando|tutto a posto|tutto apposto|operativo|operativi)\b",
+     None),
+    ("goodnight", r"\b(buonanotte|notte|a domani|ci sentiamo|ci vediamo|a dopo|a piu tardi|a presto|ciao ciao|"
+                  r"arrivederci|vado a dormire|vado a letto|a letto)\b", None),
     ("greet", r"\b(ciao|salve|buongiorno|buonasera|buon pomeriggio|hey|ehi|ei|hola|yo|start|menu|eccomi)\b", None),
     ("help", r"\b(aiuto|help|comandi|sai fare|cosa puoi fare|cosa fai|funzioni|istruzioni|cosa posso chiederti|"
-             r"cosa ti posso chiedere)\b", None),
-    ("thanks", r"\b(grazie|graziee|grz|thx|thanks|gentilissimo|gentile)\b", None),
+             r"cosa ti posso chiedere|che domande|domande posso|cosa posso (domandarti|farti)|aiutami|aiutarmi|"
+             r"mi puoi aiutare|puoi aiutarmi|mi aiuti)\b", None),
+    ("thanks", r"\b(grazie|graziee|grz|thx|thanks|gentilissimo|gentile|ringrazi\w*)\b", None),
     ("praise", r"\b(bravo|bravissimo|grande|sei forte|sei un mito|ottimo lavoro|ti amo|ti voglio bene|sei il migliore|"
                r"fantastico|geniale|spettacolo)\b", None),
     ("insult", r"\b(stupid\w*|scem\w*|inutile|idiota|cretin\w*|fai schifo|non capisci|non servi|deficiente|incapace)\b",
@@ -234,28 +345,43 @@ RULES = [
     ("yes", r"^(si|sii|si si|esatto|confermo|conferma|vai|procedi|fallo|certo che si)$", None),
     ("no", r"^(no|nope|annulla|lascia stare|lascia perdere|niente|non farlo|no grazie|meglio di no)$", None),
 ]
+RULE_WORDS: set = set()
 for _n, _p, _x in RULES:        # le parole intere usate nelle regole sono «giuste»: non vanno corrette
     _src = re.sub(r"\\w\*?|\\d\{[^}]*\}", "§", re.sub(r"\\[bsS]", " ", _p + " " + (_x or "")))
-    VOCAB.update(re.findall(r"(?<![a-z])[a-z]{4,}(?![a-z\[(?§])", _src))
-_TARGETS = sorted(VOCAB - COMMON)
+    RULE_WORDS.update(re.findall(r"(?<![a-z])[a-z]{4,}(?![a-z\[(?§])", _src))
+VOCAB.update(RULE_WORDS)
+_TARGETS = sorted((VOCAB - COMMON) | RULE_WORDS)
 _COMMON_TARGETS = sorted(COMMON)
 _COMPILED = [(n, re.compile(p), re.compile(x) if x else None) for n, p, x in RULES]
-ACTIONS = {"close", "breakeven", "pause", "resume", "why", "advice", "howto"}
-FOLLOW_UP = {"report", "positions", "chart", "history", "drawdown", "channels_rank", "price", "spread", "account"}
 
-
-def route(text: str) -> str:
-    """Come understand(), con i ripieghi: un periodo da solo è un resoconto, uno strumento da solo è il prezzo."""
-    what = understand(text)
-    if what == "unknown" and mentions_period(text):
-        return "report"
-    if what == "unknown" and symbol_names(text):
-        return "price"
-    return what
+# azioni: cambiano qualcosa (chiedono sempre conferma) → mai indovinate dal «senso della frase», mai in più domande
+DANGER = {"close", "breakeven", "pause", "resume", "negated"}
+# richieste che non vanno sostituite dal discorso di prima («e l'oro?» non trasforma un «chiudi» in un resoconto)
+ACTIONS = DANGER | {"why", "advice", "howto", "explain"}
+# chiacchiere: da sole non bastano per «più domande in un messaggio»
+CHAT = {"greet", "thanks", "ack", "yes", "no", "praise", "insult", "goodnight", "howareyou", "joke", "identity", "help"}
+# richieste che possono continuare con «e ieri?», «e l'oro?», «e il canale X?»
+FOLLOW_UP = {"report", "positions", "chart", "history", "drawdown", "channels_rank", "price", "spread", "account",
+             "compare", "best_time", "averages", "projection", "streak", "records", "channel_info"}
+# cosa proporre quando non è sicuro («Intendevi…?»)
+LABELS = {
+    "report": "📊 Un resoconto", "positions": "📂 Le operazioni aperte", "chart": "📈 Il grafico di un'operazione",
+    "account": "💰 Il conto", "history": "🧾 Le ultime chiuse", "close": "✖️ Chiudere operazioni",
+    "breakeven": "⚖️ Mettere a pareggio", "pause": "⏸ Mettere in pausa", "resume": "▶️ Riprendere la copia",
+    "status": "🩺 Lo stato del programma", "why": "❓ Il perché di qualcosa", "last_signal": "📡 L'ultimo segnale",
+    "channels_rank": "🏆 La classifica dei canali", "channels": "📡 I canali che copio", "price": "💹 Un prezzo",
+    "spread": "💹 Lo spread", "market": "🕐 Se il mercato è aperto", "settings": "⚙️ Le impostazioni",
+    "drawdown": "📉 Il calo massimo", "floating": "🟢 Il profitto in corso", "advice": "🙏 Un consiglio",
+    "howto": "💡 Come si fa qualcosa", "explain": "📖 Una spiegazione", "digest": "📰 Un riassunto della situazione",
+    "compare": "⚖️ Un confronto", "best_time": "🕐 Giorni e orari migliori", "averages": "➗ Le medie",
+    "projection": "🔮 Una stima per il futuro", "streak": "🔥 Le serie di fila", "records": "🏅 I record",
+    "help": "❓ Cosa so fare", "time": "🕐 L'ora", "version": "🧩 La versione", "identity": "🤖 Chi sono",
+    "joke": "😄 Una battuta", "channel_info": "📡 Un canale",
+}
 
 
 def understand(text: str) -> str:
-    """Che cosa vuole l'utente: il nome dell'azione."""
+    """Che cosa vuole l'utente secondo le regole: il nome dell'azione, o «unknown»."""
     raw = (text or "").strip()
     t = clean(raw)
     if not t:
@@ -272,13 +398,32 @@ def is_follow_up(text: str) -> bool:
     """«e ieri?», «invece l'oro?», «e la settimana scorsa?»: continua il discorso di prima."""
     t = clean(text)
     return bool(re.match(r"^(e|ed|invece|mentre|anche|pure|e invece|e per|e con|e su|e nel|e nella|e del|e della|"
-                         r"e quello|e quella)\b", t)) and len(t.split()) <= 8
+                         r"e quello|e quella|e il|e la|e lo|e l|e i|e le|e gli|e a|e di|e da)\b", t)) \
+        and len(t.split()) <= 8
+
+
+_PERIOD_WORDS = (r"\b(oggi|ieri|settiman\w*|mese|mesi|anno|giorn\w*|lunedi|martedi|mercoledi|giovedi|venerdi|sabato|"
+                 r"domenica|stamattina|stamani|totale|sempre|inizio|scors[oa]|ore|ora|" + _M + r")\b")
 
 
 def mentions_period(text: str) -> bool:
     t = clean(text)
-    return _has(t, r"\b(oggi|ieri|settiman\w*|mese|anno|giorn\w*|lunedi|martedi|mercoledi|giovedi|venerdi|sabato|"
-                   r"domenica|stamattina|stamani|totale|sempre|inizio|scors[oa])\b")
+    if re.search(r"\b\d{1,2}[/\-]\d{1,2}\b", (text or "")):
+        return True
+    return _has(t, _PERIOD_WORDS.replace("|ore|ora|", "|ultime \\w+ ore|ultima ora|"))
+
+
+def period_words(text: str) -> str:
+    """Le parole che indicano il periodo (per riusarle: «quanto ho fatto oggi con l'oro e con l'argento»)."""
+    t = clean(text)
+    m = re.search(r"\b(dal \d{1,2}( \w+)? al \d{1,2}( \w+)?|\d{1,2} (" + _M + r")|ultim[ie] \w+ (giorni|giorno|settimane|"
+                  r"mesi|ore)|l altro ieri|settimana scorsa|scorsa settimana|mese scorso|scorso mese|questa settimana|"
+                  r"questo mese|quest anno|da lunedi|oggi|ieri|stamattina|settimana|mese|anno|lunedi|martedi|mercoledi|"
+                  r"giovedi|venerdi|sabato|domenica|" + _M + r")\b", t)
+    if m:
+        return m.group(0)
+    m = re.search(r"\b\d{1,2}[/\-]\d{1,2}\b", text or "")
+    return m.group(0) if m else ""
 
 
 # ============================================================================ periodi
@@ -292,10 +437,32 @@ def _number(t: str) -> int | None:
     return None
 
 
-def period(text: str, default="today") -> tuple[str, str, int]:
-    """(etichetta, tipo, numero). Tipi: today, day_ago (n giorni fa), last_days (ultimi n giorni),
-    since_monday, since_month, prev_week, prev_month, weekday (n = 0 lunedì … 6 domenica)."""
+def period(text: str, default="today") -> tuple:
+    """(etichetta, tipo, numero). Tipi: today, day_ago (n giorni fa), last_days (ultimi n giorni), last_hours,
+    since_monday, since_month, since_year, prev_week, prev_month, weekday (n = 0 lunedì … 6 domenica),
+    month (n = 1…12), date (n = (mese, giorno)), range (n = (mese1, giorno1, mese2, giorno2); mese 0 = questo)."""
     t = clean(text)
+    raw = (text or "").lower()
+    m = re.search(rf"\bdal (\d{{1,2}})(?: ({_M}))? al (\d{{1,2}})(?: ({_M}))?\b", t)
+    if m:
+        d1, d2 = int(m.group(1)), int(m.group(3))
+        m2 = MONTHS.index(m.group(4)) + 1 if m.group(4) else 0
+        m1 = MONTHS.index(m.group(2)) + 1 if m.group(2) else m2
+        if 1 <= d1 <= 31 and 1 <= d2 <= 31:
+            label = f"dal {d1}{' ' + MONTHS[m1 - 1] if m1 else ''} al {d2}{' ' + MONTHS[m2 - 1] if m2 else ''}"
+            return label, "range", (m1, d1, m2, d2)
+    m = re.search(r"\b(\d{1,2})[/\-](\d{1,2})(?:[/\-]\d{2,4})?\b", raw)
+    if m and 1 <= int(m.group(1)) <= 31 and 1 <= int(m.group(2)) <= 12:
+        d, mo = int(m.group(1)), int(m.group(2))
+        return f"del {d} {MONTHS[mo - 1]}", "date", (mo, d)
+    m = re.search(rf"\b(\d{{1,2}}) ({_M})\b", t)
+    if m and 1 <= int(m.group(1)) <= 31:
+        d, mo = int(m.group(1)), MONTHS.index(m.group(2)) + 1
+        return f"del {d} {MONTHS[mo - 1]}", "date", (mo, d)
+    m = re.search(r"\bultim[ae] (\w+) ore\b", t)
+    if m or _has(t, r"\bultima ora\b"):
+        n = (_number(m.group(1)) if m else 1) or 1
+        return ("dell'ultima ora" if n == 1 else f"delle ultime {n} ore"), "last_hours", n
     m = re.search(r"\bultim[ie] (\w+) (giorni|giorno|settimane|mesi)\b", t)
     if m:
         n = _number(m.group(1)) or 1
@@ -315,6 +482,12 @@ def period(text: str, default="today") -> tuple[str, str, int]:
         return "di questa settimana (da lunedì)", "since_monday", 0
     if _has(t, r"\b(questo mese|da inizio mese|dall inizio del mese|mese in corso)\b"):
         return "di questo mese", "since_month", 0
+    if _has(t, r"\b(quest anno|questo anno|da inizio anno|dall inizio dell anno|anno in corso)\b"):
+        return "di quest'anno", "since_year", 0
+    m = re.search(rf"\b({_M})\b", t)
+    if m:
+        mo = MONTHS.index(m.group(1)) + 1
+        return f"di {MONTHS[mo - 1]}", "month", mo
     if _has(t, r"\b(sempre|in totale|da quando|dall inizio|totale|tutto il periodo|anno|annuale|365)\b"):
         return "dell'ultimo anno", "last_days", 365
     if _has(t, r"\bsettiman\w*\b"):
@@ -326,10 +499,18 @@ def period(text: str, default="today") -> tuple[str, str, int]:
             return f"di {d[:-1] + 'ì' if d.endswith('di') else d}", "weekday", i
     if default == "month":
         return "degli ultimi 30 giorni", "last_days", 30
+    if default == "quarter":
+        return "degli ultimi 90 giorni", "last_days", 90
+    if default == "year":
+        return "dell'ultimo anno", "last_days", 365
     return "di oggi", "today", 0
 
 
-def bounds(kind: str, n: int, now: int) -> tuple[int, int]:
+def _ts(y: int, m: int, d: int) -> int:
+    return int(dt.datetime(y, m, d, tzinfo=dt.timezone.utc).timestamp())
+
+
+def bounds(kind: str, n, now: int) -> tuple[int, int]:
     """Inizio e fine (orario del broker, fine esclusa) del periodo."""
     day = 86400
     midnight = now // day * day
@@ -340,23 +521,47 @@ def bounds(kind: str, n: int, now: int) -> tuple[int, int]:
         return midnight - n * day, midnight - (n - 1) * day
     if kind == "last_days":
         return midnight - (max(1, n) - 1) * day, end_today
+    if kind == "last_hours":
+        return now - max(1, n) * 3600, now + 1
     wd = (midnight // day + 3) % 7                       # 1/1/1970 era giovedì → 0 = lunedì
     if kind == "since_monday":
         return midnight - wd * day, end_today
     if kind == "prev_week":
         mon = midnight - wd * day
         return mon - 7 * day, mon
-    import datetime as dt
-    d = dt.datetime.fromtimestamp(midnight, dt.timezone.utc)
-    first = int(d.replace(day=1).timestamp())
-    if kind == "since_month":
-        return first, end_today
-    if kind == "prev_month":
-        pm = (d.replace(day=1) - dt.timedelta(days=1)).replace(day=1)
-        return int(pm.timestamp()), first
     if kind == "weekday":
         back = (wd - n) % 7
         return midnight - back * day, midnight - back * day + day
+    today = dt.datetime.fromtimestamp(midnight, dt.timezone.utc)
+    first = _ts(today.year, today.month, 1)
+    if kind == "since_month":
+        return first, end_today
+    if kind == "prev_month":
+        pm = (today.replace(day=1) - dt.timedelta(days=1)).replace(day=1)
+        return _ts(pm.year, pm.month, 1), first
+    if kind == "since_year":
+        return _ts(today.year, 1, 1), end_today
+    try:
+        if kind == "month":
+            y = today.year if n <= today.month else today.year - 1
+            a = _ts(y, n, 1)
+            b = _ts(y + (n == 12), n % 12 + 1, 1)
+            return a, min(b, end_today)
+        if kind == "date":
+            mo, d = n
+            y = today.year if (mo, d) <= (today.month, today.day) else today.year - 1
+            a = _ts(y, mo, d)
+            return a, a + day
+        if kind == "range":
+            m1, d1, m2, d2 = n
+            m2 = m2 or today.month
+            m1 = m1 or m2
+            y2 = today.year if (m2, d2) <= (today.month, today.day) else today.year - 1
+            y1 = y2 if (m1, d1) <= (m2, d2) else y2 - 1
+            a = _ts(y1, m1, d1)
+            return a, min(_ts(y2, m2, d2) + day, end_today)
+    except ValueError:                                   # data impossibile (31 febbraio…)
+        pass
     return midnight, end_today
 
 
@@ -405,3 +610,211 @@ def half_requested(text: str) -> float | None:
     if _has(t, r"\b(meta|mezza|parziale|parte|un po)\b"):
         return 50.0
     return None
+
+
+def sides_named(text: str) -> set:
+    t = clean(text)
+    out = set()
+    if _has(t, r"\b(buy|acquist\w*|long|compr\w*)\b"):
+        out.add("buy")
+    if _has(t, r"\b(sell|vendit\w*|short|vend\w*)\b"):
+        out.add("sell")
+    return out
+
+
+# ============================================================================ canali
+GENERIC_CH = set("""canale canali channel channels signals signal segnali segnale trading trader trade trades vip free
+gold oro forex fx official ufficiale group gruppo the di il la pro premium club team academy room""".split())
+
+
+def _same_word(a: str, b: str) -> bool:
+    return a == b or (len(a) >= 5 and len(b) >= 4 and _typo_distance(a, b, 1) <= 1)
+
+
+def find_channels(text: str, names) -> list[str]:
+    """Canali nominati nel messaggio (anche solo con una parte del nome o con un errore di battitura)."""
+    words = norm(text).split()
+    found = []
+    for name in names or ():
+        toks = norm(name).split()
+        best = 0
+        for i in range(len(toks)):
+            for j in range(len(words)):
+                k = 0
+                while i + k < len(toks) and j + k < len(words) and _same_word(toks[i + k], words[j + k]):
+                    k += 1
+                if not k:
+                    continue
+                run = toks[i:i + k]
+                chars = sum(len(x) for x in run)
+                if (k >= 2 and chars >= 7) or (k == len(toks) and chars >= 4 and run[0] not in GENERIC_CH) or \
+                        (k == 1 and len(run[0]) >= 5 and run[0] not in GENERIC_CH and run[0] not in VOCAB
+                         and run[0] not in COMMON):
+                    best = max(best, chars)
+        if best:
+            found.append((best, name))
+    found.sort(key=lambda x: -x[0])
+    return [n for _b, n in found]
+
+
+# ============================================================================ senso della frase
+_STOP = set("""il lo la i gli le l un uno una di a da in con su per tra fra e ed o che mi ti ci si del dello della dei
+degli delle al allo alla ai agli alle dal dallo dalla dai dagli dalle nel nello nella nei negli nelle sul sullo sulla sui
+sugli sulle c""".split())
+
+
+def _feats(t: str) -> Counter:
+    f = Counter()
+    s = f" {t} "
+    for n in (3, 4, 5):
+        for i in range(len(s) - n + 1):
+            g = s[i:i + n]
+            if g.strip():
+                f["c" + g] += 1
+    ws = [w for w in t.split() if w not in _STOP]
+    for w in ws:
+        f["w" + w] += 3
+    for a, b in zip(ws, ws[1:]):
+        f["b" + a + " " + b] += 2
+    return f
+
+
+class Semantic:
+    """Riconosce il senso di una frase confrontandola con gli esempi (pezzi di parole + parole + coppie di parole,
+    pesati: le parole rare contano di più). Si può arricchire con le frasi che insegna l'utente."""
+    SURE, GAP, MAYBE = 0.50, 0.07, 0.28
+
+    def __init__(self, examples=()):
+        self.items = [(i, t) for i, t in examples]
+        self._build()
+
+    def add(self, intent: str, text: str):
+        self.items.append((intent, text))
+        self._build()
+
+    def _build(self):
+        feats = [(i, _feats(clean(t))) for i, t in self.items]
+        df = Counter()
+        for _i, f in feats:
+            df.update(f.keys())
+        n = len(feats)
+        self.idf = {k: math.log((1 + n) / (1 + c)) + 1 for k, c in df.items()}
+        self.unknown_idf = math.log(1 + n) + 1
+        self.exact = {}
+        self.vecs = []
+        for (intent, text), (_i, f) in zip(self.items, feats):
+            self.exact[clean(text)] = intent
+            v = {k: (1 + math.log(c)) * self.idf[k] for k, c in f.items()}
+            norm_ = math.sqrt(sum(x * x for x in v.values())) or 1.0
+            self.vecs.append((intent, {k: x / norm_ for k, x in v.items()}))
+
+    def rank(self, text: str) -> list[tuple[str, float]]:
+        return [(i, s) for i, s, _w in self.rank_words(text)]
+
+    def rank_words(self, text: str) -> list[tuple[str, float, bool]]:
+        """[(richiesta, somiglianza, c'è almeno una parola intera in comune con l'esempio più vicino)]."""
+        t = clean(text)
+        if t in self.exact:
+            return [(self.exact[t], 1.0, True)]
+        f = _feats(t)
+        if not f:
+            return []
+        v = {k: (1 + math.log(c)) * self.idf.get(k, self.unknown_idf) for k, c in f.items()}
+        nq = math.sqrt(sum(x * x for x in v.values())) or 1.0
+        words = {k for k in v if k[0] == "w"}
+        best: dict[str, tuple] = {}
+        for intent, d in self.vecs:
+            s = sum(x * d.get(k, 0.0) for k, x in v.items()) / nq
+            if s > best.get(intent, (0.0, False))[0]:
+                best[intent] = (s, any(k in d for k in words))
+        return sorted(((i, sc, w) for i, (sc, w) in best.items()), key=lambda x: -x[1])
+
+
+def _examples():
+    from .brain_examples import pairs
+    return list(pairs())
+
+
+SEMANTIC = Semantic(_examples())
+NO_SUGGEST = {"yes", "no", "ack", "negated", "unknown"}
+
+
+def analyze(text: str, channels=(), semantic: Semantic | None = None) -> dict:
+    """Cosa vuoi e quanto è sicuro: {"intent", "sure", "how", "suggest"}."""
+    sem = semantic or SEMANTIC
+    what = understand(text)
+    if what != "unknown":
+        return {"intent": what, "sure": True, "how": "regole", "suggest": []}
+    if channels and find_channels(text, channels):
+        return {"intent": "channel_info", "sure": True, "how": "canale", "suggest": []}
+    if mentions_period(text):
+        return {"intent": "report", "sure": True, "how": "periodo", "suggest": []}
+    if symbol_names(text):
+        return {"intent": "price", "sure": True, "how": "strumento", "suggest": []}
+    ranked = [(i, s, w) for i, s, w in sem.rank_words(text) if i != "unknown"]
+    if ranked:
+        top, score, shared = ranked[0]
+        second = ranked[1][1] if len(ranked) > 1 else 0.0
+        if score >= 0.999 or (score >= sem.SURE and score - second >= sem.GAP and shared and top not in DANGER):
+            return {"intent": top, "sure": True, "how": "senso", "score": round(score, 3), "suggest": []}
+        sugg = [i for i, s, _w in ranked[:5] if s >= sem.MAYBE and i not in NO_SUGGEST and i not in DANGER][:3]
+        return {"intent": "unknown", "sure": False, "how": "senso", "score": round(score, 3), "suggest": sugg}
+    return {"intent": "unknown", "sure": False, "how": "", "suggest": []}
+
+
+def route(text: str, channels=(), semantic: Semantic | None = None) -> str:
+    return analyze(text, channels, semantic)["intent"]
+
+
+# ============================================================================ più domande in un messaggio
+_SPLIT_HARD = re.compile(r"[?;!\n]+|,\s+|\.\s+")
+_SPLIT_SOFT = re.compile(r"\s+(?:e poi|poi|inoltre|e anche|e dimmi|e fammi|e mandami|e mostrami|e|ed)\s+", re.I)
+
+
+def split_multi(text: str, channels=()) -> list[tuple[str, str]] | None:
+    """Se il messaggio contiene più domande diverse, la lista [(richiesta, pezzo di testo)]; altrimenti None.
+    Le azioni (chiudere, pareggio, pausa) non vengono mai divise né mischiate con altro."""
+    frags = []
+    for hard in _SPLIT_HARD.split(text or ""):
+        frags += [f.strip() for f in _SPLIT_SOFT.split(hard) if f and f.strip()]
+    whole = understand(text)
+    # comandi, spiegazioni («differenza tra saldo ed equity»), confronti («oro e argento»), perché: mai divisi
+    if len(frags) < 2 or len(clean(text).split()) < 3 or whole in DANGER or \
+            whole in ("explain", "compare", "howto", "why", "advice"):
+        return None
+    steps: list[list[str]] = []
+    pending = ""
+    for f in frags:
+        piece = f"{pending} {f}".strip()
+        it = understand(piece)
+        if it == "unknown":
+            if channels and find_channels(piece, channels):
+                it = "channel_info"
+            elif steps and steps[-1][0] not in CHAT and (mentions_period(piece) or symbol_names(piece)):
+                it = steps[-1][0]                       # «… e di ieri», «… e con l'argento»: stessa domanda
+                if not mentions_period(piece) and mentions_period(steps[-1][1]):
+                    piece += " " + period_words(steps[-1][1])
+            elif mentions_period(piece):
+                it = "report"
+            elif symbol_names(piece):
+                it = "price"
+        if it == "unknown":
+            if steps:
+                steps[-1][1] += " " + piece             # pezzo senza senso da solo: completa quello prima
+            else:
+                pending = piece
+            continue
+        if it in DANGER:
+            return None
+        pending = ""
+        if steps and steps[-1][0] == it:
+            prev = steps[-1][1]
+            other_period = mentions_period(prev) and mentions_period(piece) and period(prev)[1:] != period(piece)[1:]
+            other_symbol = symbol_names(prev) and symbol_names(piece) and set(symbol_names(prev)) != set(symbol_names(piece))
+            if not (other_period or other_symbol):
+                steps[-1][1] += " " + piece             # stessa domanda ripetuta: una risposta sola
+                continue
+        steps.append([it, piece])
+    if len(steps) < 2 or all(s[0] in CHAT for s in steps):
+        return None
+    return [(i, t) for i, t in steps[:4]]

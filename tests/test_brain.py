@@ -9,7 +9,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from app import brain  # noqa: E402
-from tests.brain_cases import CASES  # noqa: E402
+from app.brain_examples import CASES  # noqa: E402
 
 PASSED = []
 DAY = 86400
@@ -117,6 +117,101 @@ def main():
     # ---- proseguire il discorso
     check(brain.is_follow_up("e ieri?") and brain.is_follow_up("invece l'oro?") and not brain.is_follow_up("ieri"),
           "riconosce le domande che proseguono il discorso")
+
+    # ---- frasi NUOVE, mai viste tra gli esempi (scritte apposta in modi diversi)
+    from tests.brain_new_phrases import ALSO_OK, NEW
+    tot = answered = suggested = 0
+    misses = []
+    for want, qs in NEW.items():
+        for q in qs:
+            a = brain.analyze(q)
+            okset = {want} | ALSO_OK.get(q, set())
+            tot += 1
+            answered += a["intent"] in okset
+            suggested += a["intent"] in okset or bool(okset & set(a["suggest"]))
+            if a["intent"] not in okset:
+                misses.append((want, a["intent"], q))
+    print(f"  frasi nuove: {tot}, capite subito {100 * answered / tot:.1f}%, con «Intendevi…?» {100 * suggested / tot:.1f}%")
+    check(tot >= 380 and answered / tot >= 0.97, "capisce le frasi nuove", misses[:8])
+    check(suggested / tot >= 0.98, "frasi nuove: la risposta giusta o tra le proposte", misses[:8])
+
+    # ---- sicurezza: una frase che non è un comando non diventa mai «chiudi/pausa/pareggio», neanche con errori
+    rnd = random.Random(9)
+    danger_wrong = []
+    for want, q in list(phrases()) + [(w, q) for w, qs in NEW.items() for q in qs]:
+        if want in brain.DANGER:
+            continue
+        for _ in range(6):
+            words = q.split()
+            j = rnd.randrange(len(words))
+            words[j] = typo(words[j], rnd)
+            v = " ".join(words)
+            if brain.route(v) in brain.DANGER:
+                danger_wrong.append((want, brain.route(v), v))
+    check(not danger_wrong, "nessuna domanda scambiata per un comando", danger_wrong[:5])
+    vague = ["mostrami tutto", "dimmi tutto", "boh", "fai tu", "vai tranquillo", "qualcosa", "tutto"]
+    check(all(brain.route(q) not in brain.DANGER and not (set(brain.analyze(q)["suggest"]) & brain.DANGER)
+              for q in vague), "frasi vaghe: mai un comando, neanche tra le proposte")
+
+    # ---- abbreviazioni da chat e parole comuni che non vanno «corrette»
+    check(brain.clean("xke nn ha aperto") == "perche non ha aperto" and brain.clean("qnt ho fatto oggi") ==
+          "quanto ho fatto oggi" and brain.clean("chiudi tt") == "chiudi tutto", "abbreviazioni da chat")
+    for ok in ["letto", "girando", "dati", "tornare", "soldi"]:
+        check(brain.fix_typos(ok) == ok, f"non tocca «{ok}»", brain.fix_typos(ok))
+    check(brain.fix_typos("soldini") == "soldi", "«soldini» → «soldi» (non «ordini»)", brain.fix_typos("soldini"))
+
+    # ---- mesi, date, intervalli, ore
+    for q, want in {"com'è andata a novembre?": ("month", 11), "quanto ho fatto il 15/11": ("date", (11, 15)),
+                    "risultati del 3 settembre": ("date", (9, 3)), "dal 1 al 10 novembre": ("range", (11, 1, 11, 10)),
+                    "ultime 3 ore": ("last_hours", 3), "quest'anno": ("since_year", 0)}.items():
+        check(brain.period(q)[1:] == want, f"periodo «{q}»", brain.period(q))
+    sep = (now // DAY * DAY)                         # 4/10/2024
+    a, b = brain.bounds("month", 9, now)
+    check(b - a == 30 * DAY and a == brain._ts(2024, 9, 1), "settembre intero")
+    a, b = brain.bounds("month", 11, now)
+    check(a == brain._ts(2023, 11, 1), "novembre (dell'anno prima: non è ancora arrivato)")
+    a, b = brain.bounds("date", (10, 2), now)
+    check((a, b) == (sep - 2 * DAY, sep - DAY), "il 2/10")
+    a, b = brain.bounds("range", (9, 28, 10, 2), now)
+    check((a, b) == (sep - 6 * DAY, sep - DAY), "dal 28/9 al 2/10")
+    a, b = brain.bounds("since_year", 0, now)
+    check(a == brain._ts(2024, 1, 1) and b == sep + DAY, "da inizio anno")
+    check(brain.bounds("date", (2, 31), now) == (sep, sep + DAY), "data impossibile: nessun errore")
+    check(brain.mentions_period("quanto ho fatto il 15/11?") and brain.mentions_period("a novembre")
+          and not brain.mentions_period("chiudi l'oro"), "riconosce quando si parla di un periodo")
+
+    # ---- canali nominati (anche in parte o con un errore)
+    names = ["Segnali Pro", "Canale Oro VIP", "FREE TRADİNG SİGNALS", "Goldfinger"]
+    check(brain.find_channels("come va segnali pro?", names) == ["Segnali Pro"]
+          and brain.find_channels("come va il canale oro vip", names) == ["Canale Oro VIP"]
+          and brain.find_channels("e il free trading?", names) == ["FREE TRADİNG SİGNALS"]
+          and brain.find_channels("goldfnger questa settimana", names) == ["Goldfinger"], "trova i canali nominati")
+    check(not brain.find_channels("resoconto dell'oro", names) and not brain.find_channels("come vanno i segnali", names)
+          and not brain.find_channels("il canale migliore", names), "non scambia parole comuni per un canale")
+    check(brain.analyze("segnali pro", names)["intent"] == "channel_info", "nome del canale da solo: info sul canale")
+
+    # ---- più domande nello stesso messaggio
+    check(brain.split_multi("com'è andata oggi e cosa ho aperto?") ==
+          [("report", "com'è andata oggi"), ("positions", "cosa ho aperto")], "due domande in un messaggio")
+    check(brain.split_multi("saldo e operazioni aperte") == [("account", "saldo"), ("positions", "operazioni aperte")],
+          "due domande brevi")
+    check(brain.split_multi("resoconto di oggi e di ieri") == [("report", "resoconto di oggi"), ("report", "di ieri")],
+          "stessa domanda per due periodi")
+    check(brain.split_multi("quanto ho fatto oggi con l'oro e con l'argento")[1] == ("report", "con l'argento oggi"),
+          "la seconda parte eredita il periodo")
+    check(brain.split_multi("chiudi l'oro e l'argento") is None and brain.split_multi("dimmi com'è andata e chiudi tutto")
+          is None, "i comandi non vengono mai divisi")
+    check(brain.split_multi("tp e sl") is None and brain.split_multi("grazie e buonanotte") is None,
+          "non divide quando non serve")
+
+    # ---- impara frasi nuove
+    sem = brain.Semantic(list(brain.SEMANTIC.items))
+    q = "la mia roba di oggi come va"
+    sem.add("report", q)
+    check(brain.analyze(q, semantic=sem)["intent"] == "report", "ricorda una frase insegnata")
+    for off in ["la pizza è buona", "chi ha vinto la partita", "domani vado al mare", "il mio cane si chiama fido"]:
+        a = brain.analyze(off)
+        check(not a["sure"] or a["how"] == "regole", f"fuori tema: «{off}» non viene preso per una richiesta", a)
     print(f"TUTTI I {len(PASSED)} TEST DEL CERVELLO SUPERATI")
 
 

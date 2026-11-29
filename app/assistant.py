@@ -1,12 +1,14 @@
 """Assistente su Telegram: il bot delle notifiche risponde quando gli scrivi, come una chat.
 
-Capisce l'italiano normale (anche con errori di battitura) grazie a brain.py e ricorda il discorso
-(«e ieri?», «e l'oro?», «la precedente»). Risponde su: resoconti di qualsiasi periodo, operazioni aperte,
-foto dei grafici, conto, prezzi e spread, mercato aperto o chiuso, canali e quale rende di più, ultimi segnali
-e perché non sono stati copiati, perché un'operazione si è chiusa, impostazioni, calo massimo, stato del
-programma… più due chiacchiere. Può chiudere operazioni, metterle a pareggio e mettere in pausa la copia,
-ma sempre e solo dopo una conferma. Risponde soltanto alla chat collegata nelle Impostazioni.
-Nessun servizio esterno oltre a Telegram: tutto gira nel programma.
+Capisce l'italiano normale (anche con errori di battitura e abbreviazioni) grazie a brain.py, ricorda il discorso
+(«e ieri?», «e l'oro?», «la precedente»), risponde a più domande nello stesso messaggio e, quando non è sicuro,
+chiede «Intendevi…?» e impara dalla risposta (le frasi imparate restano salvate).
+Risponde su: resoconti di qualsiasi periodo, canale o strumento, operazioni aperte, foto dei grafici, conto, prezzi,
+mercato, canali, ultimi segnali e perché non sono stati copiati, perché un'operazione si è chiusa, confronti,
+giorni e orari migliori, medie, stime, serie, record, impostazioni, significato delle parole del trading…
+più due chiacchiere. Può chiudere operazioni, metterle a pareggio e mettere in pausa la copia, ma sempre e
+solo dopo una conferma. Risponde soltanto alla chat collegata nelle Impostazioni.
+Nessun servizio esterno oltre a Telegram e nessun costo: tutto gira nel programma.
 """
 from __future__ import annotations
 
@@ -22,14 +24,19 @@ import time
 import urllib.request
 import uuid
 
-from .brain import (ACTIONS, FOLLOW_UP, NICE, bounds, clean, half_requested, is_follow_up, match_symbols, mentions_period,
-                    norm, period, route, symbol_names, tickets_in, understand)
+from . import knowledge
+from .brain import (ACTIONS, CHAT, DANGER, FOLLOW_UP, LABELS, NICE, Semantic, analyze, bounds, clean, find_channels,
+                    half_requested, is_follow_up, match_symbols, mentions_period, norm, period, period_words, route,
+                    sides_named, split_multi, symbol_names, tickets_in, understand)
+from .brain_examples import pairs as _example_pairs
+from .config import DATA_DIR
 from .notifier import API, money, num, price
 
 __all__ = ["Assistant", "understand", "period", "match_symbols", "tickets_in", "norm"]
 log = logging.getLogger(__name__)
 CONFIRM_TTL = 180           # secondi di validità di una conferma
 CONTEXT_TTL = 900           # per quanto ricorda l'argomento del discorso
+MEMORY = DATA_DIR / "assistente.json"   # frasi che l'assistente ha imparato da te
 
 MENU = {"keyboard": [["📊 Oggi", "📅 Settimana", "🗓 Mese"],
                      ["📂 Aperte", "📈 Ultima operazione", "💰 Conto"],
@@ -37,18 +44,24 @@ MENU = {"keyboard": [["📊 Oggi", "📅 Settimana", "🗓 Mese"],
                      ["⏸ Pausa", "▶️ Riprendi", "❓ Aiuto"]],
         "resize_keyboard": True, "is_persistent": True}
 
-HELP = ("Scrivimi come scriveresti a una persona, anche con errori di battitura 🙂 Per esempio:\n\n"
-        "📊 <b>Risultati</b>: «com'è andata oggi?», «e ieri?», «resoconto della settimana scorsa», "
-        "«quanto ho fatto questo mese con l'oro?», «percentuale di vincite», «calo massimo del mese»\n"
+HELP = ("Scrivimi come scriveresti a una persona, anche con errori o abbreviazioni, e anche più domande insieme 🙂 "
+        "Per esempio:\n\n"
+        "📊 <b>Risultati</b>: «com'è andata oggi?», «e ieri?», «resoconto di novembre», «quanto ho fatto il 15/11?», "
+        "«quanto ho fatto con l'oro questa settimana?», «come va Segnali Pro?»\n"
+        "🔎 <b>Analisi</b>: «oggi rispetto a ieri», «meglio le buy o le sell?», «a che ora guadagno di più?», "
+        "«guadagno medio», «se continuo così quanto faccio a fine mese?», «quante di fila?», «il mio record», "
+        "«calo massimo»\n"
         "📂 <b>Operazioni</b>: «cosa ho aperto?», «sto guadagnando?», «quanto manca al TP?», "
-        "«ultime operazioni chiuse», «perché si è chiusa?»\n"
+        "«ultime chiuse», «perché si è chiusa?»\n"
         "📈 <b>Grafici</b>: «fammi vedere l'ultima operazione», «foto dell'oro», poi «la precedente»\n"
-        "📡 <b>Canali e segnali</b>: «quale canale rende di più?», «ultimo segnale», "
-        "«perché non ha copiato?», «quali canali copi?»\n"
-        "💰 <b>Conto e mercato</b>: «quanto ho sul conto?», «prezzo dell'oro», «spread», «il mercato è aperto?»\n"
+        "📡 <b>Canali e segnali</b>: «quale canale rende di più?», «ultimo segnale», «perché non ha copiato?», "
+        "«aggiornami»\n"
+        "💰 <b>Conto e mercato</b>: «quanto ho sul conto?», «prezzo dell'oro», «il mercato è aperto?»\n"
+        "📖 <b>Spiegazioni</b>: «cos'è lo spread?», «cosa vuol dire pareggio?», «come funziona il Radar?»\n"
         "⚙️ <b>Programma</b>: «tutto ok?», «che lotto uso?», «che versione sei?»\n"
         "🛠 <b>Azioni</b>: «chiudi tutto», «chiudi metà oro», «metti a pareggio», «pausa», «riprendi» "
-        "(chiedo sempre conferma)")
+        "(chiedo sempre conferma)\n\n"
+        "Se non sono sicuro di aver capito ti chiedo «Intendevi…?»: dalla tua risposta imparo.")
 
 JOKES = [
     "Perché il trader non gioca a nascondino? Perché ogni volta che si nasconde… lo Stop Loss lo trova 😅",
@@ -90,6 +103,12 @@ def _when(t: int | None) -> str:
     return dt.datetime.fromtimestamp(t, dt.timezone.utc).strftime("%d/%m %H:%M") if t else "–"
 
 
+def _cb(data: str) -> str:
+    """Dati di un pulsante: Telegram ne accetta al massimo 64 byte."""
+    b = data.encode("utf-8")[:64]
+    return b.decode("utf-8", "ignore")
+
+
 def _pick(*options: str) -> str:
     return random.choice(options)
 
@@ -122,6 +141,44 @@ class Assistant:
         self.offset = None
         self._token = None
         self.started = time.time()
+        self.suggested: dict[str, tuple] = {}   # «Intendevi…?» in attesa di risposta
+        self.user_name = None
+        self.learned = self._load_memory()
+        self.semantic = Semantic(list(_example_pairs()) + [(i, t) for i, t in self.learned])
+
+    # ------------------------------------------------------------ memoria (frasi imparate)
+    @staticmethod
+    def _load_memory() -> list:
+        try:
+            data = json.loads(MEMORY.read_text(encoding="utf-8"))
+            return [(str(i), str(t)) for i, t in data.get("learned", []) if i in LABELS or i == "negated"]
+        except (OSError, ValueError, TypeError, AttributeError):
+            return []
+
+    def learn(self, text: str, intent: str):
+        """Ricorda che questa frase vuol dire questa richiesta (resta salvato anche dopo il riavvio)."""
+        key = clean(text)
+        if not key:
+            return
+        self.learned = [(i, t) for i, t in self.learned if clean(t) != key][-299:] + [(intent, text)]
+        self.semantic = Semantic(list(_example_pairs()) + list(self.learned))
+        try:
+            MEMORY.write_text(json.dumps({"learned": self.learned}, ensure_ascii=False, indent=1), encoding="utf-8")
+        except OSError as e:
+            log.warning("memoria dell'assistente: %s", e)
+
+    def _channel_names(self) -> list[str]:
+        """Tutti i canali che conosco: copiati, osservati dal Radar e quelli dei segnali ricevuti."""
+        eng = self.engine
+        names = list(eng.channels.values())
+        names += [c.get("name", "") for c in eng.settings.get().get("radar_channels", [])]
+        names += [sg.get("channel", "") for sg in eng.db.data.get("signals", {}).values()]
+        seen, out = set(), []
+        for n in names:
+            if n and n not in seen:
+                seen.add(n)
+                out.append(n)
+        return out
 
     @property
     def n(self):
@@ -274,7 +331,9 @@ class Assistant:
             ins = [x for x in ds if x["entry"] == 0]
             exits = [x for x in ds if x["entry"] in (1, 2, 3)]
             if ins:
-                entries.append({"pos": pos, "time": ins[0]["time"], "symbol": ins[0]["symbol"]})
+                entries.append({"pos": pos, "time": ins[0]["time"], "symbol": ins[0]["symbol"],
+                                "channel": self._channel(pos, ins[0]["comment"]),
+                                "side": "BUY" if ins[0]["type"] == 0 else "SELL"})
             if pos in open_now or not exits or not ins:
                 continue
             d0 = ins[0]
@@ -317,31 +376,57 @@ class Assistant:
 
     # ------------------------------------------------------------ capire e rispondere
     async def on_text(self, text: str):
-        intent = understand(text)
+        first = understand(text)
         # «sì» / «no» scritti invece di premere il pulsante
-        if intent in ("yes", "no"):
+        if first in ("yes", "no"):
             live = [k for k, v in self.pending.items() if time.time() - v["t"] < CONFIRM_TTL]
             if live:
                 job = self.pending.pop(live[-1])
-                if intent == "no":
+                if first == "no":
                     await self.say("👌 Annullato, non ho fatto niente.")
                 else:
                     await self.execute(job, None)
                 return
+        if first == "negated":
+            await self.do_negated(text)
+            return
+        names = self._channel_names()
         ctx = self.ctx if time.time() - self.ctx.get("time", 0) < CONTEXT_TTL else {}
+        # più domande nello stesso messaggio: rispondo a tutte, una alla volta
+        multi = None if (ctx.get("intent") in FOLLOW_UP and is_follow_up(text)) else split_multi(text, names)
+        if multi:
+            for intent, piece in multi:
+                await self._answer(intent, piece, ctx)
+            return
         nav = _has(clean(text), r"\b(precedente|prima|un altra|altra|successiva|prossima|dopo)\b")
-        if ctx.get("intent") in FOLLOW_UP and intent not in ACTIONS and (is_follow_up(text) or intent == "unknown" or
-                                               (ctx["intent"] == "chart" and nav and intent in ("chart", "unknown"))):
-            if mentions_period(text) or symbol_names(text) or (ctx["intent"] == "chart" and nav):
-                intent = ctx["intent"]                    # «e ieri?», «e l'oro?», «la precedente»
-                if intent == "history" and mentions_period(text):
-                    intent = "report"                     # dopo lo storico, «e ieri?» = com'è andata ieri
-                text = self._merge(text, ctx)
-        elif intent == "unknown":
-            intent = route(text)                          # «giovedì?» → resoconto, «oro?» → prezzo
+        entity = mentions_period(text) or symbol_names(text) or find_channels(text, names)
+        if ctx.get("intent") in FOLLOW_UP and first not in ACTIONS and (
+                is_follow_up(text) or first == "unknown"
+                or (ctx["intent"] == "chart" and nav and first in ("chart", "unknown"))) \
+                and (entity or (ctx["intent"] == "chart" and nav)):
+            intent = ctx["intent"]                        # «e ieri?», «e l'oro?», «e Segnali Pro?», «la precedente»
+            if intent == "history" and mentions_period(text):
+                intent = "report"                         # dopo lo storico, «e ieri?» = com'è andata ieri
+            await self._answer(intent, self._merge(text, ctx), ctx)
+            return
+        a = analyze(text, names, self.semantic)
+        intent = a["intent"]
+        if intent == "unknown" and a["suggest"]:
+            await self.ask_meaning(text, a["suggest"])
+            return
+        await self._answer(intent, text, ctx)
+
+    async def _answer(self, intent: str, text: str, ctx: dict | None = None):
+        """Risponde a una richiesta e ricorda di cosa si sta parlando (per «e ieri?», «e l'oro?»…)."""
+        ctx = ctx or {}
+        names = self._channel_names()
+        chans = find_channels(text, names)
+        if chans and intent in ("report", "channels", "unknown") and not mentions_period(text):
+            intent = "channel_info"                       # «come va Segnali Pro?»
+        same = intent == ctx.get("intent")
         self.ctx = {"intent": intent, "time": time.time(),
-                    "ptext": text if mentions_period(text) else ctx.get("ptext", "") if intent == ctx.get("intent") else "",
-                    "stext": " ".join(symbol_names(text)) or (ctx.get("stext", "") if intent == ctx.get("intent") else ""),
+                    "ptext": period_words(text) if mentions_period(text) else (ctx.get("ptext", "") if same else ""),
+                    "stext": " ".join(symbol_names(text) + chans) or (ctx.get("stext", "") if same else ""),
                     "chart": ctx.get("chart"), "chart_i": ctx.get("chart_i", 0)}
         await getattr(self, f"do_{intent}")(text)
 
@@ -349,18 +434,44 @@ class Assistant:
         extra = []
         if not mentions_period(text) and ctx.get("ptext"):
             extra.append(ctx["ptext"])
-        if not symbol_names(text) and ctx.get("stext"):
+        if not symbol_names(text) and not find_channels(text, self._channel_names()) and ctx.get("stext"):
             extra.append(ctx["stext"])
         return " ".join([text] + extra)
+
+    async def ask_meaning(self, text: str, options: list[str]):
+        """Non sono sicuro: propongo le interpretazioni più probabili. La scelta mi insegna la frase."""
+        sid = uuid.uuid4().hex[:8]
+        now = time.time()
+        self.suggested = {k: v for k, v in self.suggested.items() if now - v[1] < 3600}
+        self.suggested[sid] = (text, now)
+        rows = [[{"text": LABELS.get(i, i), "callback_data": f"i:{i}:{sid}"}] for i in options]
+        rows.append([{"text": "🤷 Nessuna di queste", "callback_data": f"i:none:{sid}"}])
+        await self.say(_pick("🤔 Non sono sicuro di aver capito. Intendevi…", "🤔 Vuoi dire…",
+                             "🤔 Ho capito bene? Intendevi…") + "\n<i>(scegli e la prossima volta lo saprò)</i>",
+                       {"inline_keyboard": rows})
 
     # ------------------------------------------------------------ chiacchiere
     def _hello(self) -> str:
         h = dt.datetime.now().hour
         return "Buongiorno" if 5 <= h < 13 else ("Buon pomeriggio" if h < 18 else ("Buonasera" if h < 23 else "Ciao"))
 
+    async def _first_name(self) -> str:
+        """Il tuo nome su Telegram (per salutarti), letto una volta sola."""
+        if self.user_name is None:
+            self.user_name = ""
+            eng = self.engine
+            if eng.tg is not None and eng.tg_authorized:
+                try:
+                    me = await asyncio.wait_for(eng.tg.get_me(), 5)
+                    self.user_name = html.escape(((getattr(me, "first_name", "") or "").strip().split(" ") or [""])[0][:20])
+                except Exception:   # noqa: BLE001
+                    pass
+        return self.user_name
+
     async def do_greet(self, _text):
-        await self.say(f"👋 <b>{self._hello()}!</b> " + _pick("Sono qui, dimmi pure.", "Eccomi, cosa ti serve?",
-                                                             "Ciao! Come posso aiutarti?") +
+        name = await self._first_name()
+        await self.say(f"👋 <b>{self._hello()}{' ' + name if name else ''}!</b> "
+                       + _pick("Sono qui, dimmi pure.", "Eccomi, cosa ti serve?", "Come posso aiutarti?") +
                        f"\n{self._brief()}\n\nPuoi chiedermi qualsiasi cosa sulle operazioni, oppure usa i pulsanti qui "
                        "sotto. Scrivi «aiuto» per vedere tutto quello che so fare.", MENU)
 
@@ -411,8 +522,80 @@ class Assistant:
                        "• «quale canale rende di più?»\n• «calo massimo del mese»\n• «resoconto del mese»\n"
                        "e nell'app trovi il <b>Radar</b> con le simulazioni dei canali.")
 
+    async def do_negated(self, _text):
+        live = [k for k, v in self.pending.items() if time.time() - v["t"] < CONFIRM_TTL]
+        self.pending.clear()
+        await self.say("👌 Va bene, non tocco niente." + (" Ho anche annullato la richiesta in sospeso." if live else ""))
+
+    async def do_explain(self, text):
+        t = clean(text)
+        found = []
+        for aliases, title, body in knowledge.TERMS:
+            hits = [a for a in aliases if f" {a} " in f" {t} "]
+            if hits:
+                found.append((max(len(a) for a in hits), title, body))
+        found.sort(key=lambda x: -x[0])
+        if _has(t, r"\b(differenza|differenze)\b") and len(found) >= 2:
+            items = found[:2]
+        else:
+            items = found[:1]
+        if items:
+            await self.say("\n\n".join(f"📖 <b>{title}</b>\n{body}" for _l, title, body in items))
+            return
+        if _has(t, r"\b(come funziona|come funzionano)\b") and (len(t.split()) <= 3 or _has(
+                t, r"\b(programma|app|copier|bot|tu|ti|tutto|sistema)\b")):
+            await self.say(knowledge.APP_OVERVIEW)
+            return
+        rest = re.sub(r"^.*?\b(cos e|cosa e|che cos e|che cosa e|cosa significa|che significa|cosa vuol dire|che vuol "
+                      r"dire|cosa vuole dire|cosa si intende|cosa sono|che sono|a cosa serve|a che serve|spiegami)\b\s*",
+                      "", t)
+        inner = understand(rest) if rest else "unknown"
+        if inner not in ("unknown", "explain", "howto", "help") and inner not in DANGER and inner not in CHAT:
+            await self._answer(inner, rest, self.ctx)
+            return
+        some = random.sample(knowledge.topics(), 8)
+        await self.say("🤔 Questa parola non la conosco ancora. Posso spiegarti per esempio: "
+                       + ", ".join(some) + "… Scrivimi «cos'è» seguito dalla parola.")
+
+    async def do_digest(self, _text):
+        """«Aggiornami»: la situazione in poche righe."""
+        eng = self.engine
+        st = eng.status_snapshot()
+        lines = [f"📰 <b>Il punto della situazione</b>", self._brief()]
+        if st["mt5"]:
+            try:
+                closed, _e, now = await self._trades(days=2)
+                a, b = bounds("today", 0, now or int(time.time()))
+                today = [c for c in closed if a <= c["time"] < b]
+                if today:
+                    tot = sum(c["profit"] for c in today)
+                    w = sum(1 for c in today if c["profit"] > 0.005)
+                    lines.append(f"✅ Chiuse oggi: {len(today)} ({w} vinte) · {money(tot, self._ccy())}")
+            except Exception as e:      # noqa: BLE001
+                log.info("riassunto: %s", e)
+        items = [j for j in list(getattr(eng, "journal", [])) if not j.get("edited")][-3:]
+        if items:
+            lines.append("")
+            lines.append("<i>Ultimi messaggi dai canali:</i>")
+            for j in reversed(items):
+                lines.append(f"• {html.escape(j['channel'])} ({_ago(time.time() - j['t'])}): {self._outcome(j)}")
+        else:
+            lines.append("📭 Nessun messaggio dai canali da quando il programma è acceso.")
+        if st["dry_run"]:
+            lines.append("🧪 Ricorda: sei in modalità prova, non vengono aperti ordini veri.")
+        if not st["telegram"]:
+            lines.append("⚠️ Telegram non è collegato: i segnali non arrivano.")
+        await self.say("\n".join(lines))
+
     async def do_howto(self, text):
         t = clean(text)
+        # «come faccio a vedere quanto ho guadagnato?» → rispondo direttamente alla domanda
+        rest = re.sub(r"^.*?\b(come (si|faccio|posso|devo)|cosa devo fare per|in che modo|spiegami come)\b( a| ad)?\s*",
+                      "", t)
+        inner = understand(rest) if rest else "unknown"
+        if inner not in ("unknown", "howto", "help") and inner not in DANGER and inner not in CHAT:
+            await self._answer(inner, rest, self.ctx)
+            return
         if _has(t, r"chiud"):
             msg = ("Per chiudere scrivimi «chiudi tutto», «chiudi l'oro», «chiudi metà» oppure premi ✖️ sotto "
                    "un'operazione (scrivi «aperte» per vederle). Ti chiedo sempre conferma.")
@@ -567,47 +750,122 @@ class Assistant:
         await self.do_price(text)
 
     async def do_market(self, _text):
+        """Forex e oro: aperti da domenica 17:00 a venerdì 17:00 ora di New York; l'oro fa una pausa ogni giorno
+        dalle 17:00 alle 18:00 di New York. Gli orari li mostro nell'ora del Mac."""
         now = dt.datetime.now(dt.timezone.utc)
-        wd, h = now.weekday(), now.hour + now.minute / 60
-        closed = wd == 5 or (wd == 6 and h < 22) or (wd == 4 and h >= 21.5)
+        try:
+            from zoneinfo import ZoneInfo
+            ny = now.astimezone(ZoneInfo("America/New_York"))
+        except Exception:       # noqa: BLE001 - senza fuso orario: approssimo (New York = UTC-5)
+            ny = now - dt.timedelta(hours=5)
+        wd, h = ny.weekday(), ny.hour + ny.minute / 60
+
+        def local(d: dt.datetime) -> str:
+            loc = d.astimezone() if d.tzinfo else d
+            return f"{WEEKDAYS_IT[loc.weekday()]} alle {loc:%H:%M}"
+
+        closed = wd == 5 or (wd == 6 and h < 17) or (wd == 4 and h >= 17)
         if closed:
             days = (6 - wd) % 7
-            reopen = (now + dt.timedelta(days=days)).replace(hour=22, minute=0, second=0, microsecond=0)
-            if reopen <= now:
+            reopen = (ny + dt.timedelta(days=days)).replace(hour=17, minute=0, second=0, microsecond=0)
+            if reopen <= ny:
                 reopen += dt.timedelta(days=7)
-            loc = reopen.astimezone()
-            await self.say(f"😴 Ora il mercato è <b>chiuso</b> (fine settimana). Riapre {WEEKDAYS_IT[loc.weekday()]} "
-                           f"verso le {loc:%H:%M} (ora del Mac). Le operazioni aperte restano lì fino alla riapertura.")
+            await self.say(f"😴 Ora il mercato è <b>chiuso</b> (fine settimana). Riapre {local(reopen)} (ora del Mac); "
+                           f"l'oro di solito un'ora dopo. Le operazioni aperte restano lì fino alla riapertura.")
             return
-        pause = 21 <= h < 22
-        await self.say("✅ Il mercato è <b>aperto</b>." + (
-            " Però in quest'ora l'oro e diversi strumenti fanno la pausa giornaliera, quindi può essere fermo."
-            if pause else "") + " Chiude venerdì sera e riapre domenica sera.")
+        friday = (ny + dt.timedelta(days=(4 - wd) % 7)).replace(hour=17, minute=0, second=0, microsecond=0)
+        if 17 <= h < 18 and wd != 4:
+            await self.say("⏸ Il forex è aperto, ma l'<b>oro</b> in quest'ora fa la sua pausa giornaliera: riparte tra "
+                           f"{int((18 - h) * 60)} minuti. Chiusura settimanale: {local(friday)}.")
+            return
+        await self.say(f"✅ Il mercato è <b>aperto</b>. Chiude per il fine settimana {local(friday)} (ora del Mac).")
 
     # ------------------------------------------------------------ resoconti
-    async def do_report(self, text):
-        why = self._mt5()
-        if why:
-            await self.say(why)
-            return
-        await self.typing()
-        label, kind, n = period(text)
+    # ------------------------------------------------------------ filtri e calcoli comuni
+    def _filter(self, text: str, closed: list, entries=(), positions=()):
+        """Strumenti, canali e BUY/SELL nominati nel messaggio. Ritorna (chiuse, aperture, posizioni, descrizione, errore)."""
+        all_syms = {c["symbol"] for c in closed} | {e["symbol"] for e in entries} | {p["symbol"] for p in positions}
+        syms = match_symbols(text, all_syms)
+        std = symbol_names(text)
+        chans = find_channels(text, self._channel_names())
+        sides = sides_named(text)
+        side = next(iter(sides)) if len(sides) == 1 else None
+
+        def ok(sym, ch, sd):
+            return (not syms or sym in syms) and (not chans or ch in chans) and (not side or (sd or "").lower() == side)
+        err = None
+        if std and not syms:
+            err = f"Non trovo operazioni su {', '.join(NICE.get(x, x) for x in std)}"
+        desc = []
+        if syms:
+            desc.append("su " + ", ".join(sorted(self._nice(x) for x in syms)))
+        if chans:
+            desc.append("di " + ", ".join(html.escape(c) for c in chans))
+        if side:
+            desc.append(f"solo {side.upper()}")
+        sel = [c for c in closed if ok(c["symbol"], c["channel"], c["side"])]
+        ent = [e for e in entries if ok(e["symbol"], e.get("channel", ""), e.get("side", ""))]
+        pos = [p for p in positions if ok(p["symbol"], self._channel(p["ticket"], p.get("comment", "")), p["side"])]
+        return sel, ent, pos, (" " + " · ".join(desc)) if desc else "", err
+
+    @staticmethod
+    def _exit_kind(c: dict) -> str:
+        if c["tag"].startswith("[tp"):
+            return "tp"
+        if c["tag"].startswith("[sl"):
+            close_to_entry = abs(c["exit_price"] - c["entry_price"]) <= max(abs(c["entry_price"]) * 0.0002, 1e-9)
+            return "be" if close_to_entry else "sl"
+        return "other"
+
+    @staticmethod
+    def _stats(sel: list) -> dict:
+        tot = sum(c["profit"] for c in sel)
+        w = sum(1 for c in sel if c["profit"] > 0.005)
+        lo = sum(1 for c in sel if c["profit"] < -0.005)
+        return {"n": len(sel), "tot": tot, "wins": w, "losses": lo, "rate": round(100 * w / len(sel)) if sel else 0}
+
+    @staticmethod
+    def _title(label: str) -> str:
+        t = re.sub(r"^(di |del |della |dello |dell'|degli |delle |dei )", "", label)
+        return t[:1].upper() + t[1:]
+
+    def _insights(self, sel: list, ccy: str) -> list[str]:
+        """Due osservazioni utili sui risultati (solo se i numeri sono abbastanza)."""
+        out = []
+        if len(sel) < 4:
+            return out
+        gains = sum(c["profit"] for c in sel if c["profit"] > 0)
+        by_ch: dict = {}
+        for c in sel:
+            by_ch[c["channel"] or "?"] = by_ch.get(c["channel"] or "?", 0.0) + c["profit"]
+        if len(by_ch) > 1 and gains > 0:
+            top, v = max(by_ch.items(), key=lambda kv: kv[1])
+            if v > 0 and v / gains >= 0.6:
+                out.append(f"💡 Il {round(100 * v / gains)}% dei guadagni viene da {html.escape(top)}.")
+        buys = [c["profit"] for c in sel if c["side"] == "BUY"]
+        sells = [c["profit"] for c in sel if c["side"] == "SELL"]
+        if len(buys) >= 2 and len(sells) >= 2:
+            tb, ts = sum(buys), sum(sells)
+            if (tb > 0) != (ts > 0) or abs(tb - ts) >= max(5.0, 0.5 * abs(tb + ts)):
+                better = "BUY" if tb > ts else "SELL"
+                out.append(f"💡 Le {better} sono andate meglio: BUY {money(tb, ccy)} · SELL {money(ts, ccy)}.")
+        return out[:2]
+
+    # ------------------------------------------------------------ resoconti
+    async def _report_lines(self, text: str, default: str = "today"):
+        label, kind, n = period(text, default=default)
         now_guess = int(time.time())
         start_guess, _ = bounds(kind, n, now_guess)
         closed, entries, now = await self._trades(start_guess)
         start, end = bounds(kind, n, now or now_guess)
-        syms = match_symbols(text, {c["symbol"] for c in closed} | {e["symbol"] for e in entries})
-        names = symbol_names(text)
-        if names and not syms:
-            await self.say(f"Non trovo operazioni su {', '.join(NICE.get(x, x) for x in names)} {label}.")
-            return
-        sel = [c for c in closed if start <= c["time"] < end and (not syms or c["symbol"] in syms)]
-        opened = sum(1 for e in entries if start <= e["time"] < end and (not syms or e["symbol"] in syms))
+        st = self.engine.status_snapshot()
+        sel, ent, live, what, err = self._filter(text, closed, entries, st["positions"])
+        if err:
+            return [f"{err} {label}."], None
+        sel = [c for c in sel if start <= c["time"] < end]
+        opened = sum(1 for e in ent if start <= e["time"] < end)
         ccy = self._ccy()
-        tot = sum(c["profit"] for c in sel)
-        wins = [c for c in sel if c["profit"] > 0.005]
-        losses = [c for c in sel if c["profit"] < -0.005]
-        what = f" su {', '.join(sorted(self._nice(x) for x in syms))}" if syms else ""
+        s = self._stats(sel)
         lines = [f"📊 <b>Resoconto {label}{what}</b>"]
         if not sel and not opened:
             lines.append(_pick("Nessuna operazione in questo periodo.", "In questo periodo non c'è stato niente.",
@@ -615,14 +873,18 @@ class Assistant:
         else:
             lines.append(f"Operazioni aperte: {opened} · chiuse: {len(sel)}")
             if sel:
-                rate = round(100 * len(wins) / len(sel))
-                ties = len(sel) - len(wins) - len(losses)
-                lines.append(f"Vinte {len(wins)} · perse {len(losses)}" + (f" · pareggi {ties}" if ties else "")
-                             + f" ({rate}% vinte)")
-                lines.append(f"<b>Risultato: {money(tot, ccy)}</b>")
+                ties = s["n"] - s["wins"] - s["losses"]
+                lines.append(f"Vinte {s['wins']} · perse {s['losses']}" + (f" · pareggi {ties}" if ties else "")
+                             + f" ({s['rate']}% vinte)")
+                kinds = [self._exit_kind(c) for c in sel]
+                parts = [f"{lab} {kinds.count(k)}" for k, lab in (("tp", "a TP"), ("sl", "a SL"), ("be", "a pareggio"),
+                                                                  ("other", "chiuse prima")) if kinds.count(k)]
+                if parts:
+                    lines.append("Come sono finite: " + " · ".join(parts))
+                lines.append(f"<b>Risultato: {money(s['tot'], ccy)}</b>")
                 days = max(1, round((min(end, (now or now_guess) // 86400 * 86400 + 86400) - start) / 86400))
                 if days > 1:
-                    lines.append(f"Media: {money(tot / days, ccy)} al giorno")
+                    lines.append(f"Media: {money(s['tot'] / days, ccy)} al giorno")
                 if len(sel) > 1:
                     best = max(sel, key=lambda c: c["profit"])
                     worst = min(sel, key=lambda c: c["profit"])
@@ -636,25 +898,354 @@ class Assistant:
                     lines.append("<i>Per canale:</i>")
                     for name, v in sorted(chans.items(), key=lambda kv: -kv[1]):
                         lines.append(f"• {html.escape(name)}: {money(v, ccy)}")
-        st = self.engine.status_snapshot()
-        if kind == "today" and not syms and st["today_pl"] is not None:
+                if days > 1:
+                    tips = self._insights(sel, ccy)
+                    if tips:
+                        lines += [""] + tips
+        if kind == "today" and not what and st["today_pl"] is not None:
             lines.append(f"Guadagno della giornata (conto): <b>{money(st['today_pl'], ccy)}</b>")
-        live = [p for p in st["positions"] if not syms or p["symbol"] in syms]
         if end > (now or now_guess) and live:
             floating = sum(float(p.get("profit") or 0) for p in live)
             lines.append(f"Ancora aperte: {len(live)} · in corso {money(floating, ccy)}")
         if sel:
             lines.append("")
-            if tot > 0.005:
+            if s["tot"] > 0.005:
                 lines.append(_pick("Bel risultato 💪", "Ottimo lavoro, si va avanti così 🚀", "Periodo positivo 👌",
                                    "Niente male! 😎"))
-            elif tot < -0.005:
+            elif s["tot"] < -0.005:
                 lines.append(_pick("Periodo in perdita: capita, conta la costanza nel tempo 🧘",
                                    "Non è andata bene questa volta. Nel Radar puoi controllare il canale 🔎",
                                    "Un periodo negativo ci sta: guardiamo il lungo periodo 📈"))
             else:
                 lines.append("Siamo in pari ⚖️")
+        compare = {"today": "confronta oggi con ieri", "since_monday": "confronta questa settimana con la scorsa",
+                   "since_month": "confronta questo mese con il mese scorso"}.get(kind)
+        if kind == "last_days" and n in (7, 30):
+            compare = "confronta " + ("la settimana" if n == 7 else "il mese") + " con quello prima"
+        row = [{"text": "⚖️ Confronta", "callback_data": _cb("t:" + compare)}] if compare else []
+        row.append({"text": "🔎 Medie", "callback_data": _cb("t:medie " + (period_words(text) or label))})
+        if kind != "last_days" or n != 7:
+            row.append({"text": "📅 Settimana", "callback_data": "t:resoconto settimana"})
+        return lines, {"inline_keyboard": [row]}
+
+    async def do_report(self, text, default: str = "today"):
+        why = self._mt5()
+        if why:
+            await self.say(why)
+            return
+        await self.typing()
+        lines, markup = await self._report_lines(text, default)
+        await self.say("\n".join(lines), markup)
+
+    async def do_channel_info(self, text):
+        names = self._channel_names()
+        chans = find_channels(text, names)
+        if not chans:
+            await self.do_channels(text)
+            return
+        name = chans[0]
+        eng = self.engine
+        s = eng.settings.get()
+        ids = [cid for cid, n in eng.channels.items() if n == name]
+        if ids:
+            status = "▶️ Lo sto copiando" + (" con impostazioni personalizzate ⚙" if any(
+                str(i) in (s.get("channel_overrides") or {}) for i in ids) else "")
+        elif name in [c.get("name") for c in s.get("radar_channels", [])]:
+            status = "👀 Lo osservo solo col Radar (non lo copio)"
+        else:
+            status = "⏹ Al momento non lo sto copiando"
+        msgs = [j for j in list(getattr(eng, "journal", [])) if j.get("channel") == name and not j.get("edited")]
+        head = [f"📡 <b>{html.escape(name)}</b>", status]
+        if msgs:
+            sig = [j for j in msgs if j.get("kind") == "signal"]
+            copied = sum(1 for j in sig if any(r.startswith("APERTO") for r in j.get("results") or []))
+            head.append(f"Ultimo messaggio {_ago(time.time() - msgs[-1]['t'])} · da quando il programma è acceso: "
+                        f"{_plural(len(sig), 'segnale', 'segnali')}, {copied} copiati")
+        if self._mt5():
+            await self.say("\n".join(head))
+            return
+        await self.typing()
+        lines, markup = await self._report_lines(text if mentions_period(text) else text + " mese", "month")
+        await self.say("\n".join(head) + "\n\n" + "\n".join(lines), markup)
+
+    # ------------------------------------------------------------ analisi
+    async def _period_trades(self, text: str, default: str):
+        """Le operazioni chiuse del periodo nominato (con i filtri del messaggio)."""
+        label, kind, n = period(text, default=default)
+        start_guess, _ = bounds(kind, n, int(time.time()))
+        closed, _e, now = await self._trades(start_guess)
+        a, b = bounds(kind, n, now or int(time.time()))
+        sel, _ent, _pos, what, err = self._filter(text, closed)
+        sel = [c for c in sel if a <= c["time"] < b]
+        return sel, label + what, err, (a, b, now or int(time.time()))
+
+    def _previous(self, kind, n, a, b, now):
+        if kind == "today":
+            return ("ieri",) + bounds("day_ago", 1, now)
+        if kind == "day_ago":
+            return ("il giorno prima",) + bounds("day_ago", n + 1, now)
+        if kind == "since_monday":
+            return ("settimana scorsa",) + bounds("prev_week", 0, now)
+        if kind == "since_month":
+            return ("mese scorso",) + bounds("prev_month", 0, now)
+        if kind == "month":
+            m = n - 1 or 12
+            return (MONTHS_IT[m - 1],) + bounds("month", m, now)
+        return ("periodo prima", a - (b - a), a)
+
+    def _two_periods(self, text: str, now: int):
+        t = clean(text)
+        parts = re.split(r"\b(?:rispetto (?:a|al|alla|allo|ai|alle|agli)|contro|vs|versus|oppure|o|con|e|ed|di|del|"
+                         r"della|dello|dei|delle|degli|a|ad)\b", t)
+        found, marker = [], False
+        for p in parts:
+            p = p.strip()
+            if not p:
+                continue
+            if re.fullmatch(r"(la |il |quella |quello |l )?(scors[oa]|precedente|prima)( settimana| mese)?", p):
+                marker = True
+                continue
+            if mentions_period(p):
+                lab, kind, n = period(p)
+                if all((kind, str(n)) != (f[2], str(f[3])) for f in found):
+                    found.append((self._title(lab), *bounds(kind, n, now), kind, n))
+        if len(found) >= 2:
+            (la, a1, b1, _k1, _n1), (lb, a2, b2, _k2, _n2) = found[0], found[1]
+            return (la, a1, b1), (lb, a2, b2)
+        if found:
+            lab, a1, b1, kind, n = found[0]
+            if kind in ("prev_week", "prev_month", "day_ago") and not marker:
+                cur = {"prev_week": "since_monday", "prev_month": "since_month", "day_ago": "today"}[kind]
+                ca, cb = bounds(cur, 0, now)
+                name = {"since_monday": "Questa settimana", "since_month": "Questo mese", "today": "Oggi"}[cur]
+                return (name, ca, cb), (lab, a1, b1)
+            pl, pa, pb = self._previous(kind, n, a1, b1, now)
+            return (lab, a1, b1), (self._title(pl), pa, pb)
+        a1, b1 = bounds("today", 0, now)
+        return ("Oggi", a1, b1), ("Ieri",) + bounds("day_ago", 1, now)
+
+    async def do_compare(self, text):
+        why = self._mt5()
+        if why:
+            await self.say(why)
+            return
+        await self.typing()
+        ccy = self._ccy()
+        std = symbol_names(text)
+        chans = find_channels(text, self._channel_names())
+        sides = sides_named(text)
+        if len(std) >= 2 or len(chans) >= 2 or sides == {"buy", "sell"}:
+            label, kind, n = period(text, default="month")
+            start_guess, _ = bounds(kind, n, int(time.time()))
+            closed, _e, now = await self._trades(start_guess)
+            a, b = bounds(kind, n, now or int(time.time()))
+            sel = [c for c in closed if a <= c["time"] < b]
+            if len(std) >= 2:
+                groups = [(NICE.get(x, x), [c for c in sel if c["symbol"] in match_symbols(x, {c["symbol"]})])
+                          for x in std[:4]]
+            elif len(chans) >= 2:
+                groups = [(ch, [c for c in sel if c["channel"] == ch]) for ch in chans[:4]]
+            else:
+                groups = [("BUY", [c for c in sel if c["side"] == "BUY"]), ("SELL", [c for c in sel if c["side"] == "SELL"])]
+            title = f"⚖️ <b>Confronto {label}</b>"
+            periods = False
+        else:
+            now_guess = int(time.time())
+            (la, a1, b1), (lb, a2, b2) = self._two_periods(text, now_guess)
+            closed, _e, now = await self._trades(min(a1, a2))
+            (la, a1, b1), (lb, a2, b2) = self._two_periods(text, now or now_guess)
+            closed, _ent, _pos, what, _err = self._filter(text, closed)
+            groups = [(la, [c for c in closed if a1 <= c["time"] < b1]), (lb, [c for c in closed if a2 <= c["time"] < b2])]
+            title = f"⚖️ <b>Confronto{what}</b>"
+            periods = True
+        lines = [title]
+        stats = [(name, self._stats(g)) for name, g in groups]
+        for name, st in stats:
+            lines.append(f"• <b>{html.escape(name)}</b>: {money(st['tot'], ccy)} · " + (
+                f"{_plural(st['n'], 'operazione', 'operazioni')}, {st['rate']}% vinte" if st["n"] else "nessuna operazione"))
+        if all(st["n"] == 0 for _n, st in stats):
+            lines.append("\nNessuna operazione chiusa in questi periodi.")
+        else:
+            ranked = sorted(stats, key=lambda x: -x[1]["tot"])
+            diff = ranked[0][1]["tot"] - ranked[1][1]["tot"]
+            if abs(diff) < 0.005:
+                lines.append("\n👉 Sono andati uguali ⚖️")
+            else:
+                sym = {"EUR": "€", "USD": "$", "GBP": "£"}.get(ccy, ccy)
+                name = ranked[0][0].lower() if periods else ranked[0][0]
+                lines.append(f"\n👉 Meglio <b>{html.escape(name)}</b>: {num(abs(diff))} {sym} in più.")
         await self.say("\n".join(lines))
+
+    async def do_best_time(self, text):
+        why = self._mt5()
+        if why:
+            await self.say(why)
+            return
+        await self.typing()
+        sel, label, err, _ab = await self._period_trades(text, "quarter")
+        if err:
+            await self.say(err + ".")
+            return
+        if len(sel) < 5:
+            await self.say(f"Per capirlo servono almeno 5 operazioni chiuse ({label}): per ora ne ho {len(sel)}.")
+            return
+        ccy = self._ccy()
+        by_day: dict = {}
+        by_wd: dict = {}
+        by_h: dict = {}
+        for c in sel:
+            d = dt.datetime.fromtimestamp(c["time"], dt.timezone.utc).date()
+            by_day[d] = by_day.get(d, 0.0) + c["profit"]
+            e = dt.datetime.fromtimestamp(c["entry_time"], dt.timezone.utc)
+            w = by_wd.setdefault(e.weekday(), [0.0, 0])
+            w[0] += c["profit"]
+            w[1] += 1
+            hb = by_h.setdefault(e.hour // 2 * 2, [0.0, 0])
+            hb[0] += c["profit"]
+            hb[1] += 1
+        bd = max(by_day.items(), key=lambda kv: kv[1])
+        wdd = min(by_day.items(), key=lambda kv: kv[1])
+        wds = sorted(by_wd.items(), key=lambda kv: -kv[1][0])
+        hrs = sorted(by_h.items(), key=lambda kv: -kv[1][0])
+        lines = [f"🕐 <b>Quando guadagni di più</b> ({label}, {_plural(len(sel), 'operazione', 'operazioni')})",
+                 f"📅 Giorno migliore: {WEEKDAYS_IT[bd[0].weekday()]} {bd[0]:%d/%m} ({money(bd[1], ccy)})"
+                 + (f" · {'peggiore' if wdd[1] < 0 else 'il meno buono'}: {WEEKDAYS_IT[wdd[0].weekday()]} "
+                    f"{wdd[0]:%d/%m} ({money(wdd[1], ccy)})" if wdd[0] != bd[0] else ""),
+                 f"🗓 Giorno della settimana migliore: <b>{WEEKDAYS_IT[wds[0][0]]}</b> ({money(wds[0][1][0], ccy)} su "
+                 f"{wds[0][1][1]})" + (f" · {'peggiore' if wds[-1][1][0] < 0 else 'il meno buono'}: "
+                                       f"{WEEKDAYS_IT[wds[-1][0]]} ({money(wds[-1][1][0], ccy)})" if len(wds) > 1 else ""),
+                 f"⏰ Fascia oraria migliore: <b>{hrs[0][0]:02d}-{hrs[0][0] + 2:02d}</b> ({money(hrs[0][1][0], ccy)} su "
+                 f"{hrs[0][1][1]})" + (f" · {'peggiore' if hrs[-1][1][0] < 0 else 'la meno buona'}: "
+                                       f"{hrs[-1][0]:02d}-{hrs[-1][0] + 2:02d} ({money(hrs[-1][1][0], ccy)})"
+                                       if len(hrs) > 1 else ""),
+                 "<i>Orari del broker (quelli di MetaTrader), in base all'ora di entrata.</i>"]
+        await self.say("\n".join(lines))
+
+    async def do_averages(self, text):
+        why = self._mt5()
+        if why:
+            await self.say(why)
+            return
+        await self.typing()
+        sel, label, err, _ab = await self._period_trades(text, "month")
+        if err or not sel:
+            await self.say((err or f"Nessuna operazione chiusa {label}") + ".")
+            return
+        ccy = self._ccy()
+        s = self._stats(sel)
+        wins = [c["profit"] for c in sel if c["profit"] > 0.005]
+        losses = [c["profit"] for c in sel if c["profit"] < -0.005]
+        secs = [max(0, c["time"] - c["entry_time"]) for c in sel if c.get("entry_time")]
+        avg_s = sum(secs) / len(secs) if secs else 0
+        dur = (f"{int(avg_s // 3600)} h {int(avg_s % 3600 // 60)} min" if avg_s >= 3600 else f"{int(avg_s // 60)} min")
+        lines = [f"➗ <b>Medie {label}</b> ({_plural(s['n'], 'operazione chiusa', 'operazioni chiuse')})",
+                 f"Per operazione: <b>{money(s['tot'] / s['n'], ccy)}</b>",
+                 (f"Vincente media: {money(sum(wins) / len(wins), ccy)}" if wins else "Nessuna vincente")
+                 + (f" · perdente media: {money(sum(losses) / len(losses), ccy)}" if losses else " · nessuna perdente"),
+                 f"Percentuale di vincite: {s['rate']}%"]
+        if losses and wins:
+            pf = sum(wins) / abs(sum(losses))
+            judge = "ottimo" if pf >= 2 else ("buono" if pf >= 1.5 else ("positivo" if pf >= 1 else "in perdita"))
+            lines.append(f"Profit factor: <b>{num(pf)}</b> ({judge}: guadagni totali divisi perdite totali)")
+        lines.append(f"Durata media: {dur} · lotti medi: {num(sum(c['volume'] for c in sel) / s['n'])}")
+        await self.say("\n".join(lines))
+
+    async def do_projection(self, text):
+        why = self._mt5()
+        if why:
+            await self.say(why)
+            return
+        await self.typing()
+        base = text if mentions_period(text) and not _has(clean(text), r"\bfine (mese|anno|settimana)\b") else "mese"
+        sel, label, err, (a, b, now) = await self._period_trades(base, "month")
+        if err or not sel:
+            await self.say((err or f"Non ho abbastanza operazioni {label} per fare una stima") + ".")
+            return
+        ccy = self._ccy()
+        days = max(1.0, (min(b, now) - a) / 86400)
+        tot = sum(c["profit"] for c in sel)
+        daily = tot / days
+        lines = [f"🔮 <b>Se continua così</b> (in base ai risultati {label}: {money(tot, ccy)} in {days:.0f} giorni)",
+                 f"Al giorno: {money(daily, ccy)} · a settimana: {money(daily * 7, ccy)}",
+                 f"Al mese: <b>{money(daily * 30, ccy)}</b> · all'anno: {money(daily * 365, ccy)}"]
+        t = clean(text)
+        if _has(t, r"\bfine mese\b"):
+            ma, mb = bounds("since_month", 0, now)
+            month_so_far = 0.0
+            try:
+                closed, _e, _n = await self._trades(ma)
+                month_so_far = sum(c["profit"] for c in self._filter(text, closed)[0] if ma <= c["time"] < mb)
+            except Exception:   # noqa: BLE001
+                pass
+            d = dt.datetime.fromtimestamp(now, dt.timezone.utc)
+            nxt = (d.replace(day=28) + dt.timedelta(days=4)).replace(day=1)
+            left = (nxt - d).days
+            lines.append(f"A fine mese: circa <b>{money(month_so_far + daily * left, ccy)}</b> "
+                         f"(finora {money(month_so_far, ccy)}, mancano {left} giorni)")
+        lines.append("⚠️ È solo una stima basata sul passato: il mercato cambia e non c'è nessuna garanzia.")
+        await self.say("\n".join(lines))
+
+    async def do_streak(self, text):
+        why = self._mt5()
+        if why:
+            await self.say(why)
+            return
+        await self.typing()
+        sel, label, err, _ab = await self._period_trades(text, "quarter")
+        if err or not sel:
+            await self.say((err or f"Nessuna operazione chiusa {label}") + ".")
+            return
+        sign = [1 if c["profit"] > 0.005 else (-1 if c["profit"] < -0.005 else 0) for c in sel]
+        cur = 0
+        for x in reversed(sign):
+            if x == 0 or (cur and x != sign[-1]):
+                break
+            cur += 1
+        best = worst = run = 0
+        prev = 0
+        for x in sign:
+            run = run + 1 if x == prev and x != 0 else (1 if x != 0 else 0)
+            prev = x
+            if x > 0:
+                best = max(best, run)
+            elif x < 0:
+                worst = max(worst, run)
+        if sign[-1] > 0:
+            now_line = f"🔥 Le ultime <b>{cur}</b> operazioni sono state tutte vinte!" if cur > 1 else "✅ L'ultima è stata vinta."
+        elif sign[-1] < 0:
+            now_line = f"🧊 Le ultime <b>{cur}</b> sono state perse." if cur > 1 else "❌ L'ultima è stata persa."
+        else:
+            now_line = "⚪️ L'ultima è finita in pari."
+        await self.say(f"{now_line}\nSerie migliore {label}: {_plural(best, 'vinta', 'vinte')} di fila · "
+                       f"serie peggiore: {_plural(worst, 'persa', 'perse')} di fila.")
+
+    async def do_records(self, text):
+        why = self._mt5()
+        if why:
+            await self.say(why)
+            return
+        await self.typing()
+        sel, label, err, _ab = await self._period_trades(text, "year")
+        if err or not sel:
+            await self.say((err or f"Nessuna operazione chiusa {label}") + ".")
+            return
+        ccy = self._ccy()
+        best = max(sel, key=lambda c: c["profit"])
+        worst = min(sel, key=lambda c: c["profit"])
+        by_day: dict = {}
+        for c in sel:
+            d = dt.datetime.fromtimestamp(c["time"], dt.timezone.utc).date()
+            by_day[d] = by_day.get(d, 0.0) + c["profit"]
+        bd = max(by_day.items(), key=lambda kv: kv[1])
+        wd = min(by_day.items(), key=lambda kv: kv[1])
+        await self.say(f"🏅 <b>I tuoi record</b> ({label})\n"
+                       f"Operazione migliore: {best['side']} {html.escape(best['symbol'])} <b>{money(best['profit'], ccy)}</b>"
+                       f" ({_when(best['time'])})\n"
+                       f"Operazione peggiore: {worst['side']} {html.escape(worst['symbol'])} {money(worst['profit'], ccy)}"
+                       f" ({_when(worst['time'])})\n"
+                       f"Giorno migliore: {bd[0]:%d/%m} ({money(bd[1], ccy)}) · peggiore: {wd[0]:%d/%m} ({money(wd[1], ccy)})",
+                       {"inline_keyboard": [[{"text": "📈 La migliore", "callback_data": f"g:{best['pos']}"},
+                                             {"text": "📈 La peggiore", "callback_data": f"g:{worst['pos']}"}]]})
 
     async def do_drawdown(self, text):
         why = self._mt5()
@@ -662,14 +1253,10 @@ class Assistant:
             await self.say(why)
             return
         await self.typing()
-        label, kind, n = period(text, default="month")
-        start_guess, _ = bounds(kind, n, int(time.time()))
-        closed, _e, now = await self._trades(start_guess)
-        start, end = bounds(kind, n, now or int(time.time()))
-        sel = [c for c in closed if start <= c["time"] < end]
+        sel, label, err, _ab = await self._period_trades(text, "month")
         ccy = self._ccy()
-        if not sel:
-            await self.say(f"Nessuna operazione chiusa {label}.")
+        if err or not sel:
+            await self.say((err or f"Nessuna operazione chiusa {label}") + ".")
             return
         cum = peak = dd = 0.0
         streak = worst_streak = good = best_streak = 0
@@ -725,10 +1312,10 @@ class Assistant:
             return
         await self.typing()
         closed, _e, _now = await self._trades(days=14)
-        syms = match_symbols(text, {c["symbol"] for c in closed})
-        rows = [c for c in closed if not syms or c["symbol"] in syms][::-1]
-        if not rows:
-            await self.say("Nessuna operazione chiusa negli ultimi 14 giorni.")
+        rows, _ent, _pos, what, err = self._filter(text, closed)
+        rows = rows[::-1]
+        if err or not rows:
+            await self.say((err or "Nessuna operazione chiusa") + f"{what} negli ultimi 14 giorni.")
             return
         ccy = self._ccy()
         lines = ["🧾 <b>Ultime operazioni chiuse</b>"]
@@ -1152,6 +1739,23 @@ class Assistant:
 
     async def on_button(self, data: str, message_id):
         kind, _, arg = data.partition(":")
+        if kind == "t":                                   # pulsante che fa una domanda («Confronta», «Medie»…)
+            await self.on_text(arg)
+            return
+        if kind == "i":                                   # risposta a «Intendevi…?»
+            intent, _, sid = arg.partition(":")
+            entry = self.suggested.pop(sid, None)
+            if entry is None:
+                await self.edit(message_id, "⌛️ Domanda scaduta: scrivimelo di nuovo.")
+                return
+            text = entry[0]
+            if intent == "none" or intent not in LABELS:
+                await self.edit(message_id, "👌 Ok! Prova a scrivermelo con altre parole, oppure scrivi «aiuto».")
+                return
+            self.learn(text, intent)
+            await self.edit(message_id, f"👍 Capito: {html.escape(LABELS[intent])}. Me lo ricorderò.")
+            await self._answer(intent, text, self.ctx)
+            return
         if kind == "g":
             if arg == "prev":
                 await self.send_chart(None, "", 1)

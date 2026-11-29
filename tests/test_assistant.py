@@ -183,6 +183,16 @@ def reply(text, method="sendMessage"):
     return d.get("text", ""), d
 
 
+def replies(text, n_msgs, method="sendMessage"):
+    """Scrive al bot e aspetta n risposte (per i messaggi con più domande)."""
+    n = len(SENT)
+    write(text)
+    ok = wait_until(lambda: len([1 for m, d in SENT[n:] if m == method and "<b>Chiusa " not in d.get("text", "")])
+                    >= n_msgs)
+    check(ok, f"{n_msgs} risposte a «{text}»", [d.get("text", "")[:40] for _m, d in SENT[n:]])
+    return [d.get("text", "") for m, d in SENT[n:] if m == method and "<b>Chiusa " not in d.get("text", "")]
+
+
 def main():
     # ------------------------------------------------ 1) capire le frasi (i casi completi sono in test_brain)
     cases = {"ciao": "greet", "com'è andata oggi?": "report", "operazioni aperte": "positions", "chiudi tutto": "close",
@@ -206,6 +216,17 @@ def main():
         (6, 4003, NOW - 3000, 1, 1, 1.0810, 0.10, 9.0, "EURUSD", 123, ""),
         (7, 5001, NOW - 1800, 0, 0, 2001.5, 0.03, -0.2, "XAUUSD", M, "TG#7"),
         (8, 5002, NOW - 1200, 1, 0, 2006.0, 0.03, -0.2, "XAUUSD", M, "TG#8"),
+        # operazioni più vecchie (40-60 giorni fa): servono alle analisi su 90 giorni e all'anno
+        (11, 3001, NOW - 40 * 86400 - 18000, 0, 0, 1980.0, 0.03, 0.0, "XAUUSD", M, "TG#11"),
+        (12, 3001, NOW - 40 * 86400 - 10800, 1, 1, 1995.0, 0.03, 15.0, "XAUUSD", 0, "[tp 1995]"),
+        (13, 3002, NOW - 45 * 86400 - 3600, 1, 0, 1990.0, 0.03, 0.0, "XAUUSD", M, "TG#12"),
+        (14, 3002, NOW - 45 * 86400, 0, 1, 1993.5, 0.03, -10.0, "XAUUSD", 0, "[sl 1993.5]"),
+        (15, 3003, NOW - 50 * 86400 - 7200, 0, 0, 1970.0, 0.03, 0.0, "XAUUSD", M, "TG#13"),
+        (16, 3003, NOW - 50 * 86400, 1, 1, 1977.0, 0.03, 22.0, "XAUUSD", 0, "[tp 1977]"),
+        (17, 3004, NOW - 55 * 86400 - 7200, 0, 0, 1960.0, 0.03, 0.0, "XAUUSD", M, "TG#14"),
+        (18, 3004, NOW - 55 * 86400, 1, 1, 1961.7, 0.03, 5.0, "XAUUSD", 0, ""),
+        (19, 3005, NOW - 60 * 86400 - 7200, 1, 0, 1950.0, 0.03, 0.0, "XAUUSD", M, "TG#15"),
+        (20, 3005, NOW - 60 * 86400, 0, 1, 1946.0, 0.03, 12.0, "XAUUSD", 0, "[tp 1946]"),
     ]
     ea.start()
     ui = UI()
@@ -215,7 +236,12 @@ def main():
     eng.db.data = {"next_key": 9, "signals": {
         "7": {"channel": "Canale Oro VIP", "text": "BUY GOLD 2001", "tickets": [5001], "chat_id": -1},
         "8": {"channel": "Segnali Pro", "text": "SELL GOLD 2006", "tickets": [5002], "chat_id": -1},
-        "1": {"channel": "Canale Oro VIP", "tickets": [4001], "chat_id": -1}, "2": {"channel": "Segnali Pro", "tickets": [4002], "chat_id": -1}}}
+        "1": {"channel": "Canale Oro VIP", "tickets": [4001], "chat_id": -1}, "2": {"channel": "Segnali Pro", "tickets": [4002], "chat_id": -1},
+        "11": {"channel": "Canale Oro VIP", "tickets": [3001], "chat_id": -1},
+        "12": {"channel": "Segnali Pro", "tickets": [3002], "chat_id": -1},
+        "13": {"channel": "Canale Oro VIP", "tickets": [3003], "chat_id": -1},
+        "14": {"channel": "Segnali Pro", "tickets": [3004], "chat_id": -1},
+        "15": {"channel": "Segnali Pro", "tickets": [3005], "chat_id": -1}}}
     eng.notifier.post = fake_post
     eng.assistant.post_photo = fake_photo
     photos = ChartPhotos()
@@ -293,6 +319,71 @@ def main():
                     ("come faccio a chiudere?", "chiudi tutto")]:
         t, _d = reply(q)
         check(t and (want in t or want == "Brief" and "operazioni aperte" in t), f"risponde a «{q}»", t)
+
+    # ------------------------------------------------ 4c) spiegazioni, analisi, canali, più domande, imparare
+    t, d = reply("com'è andata oggi?")
+    check("t:confronta oggi con ieri" in d.get("reply_markup", ""), "il resoconto propone come continuare")
+    t, _d = reply("cos'è lo spread?")
+    check("<b>Spread</b>" in t and "differenza" in t, "spiega le parole del trading", t)
+    t, _d = reply("che differenza c'è tra saldo ed equity?")
+    check("<b>Saldo</b>" in t and "<b>Patrimonio (equity)</b>" in t, "spiega due parole insieme", t)
+    t, _d = reply("come funziona?")
+    check("Come funziona il Copier" in t, "spiega come funziona il programma", t)
+    t, _d = reply("cos'è il blablabla?")
+    check("non la conosco" in t, "parola sconosciuta: lo dice", t)
+    t, _d = reply("cosa sono le operazioni aperte")
+    check("Operazioni aperte (2)" in t, "«cosa sono le aperte?»: le mostra", t)
+    t, _d = reply("aggiornami")
+    check("punto della situazione" in t and "Segnali Pro" in t and "Chiuse oggi: 1" in t, "riassunto della situazione", t)
+    t, _d = reply("oggi rispetto a ieri")
+    check("Confronto" in t and "<b>Oggi</b>" in t and "<b>Ieri</b>" in t and "−18,20 €" in t, "confronto tra periodi", t)
+    t, _d = reply("la settimana scorsa era meglio?")
+    check("Confronto" in t and "Questa settimana" in t and "Settimana scorsa" in t, "confronto con la settimana attuale", t)
+    t, _d = reply("meglio le buy o le sell?")
+    check("<b>BUY</b>: +29,80 €" in t and "<b>SELL</b>: −18,20 €" in t and "Meglio <b>BUY</b>: 48,00 € in più" in t,
+          "confronto BUY/SELL", t)
+    t, _d = reply("a che ora guadagno di più?")
+    check("Quando guadagni di più" in t and "Fascia oraria migliore" in t and "7 operazioni" in t, "giorni e orari migliori", t)
+    t, _d = reply("guadagno medio")
+    check("Per operazione: <b>+5,80 €</b>" in t and "Profit factor: <b>1,64</b>" in t and "Durata media" in t, "medie", t)
+    t, _d = reply("se continuo così quanto faccio a fine mese?")
+    check("Se continua così" in t and "Al mese" in t and "A fine mese" in t and "garanzia" in t, "stima per il futuro", t)
+    t, _d = reply("quante di fila ho vinto?")
+    check("L'ultima è stata persa" in t and "3 vinte di fila" in t, "serie di fila", t)
+    t, d = reply("il mio record")
+    check("+29,80 €" in t and "−18,20 €" in t and "g:4001" in d.get("reply_markup", ""), "record", t)
+    t, _d = reply("come va Segnali Pro?")
+    check("<b>Segnali Pro</b>" in t and "Resoconto" in t and "di Segnali Pro" in t and "−18,20 €" in t
+          and "+29,80" not in t, "scheda del canale con il suo resoconto", t)
+    t, _d = reply("resoconto della settimana")
+    t, _d = reply("e Segnali Pro?")
+    check("della settimana" in t and "di Segnali Pro" in t and "+29,80" not in t, "«e Segnali Pro?» continua il discorso", t)
+    got = replies("com'è andata oggi e cosa ho aperto?", 2)
+    check(any("Resoconto di oggi" in x for x in got) and any("Operazioni aperte (2)" in x for x in got),
+          "due domande nello stesso messaggio: due risposte", got)
+    t, _d = reply("come faccio a vedere quanto ho guadagnato oggi?")
+    check("Resoconto di oggi" in t, "«come faccio a vedere…?»: risponde direttamente", t)
+    t, d = reply("chiudi tutto")
+    t, _d = reply("non chiudere niente")
+    check("non tocco niente" in t and "annullato" in t and not eng.assistant.pending, "«non chiudere» annulla", t)
+    check(not [c for c in ea.received if c["action"] == "CLOSE"], "non ha chiuso niente")
+    # non sicuro: chiede «Intendevi…?», impara dalla scelta e la volta dopo risponde subito
+    t, d = reply("mostrami tutto")
+    kb = d.get("reply_markup", "")
+    check("Intendevi" in t or "Vuoi dire" in t or "Ho capito bene" in t, "non è sicuro: chiede", t)
+    check("i:positions:" in kb and "i:none:" in kb and "i:close" not in kb, "propone le interpretazioni (mai comandi)", kb)
+    cb = "i:positions:" + kb.split("i:positions:")[1].split('"')[0]
+    n0 = len(SENT)
+    press(cb)
+    check(wait_until(lambda: any("Operazioni aperte (2)" in x for x in texts(n0))), "dopo la scelta risponde")
+    check(any("ricorderò" in x for x in texts(n0, "editMessageText")), "dice che se lo ricorda")
+    t, _d = reply("mostrami tutto")
+    check("Operazioni aperte (2)" in t, "la seconda volta ha imparato", t)
+    import json as _json
+    from app.assistant import MEMORY
+    check(["positions", "mostrami tutto"] in _json.loads(MEMORY.read_text())["learned"], "impara anche dopo il riavvio")
+    t, _d = reply("i dati")
+    check("Prova a dirmelo" in t, "frase senza senso: non tira a indovinare", t)
 
     # ------------------------------------------------ 5) foto del grafico
     n = len(PHOTOS)
