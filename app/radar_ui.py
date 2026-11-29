@@ -735,6 +735,7 @@ class RadarTradeChart(QDialog):
         self.engine = engine
         self.setWindowTitle(f"Radar · {sig.symbol} {_when(sig.t)}")
         self.setStyleSheet(gui.STYLE)
+        gui.marble(self)
         gui._fit_to_screen(self, 1100, 700)
         self.trade = chart.Trade(key=sig.msg_id, symbol=sig.symbol, side=sig.side, volume=0, entry_time=sig.entry_t,
                                  entry_price=sig.entry_p, exit_time=None if sig.status == "aperto" else sig.exit_t,

@@ -149,6 +149,7 @@ class OptimizeDialog(QDialog):
         self._workers, self._plan = workers, plan
         self.setWindowTitle(f"Migliora impostazioni · {name}")
         self.setStyleSheet(gui.STYLE)
+        gui.marble(self)
         if embedded:
             self.setWindowFlags(Qt.Widget)       # pagina dentro la finestra dell'app, non una finestra nuova
         else:
@@ -438,7 +439,7 @@ class OptimizeDialog(QDialog):
         head.addWidget(sw)
         head.addWidget(gui._label(("★ " if key == "consigliata" else "") + title, "h2"), 1)
         if key == "consigliata":       # la proposta consigliata si riconosce subito
-            card.setStyleSheet(f"QFrame#card {{ border: 1px solid {color}; background: #142131; }}")
+            card.setStyleSheet(f"QFrame#card {{ border: 2px solid {color}; background: rgba(240, 245, 252, 235); }}")
         lay.addLayout(head)
         big = gui._label(_eur(self._per_month(m["tot"], nweeks)) + " al mese", "h1")
         lay.addWidget(big)

@@ -391,7 +391,7 @@ class CandleChart(QWidget):
         bg = QColor(col)
         bg.setAlpha(60 if faint else 230)
         self._tag(p, QRectF(plot.right() + 2, yy - 9, self.AXIS_W - 4, 18), text, bg,
-                  QColor(gui.TEXT) if faint else QColor("#0b0f14"))
+                  QColor(gui.TEXT) if faint else QColor("#ffffff"))
 
     def _level(self, p, plot, yy, col, name, price):
         """SL/TP: linea se visibile, altrimenti etichetta sul bordo con la freccia verso dove si trova."""
@@ -404,7 +404,7 @@ class CandleChart(QWidget):
         bg = QColor(col)
         bg.setAlpha(230)
         self._tag(p, QRectF(plot.right() + 2, edge - 9, self.AXIS_W - 4, 18), f"{'▲' if up else '▼'} {text}", bg,
-                  QColor("#0b0f14"))
+                  QColor("#ffffff"))
 
     def _tag(self, p, rect, text, bg, fg):
         path = QPainterPath()
@@ -537,6 +537,7 @@ class ChartWindow(QDialog):
         self._last_key = None
         self._last_state = None
         self.setWindowTitle("Grafico")
+        gui.marble(self)
         self.setStyleSheet(gui.STYLE + f"""
             QPushButton#tf {{ background: transparent; border: none; color: {gui.MUTED}; padding: 5px 9px; border-radius: 6px; }}
             QPushButton#tf:checked {{ background: {gui.SURFACE2}; color: {gui.TEXT}; }}

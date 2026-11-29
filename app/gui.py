@@ -7,7 +7,7 @@ import threading
 import time
 from pathlib import Path
 
-from PySide6.QtCore import QObject, QRectF, QSize, Qt, QTime, QUrl, Signal
+from PySide6.QtCore import QEvent, QObject, QPoint, QPointF, QRectF, QSize, Qt, QTime, QUrl, Signal
 from PySide6.QtGui import QColor, QDesktopServices, QPainter, QPixmap
 from PySide6.QtWidgets import (
     QAbstractButton, QAbstractItemView, QApplication, QComboBox, QDialog, QDoubleSpinBox, QFileDialog, QFrame,
@@ -21,58 +21,122 @@ from .bridge import find_common_files_dir
 from .mt5_install import install_ea
 from .settings import CHANNEL_KEYS
 
-# ----------------------------------------------------------------------------- palette
-BG, SURFACE, SURFACE2, BORDER = "#0e1116", "#151a21", "#1b222b", "#242c36"
-TEXT, MUTED, FAINT = "#e6edf3", "#8b949e", "#5b6572"
-GREEN, RED, AMBER, BLUE = "#3fb950", "#f85149", "#d29922", "#58a6ff"
+# ----------------------------------------------------------------------------- palette (marmo bianco e oro)
+BG, SURFACE, SURFACE2, BORDER = "#f6f3ee", "#fffdf9", "#f5eee0", "#e4d6ba"
+TEXT, MUTED, FAINT = "#221d16", "#7c7262", "#a99c86"
+GREEN, RED, AMBER, BLUE = "#1f8f4e", "#c23b31", "#b07a12", "#2c64b4"
+GOLD, GOLD_HI, GOLD_DK = "#b8903f", "#ecd28e", "#8c6a24"
+CARD = "rgba(255, 253, 249, 222)"           # carte leggermente trasparenti: sotto si intravede il marmo
+GOLD_LINE = "rgba(184, 144, 63, 120)"
+GOLD_GRAD = f"qlineargradient(x1:0, y1:0, x2:1, y2:1, stop:0 #c9a14e, stop:0.45 {GOLD_HI}, stop:1 #a87c2c)"
+SERIF = '"Didot", "Bodoni 72", "Playfair Display", "Georgia", serif'
 
-LOG_COLORS = {"msg": "#aab3bf", "ai": BLUE, "trade": "#e3b341", "ok": GREEN, "warn": AMBER, "error": RED, "info": MUTED}
+LOG_COLORS = {"msg": "#6b6356", "ai": BLUE, "trade": GOLD_DK, "ok": GREEN, "warn": AMBER, "error": RED, "info": MUTED}
 
 STYLE = f"""
 * {{ font-size: 13px; }}
 QWidget {{ color: {TEXT}; background: transparent; }}
 QMainWindow, QDialog {{ background: {BG}; }}
-QFrame#card {{ background: {SURFACE}; border: 1px solid {BORDER}; border-radius: 12px; }}
-QFrame#banner {{ background: {SURFACE2}; border: 1px solid {BORDER}; border-radius: 10px; }}
-QLabel#h1 {{ font-size: 20px; font-weight: 700; color: {TEXT}; }}
+QFrame#card {{ background: {CARD}; border: 1px solid {GOLD_LINE}; border-radius: 14px; }}
+QFrame#banner {{ background: {SURFACE2}; border: 1px solid {GOLD_LINE}; border-radius: 10px; }}
+QLabel#h1 {{ font-family: {SERIF}; font-size: 22px; font-weight: 700; color: {TEXT}; }}
 QLabel#h2 {{ font-size: 15px; font-weight: 600; color: {TEXT}; }}
-QLabel#section {{ color: {MUTED}; font-size: 11px; font-weight: 600; letter-spacing: 1px; }}
+QLabel#section {{ color: {GOLD_DK}; font-size: 11px; font-weight: 700; letter-spacing: 2px; }}
 QLabel#muted {{ color: {MUTED}; font-size: 12px; }}
-QLabel#pill {{ background: {SURFACE2}; border: 1px solid {BORDER}; border-radius: 11px; padding: 3px 10px; font-size: 12px; }}
+QLabel#pill {{ background: {CARD}; border: 1px solid {GOLD_LINE}; border-radius: 11px; padding: 3px 10px; font-size: 12px; }}
 QTextEdit, QPlainTextEdit {{ background: transparent; border: none; }}
 QLineEdit, QSpinBox, QDoubleSpinBox, QComboBox, QTimeEdit {{
-  background: {BG}; border: 1px solid {BORDER}; border-radius: 8px; padding: 6px 8px; min-height: 18px; }}
-QLineEdit:focus, QSpinBox:focus, QDoubleSpinBox:focus, QComboBox:focus, QTimeEdit:focus {{ border-color: {BLUE}; }}
+  background: {SURFACE}; border: 1px solid {BORDER}; border-radius: 8px; padding: 6px 8px; min-height: 18px; }}
+QLineEdit:focus, QSpinBox:focus, QDoubleSpinBox:focus, QComboBox:focus, QTimeEdit:focus {{ border-color: {GOLD}; }}
 QComboBox::drop-down {{ border: none; width: 20px; }}
 QComboBox {{ min-width: 190px; }}
 QAbstractSpinBox::up-button, QAbstractSpinBox::down-button {{ width: 0px; border: none; }}
-QComboBox QAbstractItemView {{ background: {SURFACE2}; border: 1px solid {BORDER}; selection-background-color: {BORDER}; }}
-QPushButton {{ background: {SURFACE2}; border: 1px solid {BORDER}; border-radius: 8px; padding: 6px 14px; }}
-QPushButton:hover {{ border-color: {FAINT}; }}
-QPushButton#primary {{ background: {GREEN}; border-color: {GREEN}; color: #0b1a0f; font-weight: 600; }}
-QPushButton#primary:hover {{ background: #4cc95d; }}
-QPushButton#danger {{ color: {RED}; border-color: #5a2a2a; }}
-QPushButton#danger:hover {{ background: #2a1517; }}
+QComboBox QAbstractItemView {{ background: {SURFACE}; border: 1px solid {BORDER}; selection-background-color: {SURFACE2};
+  selection-color: {TEXT}; }}
+QPushButton {{ background: {SURFACE}; border: 1px solid {BORDER}; border-radius: 8px; padding: 6px 14px; }}
+QPushButton:hover {{ border-color: {GOLD}; }}
+QPushButton#primary {{ background: {GOLD_GRAD}; border: 1px solid #a37a2a; color: #2a1d05; font-weight: 700; }}
+QPushButton#primary:hover {{ border-color: {GOLD_DK}; background: qlineargradient(x1:0, y1:0, x2:1, y2:1,
+  stop:0 #d4ad58, stop:0.45 #f4dea0, stop:1 #b68934); }}
+QPushButton#danger {{ color: {RED}; border-color: #e6c3bd; }}
+QPushButton#danger:hover {{ background: #fbeceb; }}
 QPushButton#ghost {{ background: transparent; border: none; color: {MUTED}; padding: 6px 8px; }}
-QPushButton#ghost:hover {{ color: {TEXT}; }}
-QTableWidget {{ background: transparent; border: none; gridline-color: transparent; selection-background-color: {SURFACE2};
-  alternate-background-color: #12171d; }}
-QFrame#tile {{ background: {SURFACE}; border: 1px solid {BORDER}; border-radius: 12px; }}
-QLabel#tileValue {{ font-size: 22px; font-weight: 700; color: {TEXT}; }}
-QLabel#logo {{ background: {GREEN}; color: #0b1a0f; border-radius: 8px; font-size: 15px; font-weight: 800; }}
+QPushButton#ghost:hover {{ color: {GOLD_DK}; }}
+QTableWidget {{ background: transparent; border: none; gridline-color: transparent; selection-background-color: #f1e5c9;
+  selection-color: {TEXT}; alternate-background-color: rgba(245, 238, 224, 150); }}
+QFrame#tile {{ background: {CARD}; border: 1px solid {GOLD_LINE}; border-top: 2px solid {GOLD}; border-radius: 14px; }}
+QLabel#tileValue {{ font-family: {SERIF}; font-size: 24px; font-weight: 700; color: {TEXT}; }}
+QLabel#logo {{ background: {GOLD_GRAD}; color: #2a1d05; border-radius: 8px; font-size: 15px; font-weight: 800; }}
 QTableWidget::item {{ padding: 4px; border-bottom: 1px solid {BORDER}; }}
-QHeaderView::section {{ background: transparent; color: {MUTED}; border: none; border-bottom: 1px solid {BORDER};
-  padding: 6px 4px; font-size: 11px; font-weight: 600; }}
+QHeaderView::section {{ background: transparent; color: {GOLD_DK}; border: none; border-bottom: 1px solid {GOLD_LINE};
+  padding: 6px 4px; font-size: 11px; font-weight: 700; }}
 QListWidget#nav {{ background: transparent; border: none; outline: none; }}
 QListWidget#nav::item {{ padding: 9px 12px; border-radius: 8px; color: {MUTED}; margin: 1px 0; }}
-QListWidget#nav::item:selected {{ background: {SURFACE2}; color: {TEXT}; }}
+QListWidget#nav::item:hover {{ color: {TEXT}; }}
+QListWidget#nav::item:selected {{ background: {CARD}; color: {GOLD_DK}; border: 1px solid {GOLD_LINE}; font-weight: 600; }}
 QScrollArea {{ border: none; background: transparent; }}
+QScrollArea > QWidget > QWidget {{ background: transparent; }}
 QScrollBar:vertical {{ background: transparent; width: 8px; }}
-QScrollBar::handle:vertical {{ background: {BORDER}; border-radius: 4px; min-height: 30px; }}
+QScrollBar::handle:vertical {{ background: #d8c7a2; border-radius: 4px; min-height: 30px; }}
 QScrollBar::add-line, QScrollBar::sub-line {{ height: 0; }}
 QSplitter::handle {{ background: transparent; width: 12px; }}
-QToolTip {{ background: {SURFACE2}; color: {TEXT}; border: 1px solid {BORDER}; }}
+QToolTip {{ background: {SURFACE}; color: {TEXT}; border: 1px solid {GOLD_LINE}; }}
+QMessageBox {{ background: {BG}; }}
 """
+
+MARBLE_PATH = Path(__file__).resolve().parent / "marble.jpg"
+
+
+class _Marble(QObject):
+    """Solo aspetto: disegna il marmo sotto il contenuto delle finestre. Le pagine dentro la finestra
+    principale lo disegnano allineato alla finestra, così il fondo resta continuo."""
+
+    def __init__(self):
+        super().__init__()
+        self.src = None
+        self.cache = {}
+
+    def eventFilter(self, w, e):
+        if e.type() == QEvent.Paint:
+            try:
+                self.paint(w)
+            except Exception:       # il fondo non deve mai bloccare l'app
+                pass
+        return False
+
+    def paint(self, w):
+        if self.src is None:
+            self.src = QPixmap(str(MARBLE_PATH)) if MARBLE_PATH.exists() else QPixmap()
+        if self.src.isNull():
+            return
+        win = w.window()
+        dpr = win.devicePixelRatioF() or 1.0
+        key = (win.width(), win.height(), dpr)
+        pm = self.cache.get(key)
+        if pm is None:
+            pm = self.src.scaled(int(win.width() * dpr), int(win.height() * dpr),
+                                 Qt.KeepAspectRatioByExpanding, Qt.SmoothTransformation)
+            pm.setDevicePixelRatio(dpr)
+            if len(self.cache) > 6:
+                self.cache.clear()
+            self.cache[key] = pm
+        off = w.mapTo(win, QPoint(0, 0)) if w is not win else QPoint(0, 0)
+        ox = (pm.width() / dpr - win.width()) / 2 + off.x()
+        oy = (pm.height() / dpr - win.height()) / 2 + off.y()
+        p = QPainter(w)
+        p.drawPixmap(QPointF(-ox, -oy), pm)
+        p.end()
+
+
+_MARBLE = None
+
+
+def marble(w):
+    """Mette il fondo in marmo a una finestra (solo aspetto)."""
+    global _MARBLE
+    if _MARBLE is None:
+        _MARBLE = _Marble()
+    w.installEventFilter(_MARBLE)
 
 
 class UiBridge(QObject):
@@ -94,7 +158,7 @@ class Switch(QAbstractButton):
 
     def __init__(self, checked=False, parent=None, color=None):
         super().__init__(parent)
-        self.color = color or GREEN
+        self.color = color or GOLD
         self.setCheckable(True)
         self.setChecked(bool(checked))
         self.setCursor(Qt.PointingHandCursor)
@@ -170,6 +234,7 @@ class MainWindow(QMainWindow):
         self.last_status = {}
         self.setWindowTitle(f"Telegram MT5 Copier  ·  v{updater.local_version()}")
         self.setStyleSheet(STYLE)
+        marble(self)
         self.setMinimumSize(900, 560)
         _fit_to_screen(self, 1240, 780)
 
@@ -413,7 +478,7 @@ class MainWindow(QMainWindow):
                 if c == 2:
                     buy = p["side"].startswith("buy")
                     item.setForeground(QColor(GREEN if buy else RED))
-                    item.setBackground(QColor("#13261a" if buy else "#2a1517"))
+                    item.setBackground(QColor("#e9f4ec" if buy else "#fbeceb"))
                     item.setTextAlignment(Qt.AlignCenter)
                     f = item.font()
                     f.setBold(True)
@@ -600,6 +665,7 @@ class ChannelSettingsDialog(QDialog):
         self.engine, self.cid = engine, cid
         self.setWindowTitle(f"Impostazioni · {name}")
         self.setStyleSheet(STYLE)
+        marble(self)
         self.general = dict(general or engine.settings.get())
         self.general.pop("channel_overrides", None)
         saved = engine.settings.get()
@@ -797,6 +863,7 @@ class SettingsDialog(QDialog):
         self.embedded = embedded
         self.setWindowTitle("Impostazioni")
         self.setStyleSheet(STYLE)
+        marble(self)
         if embedded:
             self.setWindowFlags(Qt.Widget)     # pagina dentro la finestra dell'app, con «← Indietro»
         else:
