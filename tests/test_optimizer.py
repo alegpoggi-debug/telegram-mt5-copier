@@ -18,7 +18,7 @@ from PySide6.QtWidgets import QApplication, QMessageBox  # noqa: E402
 
 from app import gui, optimizer, radar  # noqa: E402
 from app.config import DATA_DIR  # noqa: E402
-from app.settings import SettingsStore, for_channel  # noqa: E402
+from app.settings import CHANNEL_KEYS, SettingsStore, for_channel  # noqa: E402
 
 PASSED = []
 
@@ -104,7 +104,12 @@ def small_plan():
         best = dict(best, zone_wait=True, zone_margin_points=600, zone_wait_seconds=3600)
         return [dict(best, zone_margin_points=m, zone_wait_seconds=w, be_after_points=b)
                 for m in (500, 600, 700) for w in (1800, 3600, 5400) for b in (0, 50, 100)]
-    return first, second
+
+    def third(res):
+        best = max(res, key=lambda r: optimizer._quick(r[1]))[0]
+        return [dict(best, sl_adjust_points=300), dict(best, trailing_points=800),
+                dict(best, sl_adjust_points=300, trailing_points=800, be_offset_points=10)]
+    return first, second, third
 
 
 def main():
@@ -166,13 +171,47 @@ def main():
     r.run()
     check(r.error is None and r.result, "ricerca completata", r.error)
     res = r.result
-    check(7 <= res["tested"] <= 1 + 6 + 27, "combinazioni provate senza doppioni", res["tested"])
+    check(7 <= res["tested"] <= 1 + 6 + 27 + 3, "combinazioni provate senza doppioni", res["tested"])
     print(f"   (ricerca ridotta: {res['tested']} combinazioni in {time.time() - t0:.1f}s)")
     for k, p in res["picks"].items():
         check(p["train"] > 0 and p["test"] > 0 and p["nb_min"] > 0, f"proposta «{k}» in guadagno anche sui mesi mai visti",
               (p["train"], p["test"], p["nb_min"]))
     check(set(res["series"]) == {"attuali"} | set(res["picks"]) and all(len(v) > 30 for v in res["series"].values()),
           "curve per il grafico")
+
+    check(any(c.get("sl_adjust_points") == 300 or c.get("trailing_points") == 800 for c, _m in r.rows),
+          "terza ricerca fatta: provate anche le impostazioni in più")
+    # ---- terza ricerca: impostazioni in più (Stop Loss più largo, pareggio, trailing, direzione, TP anticipato)
+    fake = [(dict(c, be_after_points=b), {"tot": 100 - i * 10 - b, "weeks": [5, 5, 5, 5, 5, 5]})
+            for i, c in enumerate(small_plan()[0]()) for b in (0, 50)]
+    ex = optimizer.stage3(fake)
+    keys = {optimizer._key(c) for c in ex}
+    check(len(keys) == len(ex), "terza ricerca senza doppioni", len(ex))
+    for k, vals in (("sl_adjust_points", optimizer.SL_ADJ), ("be_offset_points", optimizer.BE_OFF),
+                    ("trailing_points", optimizer.TRAILS), ("direction_filter", optimizer.DIRS),
+                    ("tp_adjust_points", optimizer.TP_ADJ)):
+        check({c.get(k) for c in ex if k in c} >= set(vals), f"terza ricerca prova «{optimizer.LABELS[k]}»")
+    best0 = fake[0][0]
+    check(any(c.get("sl_adjust_points") == 300 and c.get("trailing_points") == 800 and c.get("be_offset_points") == 10
+              and optimizer.family(c) == optimizer.family(best0) for c in ex),
+          "Stop Loss, pareggio e trailing provati anche insieme sulla migliore")
+    check(len({optimizer.family(c) for c in ex}) <= 6 and len(ex) < 400, "solo sulle famiglie migliori", len(ex))
+    check(set(optimizer.KEYS) <= set(CHANNEL_KEYS), "ogni impostazione proposta si può salvare per il canale",
+          set(optimizer.KEYS) - set(CHANNEL_KEYS))
+    sim_sig = radar.settings_sig
+    base_s = radar.effective_settings(eng.settings.get(), CID)
+    for k, v in (("sl_adjust_points", 300), ("tp_adjust_points", 100), ("trailing_points", 800),
+                 ("direction_filter", "buy"), ("be_offset_points", 50)):
+        check(sim_sig(dict(base_s, **{k: v})) != sim_sig(base_s), f"il Radar ricalcola se cambia «{optimizer.LABELS[k]}»")
+    optimizer._init(payload)
+    base = optimizer.simulate({k: radar_s.get(k) for k in optimizer.KEYS})
+    only_buy = optimizer.simulate(dict({k: radar_s.get(k) for k in optimizer.KEYS}, direction_filter="buy"))
+    check(0 < only_buy["n"] < base["n"], "«solo BUY» simula meno operazioni", (only_buy["n"], base["n"]))
+    cur0 = {k: radar_s.get(k) for k in optimizer.KEYS}
+    ch = optimizer.changes(cur0, dict(cur0, sl_adjust_points=300, trailing_points=800, direction_filter="sell"))
+    check(("Stop Loss più largo di", "no (come il segnale)", "300 punti") in ch and
+          ("Trailing stop", "spento", "a 800 punti") in ch and any(c[2] == "solo SELL" for c in ch),
+          "le impostazioni in più spiegate nelle differenze", ch)
 
     # ---- se nessuna combinazione è migliore delle attuali, nessuna proposta
     rows = optimizer.evaluate([({"a": 1}, res["current"]["m"])])

@@ -404,6 +404,8 @@ def simulate_signal(sig: RSignal, bars: list, events: list, s: dict, spread: flo
                 sub["sl"] = be_price
 
     def sl_reason(sub):
+        if sub.get("trailed"):
+            return "trail"
         return "be" if sub["sl"] is not None and abs(sub["sl"] - be_price) < pt / 2 else "sl"
 
     def on_tp():
@@ -507,6 +509,18 @@ def simulate_signal(sig: RSignal, bars: list, events: list, s: dict, spread: flo
             if fav >= s["be_after_points"] * pt:
                 to_be()
                 be_auto_done = True
+        if s.get("trailing_points") and any(sub["open"] > 0 for sub in subs):
+            # trailing stop come nella copia vera: oltre X punti di guadagno lo SL segue il prezzo a X punti di
+            # distanza (si sposta solo di almeno «passo» punti). Con le candele: vale dalla candela successiva.
+            b = bars[j]
+            best_px = b[2] if buy else b[3] + sp(j)
+            if (best_px - entry_p) * side > s["trailing_points"] * pt:
+                new = best_px - side * s["trailing_points"] * pt
+                step = max(1, s.get("trailing_step_points", 10)) * pt
+                for sub in subs:
+                    if sub["open"] > 0 and (sub["sl"] is None or (new - sub["sl"]) * side > step):
+                        sub["sl"] = new
+                        sub["trailed"] = True
         if all(sub["open"] <= 0 for sub in subs):
             break
 
@@ -540,6 +554,8 @@ def simulate_signal(sig: RSignal, bars: list, events: list, s: dict, spread: flo
         sig.exit_reason = "Pareggio"
     elif reasons <= {"channel", "partial"}:
         sig.exit_reason = "Chiuso dal canale"
+    elif "trail" in reasons and reasons <= {"tp", "trail", "be", "partial"}:
+        sig.exit_reason = "TP + trailing stop" if "tp" in reasons else "Trailing stop"
     elif reasons == {"sl"}:
         sig.exit_reason = "SL"
     elif "tp" in reasons and "sl" in reasons:
@@ -771,7 +787,8 @@ SIM_KEYS = ["multi_tp_mode", "tp_index", "lot_split", "no_sl_mode", "default_sl_
             "default_tp_points", "sl_adjust_points", "tp_adjust_points", "reverse", "direction_filter",
             "order_type_mode", "pending_expiry_min", "ignore_duplicates", "duplicate_window_min",
             "follow_breakeven", "follow_move_sl", "follow_close", "follow_partial", "follow_cancel",
-            "partial_percent", "be_on_tp1", "be_after_points", "be_offset_points", "tp_hit_action",
+            "partial_percent", "be_on_tp1", "be_after_points", "be_offset_points", "trailing_points",
+            "trailing_step_points", "tp_hit_action",
             "tp_hit_partial_percent", "max_spread_points", "zone_wait", "zone_wait_seconds", "zone_margin_points", "min_sl_distance_pips",
             "updates_target",
             "max_open_trades", "max_trades_per_symbol", "hours_enabled", "hours_start", "hours_end", "days",
@@ -785,7 +802,12 @@ def effective_settings(general: dict, cid=None) -> dict:
 
 
 def settings_sig(s: dict) -> str:
-    return json.dumps({k: s.get(k) for k in SIM_KEYS}, sort_keys=True, default=str)
+    d = {k: s.get(k) for k in SIM_KEYS}
+    if not d.get("trailing_points"):
+        # trailing spento: firma uguale a quella delle analisi fatte prima che il Radar simulasse il trailing
+        d.pop("trailing_points", None)
+        d.pop("trailing_step_points", None)
+    return json.dumps(d, sort_keys=True, default=str)
 
 
 def money_of(x, lot, usd_to_acc=None, commission=0.0):

@@ -739,6 +739,8 @@ class ChannelSettingsDialog(QDialog):
                     [("ignore", "Ignora il segnale"), ("default", "Usa uno SL predefinito"), ("none", "Apri senza SL")], eff)
         self._spin(cl, "SL predefinito", "Se usi «SL predefinito».", "default_sl_points",
                    1, 1000000, " punti", eff)
+        self._combo(cl, "Direzione", None, "direction_filter",
+                    [("both", "BUY e SELL"), ("buy", "Solo BUY"), ("sell", "Solo SELL")], eff)
         bl.addWidget(c)
 
         # entrata
@@ -749,6 +751,10 @@ class ChannelSettingsDialog(QDialog):
         self._spin(cl, "Margine", "Quanto può essere lontano il prezzo da quello del segnale.", "zone_margin_points",
                    0, 100000, " punti", eff)
         self._spin(cl, "Distanza minima dallo Stop Loss", None, "min_sl_distance_pips", 0, 100000, " pips", eff)
+        self._spin(cl, "Stop Loss più largo di", "Negativo = più vicino. 0 = come il segnale.", "sl_adjust_points",
+                   -100000, 100000, " punti", eff)
+        self._spin(cl, "Take Profit anticipato di", "Negativo = più lontano. 0 = come il segnale.", "tp_adjust_points",
+                   -100000, 100000, " punti", eff)
         bl.addWidget(c)
 
         # gestione
@@ -758,6 +764,7 @@ class ChannelSettingsDialog(QDialog):
         self._switch(cl, "Segui il pareggio del canale", None, "follow_breakeven", eff)
         self._spin(cl, "Pareggio automatico dopo", "0 = no.", "be_after_points", 0, 1000000, " punti", eff)
         self._spin(cl, "Margine del pareggio", None, "be_offset_points", -10000, 10000, " punti", eff)
+        self._spin(cl, "Trailing stop", "0 = no.", "trailing_points", 0, 1000000, " punti", eff)
         self._combo(cl, "Messaggio «TP raggiunto»", None, "tp_hit_action",
                     [("nothing", "Non fare nulla"), ("breakeven", "SL a pareggio"), ("partial", "Chiudi una parte"),
                      ("partial_be", "Chiudi una parte e SL a pareggio")], eff)
@@ -1458,6 +1465,25 @@ class SettingsDialog(QDialog):
         _clean_spin(self.sp_spread)
         self._row(l6, "Spread massimo", "Con lo spread più alto non entra (aspetta come sopra). 0 = nessun limite.",
                   self.sp_spread)
+        self.sp_sl_adj = QSpinBox()
+        self.sp_sl_adj.setRange(-100000, 100000)
+        self.sp_sl_adj.setSuffix(" punti")
+        self.sp_sl_adj.setValue(s["sl_adjust_points"])
+        _clean_spin(self.sp_sl_adj)
+        self._row(l6, "Stop Loss più largo di", "Sposta lo Stop Loss del segnale più lontano dall'entrata (oro: 100 "
+                  "punti = 1 dollaro). Negativo = più vicino. 0 = come il segnale.", self.sp_sl_adj)
+        self.sp_tp_adj = QSpinBox()
+        self.sp_tp_adj.setRange(-100000, 100000)
+        self.sp_tp_adj.setSuffix(" punti")
+        self.sp_tp_adj.setValue(s["tp_adjust_points"])
+        _clean_spin(self.sp_tp_adj)
+        self._row(l6, "Take Profit anticipato di", "Avvicina il Take Profit all'entrata di questi punti. Negativo = più "
+                  "lontano. 0 = come il segnale.", self.sp_tp_adj)
+        self.cb_dir = QComboBox()
+        for v, t in (("both", "BUY e SELL"), ("buy", "Solo BUY"), ("sell", "Solo SELL")):
+            self.cb_dir.addItem(t, v)
+        self.cb_dir.setCurrentIndex(max(0, self.cb_dir.findData(s["direction_filter"])))
+        self._row(l6, "Direzione", "Copia tutti i segnali, oppure solo i BUY o solo i SELL.", self.cb_dir)
         lay.addWidget(c6)
 
         # gestione
@@ -1483,6 +1509,13 @@ class SettingsDialog(QDialog):
         _clean_spin(self.sp_be_off)
         self._row(l4, "Margine del pareggio", "Lo Stop Loss va al prezzo di entrata più questi punti, per coprire "
                   "spread e commissioni.", self.sp_be_off)
+        self.sp_trail = QSpinBox()
+        self.sp_trail.setRange(0, 1000000)
+        self.sp_trail.setSuffix(" punti")
+        self.sp_trail.setValue(s["trailing_points"])
+        _clean_spin(self.sp_trail)
+        self._row(l4, "Trailing stop", "Quando un'operazione guadagna più di questi punti, lo Stop Loss la segue a "
+                  "questa distanza (si sposta solo in guadagno). 0 = no.", self.sp_trail)
         self.cb_tphit = QComboBox()
         for v, t in (("nothing", "Non fare nulla"), ("breakeven", "SL a pareggio"), ("partial", "Chiudi una parte"),
                      ("partial_be", "Chiudi una parte e SL a pareggio")):
@@ -1589,6 +1622,10 @@ class SettingsDialog(QDialog):
             "min_sl_distance_pips": self.sp_sl_min.value(),
             "zone_margin_points": self.sp_zone_margin.value(),
             "max_spread_points": self.sp_spread.value(),
+            "sl_adjust_points": self.sp_sl_adj.value(),
+            "tp_adjust_points": self.sp_tp_adj.value(),
+            "direction_filter": self.cb_dir.currentData(),
+            "trailing_points": self.sp_trail.value(),
         }
 
     # ------------------------------------------------------------ prova messaggio

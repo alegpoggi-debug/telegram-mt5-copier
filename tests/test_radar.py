@@ -401,6 +401,36 @@ def main():
     check(sig[0].status == "vinto" and abs(sig[0].exit_p - (2000 + 8 * 6 / 60)) < 0.02, "chiusura al prezzo del messaggio",
           sig[0].exit_p)
 
+    # trailing stop (come nella copia vera): oltre X punti di guadagno lo SL segue il prezzo
+    b = bars_from(flat + ramp(2000, 2015, 30) + ramp(2015, 1985, 40) + [1985] * 10)
+    sig, *_ = run([(T0, "BUY GOLD 2000 SL 1990 TP 2030", None)], S(), b)
+    check(sig[0].status == "perso", "senza trailing: torna giù e prende lo SL", sig[0].points)
+    sig, *_ = run([(T0, "BUY GOLD 2000 SL 1990 TP 2030", None)], S(trailing_points=500), b)
+    check(sig[0].status == "vinto" and 900 < sig[0].points < 1050 and sig[0].exit_reason == "Trailing stop",
+          "con trailing a 500 punti: chiude a circa +1000 (5 $ sotto il massimo)", (sig[0].points, sig[0].exit_reason))
+    b = bars_from(flat + ramp(2000, 1985, 30) + ramp(1985, 2015, 40) + [2015] * 10)
+    sig, *_ = run([(T0, "SELL GOLD 2000 SL 2010 TP 1970", None)], S(trailing_points=500), b)
+    check(sig[0].status == "vinto" and 900 < sig[0].points < 1050, "trailing anche per i SELL", sig[0].points)
+    b = bars_from(flat + ramp(2000, 2003, 10) + ramp(2003, 1985, 20) + [1985] * 5)
+    sig, *_ = run([(T0, "BUY GOLD 2000 SL 1990 TP 2030", None)], S(trailing_points=500), b)
+    check(sig[0].status == "perso" and sig[0].exit_reason == "SL", "trailing non ancora attivo: SL normale",
+          (sig[0].status, sig[0].exit_reason))
+    # Stop Loss più largo e Take Profit anticipato (come il ponte di MetaTrader)
+    b = bars_from(flat + ramp(2000, 1988, 15) + ramp(1988, 2012, 30) + [2012] * 10)
+    sig, *_ = run([(T0, "BUY GOLD 2000 SL 1990 TP 2010", None)], S(), b)
+    check(sig[0].status == "perso", "SL del segnale: preso", sig[0].points)
+    sig, *_ = run([(T0, "BUY GOLD 2000 SL 1990 TP 2010", None)], S(sl_adjust_points=500), b)
+    check(sig[0].status == "vinto" and abs(sig[0].points - 1000) < 1, "SL più largo di 500 punti: arriva al TP",
+          sig[0].points)
+    b = bars_from(flat + ramp(2000, 2009, 30) + ramp(2009, 1985, 30))
+    sig, *_ = run([(T0, "BUY GOLD 2000 SL 1990 TP 2010", None)], S(tp_adjust_points=200), b)
+    check(sig[0].status == "vinto" and abs(sig[0].points - 800) < 1, "TP anticipato di 200 punti: preso a 2008",
+          sig[0].points)
+    sd = dict(DEFAULTS)
+    check("trailing" not in radar.settings_sig(sd) and "trailing" in radar.settings_sig(dict(sd, trailing_points=500)),
+          "trailing spento: le analisi già salvate non risultano «impostazioni cambiate»")
+    check("trailing_points" in radar.SIM_KEYS and "trailing_step_points" in radar.SIM_KEYS,
+          "il trailing conta nella firma delle impostazioni del Radar")
     print(f"TUTTI I {len(PASSED)} TEST DEL RADAR (SIMULAZIONE) SUPERATI")
 
 

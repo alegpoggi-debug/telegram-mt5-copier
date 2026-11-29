@@ -153,12 +153,25 @@ def main():
     check(not d.tphit_wrap.isHidden() and d.sp_tphit_pct.value() == eng.settings["tp_hit_partial_percent"],
           "percentuale visibile con «Chiudi una parte»")
     d.sp_tphit_pct.setValue(70)
+    check((d.sp_sl_adj.value(), d.sp_tp_adj.value(), d.cb_dir.currentData(), d.sp_trail.value()) ==
+          (eng.settings["sl_adjust_points"], eng.settings["tp_adjust_points"], eng.settings["direction_filter"],
+           eng.settings["trailing_points"]), "SL più largo, TP anticipato, direzione e trailing: valori attuali mostrati")
+    extras_before = {k: eng.settings[k] for k in ("sl_adjust_points", "tp_adjust_points", "direction_filter",
+                                                   "trailing_points")}
+    d.sp_sl_adj.setValue(300)
+    d.sp_tp_adj.setValue(50)
+    d.cb_dir.setCurrentIndex(d.cb_dir.findData("buy"))
+    d.sp_trail.setValue(800)
     d.sw_follow_be.setChecked(False)
     d.sp_be_after.setValue(200)
     d.sp_be_off.setValue(15)
     d.save()
     check((eng.settings["follow_breakeven"], eng.settings["be_after_points"], eng.settings["be_offset_points"]) == (False, 200, 15),
           "pareggio del copiatore salvato")
+    check((eng.settings["sl_adjust_points"], eng.settings["tp_adjust_points"], eng.settings["direction_filter"],
+           eng.settings["trailing_points"]) == (300, 50, "buy", 800), "SL più largo, TP anticipato, direzione e trailing salvati",
+          {k: eng.settings[k] for k in ("sl_adjust_points", "tp_adjust_points", "direction_filter", "trailing_points")})
+    eng.settings.update(extras_before)
     check(eng.settings["tp_hit_action"] == "partial_be" and eng.settings["tp_hit_partial_percent"] == 70,
           "percentuale al «TP raggiunto» salvata", (eng.settings["tp_hit_action"], eng.settings["tp_hit_partial_percent"]))
     eng.settings.update({"tp_hit_action": "breakeven"})
@@ -288,6 +301,8 @@ def main():
     over = eng.settings["channel_overrides"]
     check(over == {str(row.cid): {"lot_mode": "fixed", "fixed_lot": 0.25, "be_offset_points": 33, "be_on_tp1": False}},
           "salvate solo le voci personalizzate", over)
+    for keys in (["sl_adjust_points"], ["tp_adjust_points"], ["trailing_points"], ["direction_filter"]):
+        check(any(it[0] == keys for it in cd.items), f"«{keys[0]}» personalizzabile nel ⚙ del canale")
     d.s["channel_overrides"] = over
     row.set_custom(True)
     after = eng.settings.get()

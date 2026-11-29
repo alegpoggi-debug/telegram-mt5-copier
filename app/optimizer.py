@@ -23,7 +23,10 @@ from .parser import parse_message
 
 # impostazioni che il miglioramento può cambiare (tutte esistono anche nel ⚙ del canale)
 KEYS = ["multi_tp_mode", "tp_index", "be_on_tp1", "lot_split", "zone_wait", "zone_margin_points", "zone_wait_seconds",
-        "be_after_points", "tp_hit_action", "min_sl_distance_pips"]
+        "be_after_points", "tp_hit_action", "min_sl_distance_pips",
+        # impostazioni in più, provate nella terza ricerca (sui dati veri: SL un po' più largo e pareggio esatto
+        # migliorano anche i mesi mai visti; il trailing largo riduce i cali)
+        "sl_adjust_points", "be_offset_points", "trailing_points", "direction_filter", "tp_adjust_points"]
 
 # con «una posizione per ogni TP» il lotto si divide in parti uguali tra le posizioni: stesso rischio totale
 # del segnale delle altre scelte (altrimenti 3 TP = 3 volte i soldi in gioco e 3 volte i cali)
@@ -43,6 +46,11 @@ SLMIN = (0, 40)
 MARGINS = (300, 400, 500, 600, 700, 800, 900, 1000)
 WAITS = (900, 1800, 3600, 5400, 7200)
 BES = (0, 50, 100, 150, 200, 300)
+SL_ADJ = (0, 150, 300, 500, 700)      # punti in più tra entrata e Stop Loss (0 = come il segnale)
+BE_OFF = (0, 10, 50)                  # margine del pareggio
+TRAILS = (0, 800, 1200)               # trailing stop (0 = spento); più stretto toglie i guadagni migliori
+DIRS = ("both", "buy", "sell")
+TP_ADJ = (0, 100)                     # TP anticipato di qualche punto
 
 LABELS = {
     "multi_tp_mode": "Segnali con più TP", "be_on_tp1": "Pareggio dopo il primo TP",
@@ -50,6 +58,8 @@ LABELS = {
     "zone_wait_seconds": "Tempo massimo di attesa", "be_after_points": "Pareggio automatico dopo",
     "tp_hit_action": "Messaggio «TP raggiunto»", "min_sl_distance_pips": "Distanza minima dallo Stop Loss",
     "tp_index": "TP scelto", "lot_split": "Ripartizione del lotto tra i TP",
+    "sl_adjust_points": "Stop Loss più largo di", "be_offset_points": "Margine del pareggio",
+    "trailing_points": "Trailing stop", "direction_filter": "Direzione", "tp_adjust_points": "Take Profit anticipato di",
 }
 
 
@@ -70,6 +80,14 @@ def describe_value(key, value, s=None) -> str:
                 "partial_be": "Chiudi una parte e SL a pareggio"}.get(value, str(value))
     if key == "min_sl_distance_pips":
         return "nessun controllo" if not value else f"{value} pips"
+    if key in ("sl_adjust_points", "tp_adjust_points"):
+        return "no (come il segnale)" if not value else f"{value} punti"
+    if key == "be_offset_points":
+        return f"{value} punti" + (" (pareggio esatto)" if not value else "")
+    if key == "trailing_points":
+        return "spento" if not value else f"a {value} punti"
+    if key == "direction_filter":
+        return {"both": "BUY e SELL", "buy": "solo BUY", "sell": "solo SELL"}.get(value, str(value))
     if key == "lot_split":
         if not value:
             return "lotto intero su ogni posizione"
@@ -253,6 +271,37 @@ def stage2(results: list, top: int = 6) -> list[dict]:
     return out
 
 
+def stage3(results: list, top: int = 6) -> list[dict]:
+    """Impostazioni in più sulle combinazioni migliori: prima una alla volta, poi SL × pareggio × trailing insieme
+    sulle tre migliori (anche i valori vicini, così si vede se il miglioramento regge)."""
+    ranked = sorted(results, key=lambda r: -_quick(r[1]))
+    tops, seen_f = [], set()
+    for c, _m in ranked:
+        f = family(c)
+        if f in seen_f:
+            continue
+        seen_f.add(f)
+        tops.append(c)
+        if len(tops) >= top:
+            break
+    out, seen = [], set()
+
+    def add(c):
+        k = _key(c)
+        if k not in seen:
+            seen.add(k)
+            out.append(c)
+    for c0 in tops:
+        for k, vals in (("sl_adjust_points", SL_ADJ), ("be_offset_points", BE_OFF), ("trailing_points", TRAILS),
+                        ("direction_filter", DIRS), ("tp_adjust_points", TP_ADJ)):
+            for v in vals:
+                add(dict(c0, **{k: v}))
+    for c0 in tops[:3]:
+        for sl, bo, tr in itertools.product(SL_ADJ, BE_OFF, TRAILS):
+            add(dict(c0, sl_adjust_points=sl, be_offset_points=bo, trailing_points=tr))
+    return out
+
+
 def _split(n):
     k = max(1, round(n * 2 / 3))
     return range(0, k), range(k, n)
@@ -279,8 +328,9 @@ def evaluate(results: list) -> list[dict]:
         if len(blocks) > 1 and len(w) % 4:
             blocks = blocks[:-1]                     # l'ultimo periodo incompleto non conta
         nb = []
-        for k, vals in (("zone_margin_points", MARGINS), ("zone_wait_seconds", WAITS), ("be_after_points", BES)):
-            if k != "be_after_points" and not c.get("zone_wait"):
+        for k, vals in (("zone_margin_points", MARGINS), ("zone_wait_seconds", WAITS), ("be_after_points", BES),
+                        ("sl_adjust_points", SL_ADJ), ("trailing_points", TRAILS)):
+            if k in ("zone_margin_points", "zone_wait_seconds") and not c.get("zone_wait"):
                 continue
             if c.get(k) not in vals:
                 continue
@@ -386,7 +436,7 @@ class Run:
         self.on_done = on_done      # chiamata alla fine (nel thread del calcolo): salva il risultato
         self.payload = payload
         self.workers = workers if workers is not None else max(1, min(8, (os.cpu_count() or 2) - 1))
-        self.plan = plan or (stage1, stage2)
+        self.plan = plan or (stage1, stage2, stage3)
         self.done = 0
         self.total = 0
         self.phase = ""
@@ -432,13 +482,18 @@ class Run:
                 current_cfg = {k: self.payload["base"].get(k) for k in KEYS}
                 self.phase = "Le tue impostazioni attuali…"
                 res = self._map(ex, [current_cfg])
-                first, second = self.plan
+                first, second = self.plan[0], self.plan[1]
+                third = self.plan[2] if len(self.plan) > 2 else None
                 self.phase = "Prima ricerca: tutte le famiglie di impostazioni…"
                 res += self._map(ex, first())
                 if not self.cancelled:
                     self.phase = "Seconda ricerca: le migliori, in dettaglio…"
                     seen = {_key(c) for c, _m in res}
                     res += self._map(ex, [c for c in second(res) if _key(c) not in seen])
+                if third and not self.cancelled:
+                    self.phase = "Terza ricerca: impostazioni in più (Stop Loss, pareggio, trailing, direzione)…"
+                    seen = {_key(c) for c, _m in res}
+                    res += self._map(ex, [c for c in third(res) if _key(c) not in seen])
             finally:
                 if ex is not None:
                     if self.cancelled:
