@@ -1,63 +1,81 @@
-"""Genera l'icona dell'app (app/icon.png e AppIcon.icns): linea che sale con freccia su fondo sfumato."""
-import math
+"""Genera l'icona dell'app (app/icon.png e AppIcon.icns): candele giapponesi nere su fondo bianco perla,
+con cornice sottile. Stile essenziale e lucido."""
 import sys
 from pathlib import Path
 
 from PIL import Image, ImageDraw, ImageFilter
 
 S = 1024
-K = 2                       # disegno al doppio e poi riduco: bordi morbidi
+K = 3                       # disegno al triplo e poi riduco: bordi morbidi
+W = S * K
 out_dir = Path(sys.argv[1]) if len(sys.argv) > 1 else Path(".")
 
+# nero lucido (fermate della sfumatura metallica, in diagonale)
+ONYX = [(4, 4, 6), (30, 30, 34), (64, 64, 70), (22, 22, 26), (2, 2, 4)]
+# candele: (x, corpo alto, corpo basso, stoppino alto, stoppino basso); la seconda è vuota
+CANDLES = [(290, 590, 720, 540, 780), (437, 480, 640, 420, 690), (584, 540, 620, 490, 670), (731, 290, 520, 230, 580)]
+HOLLOW = (1,)
+BODY_W, LINE_W = 100, 16
 
-def _lerp(a, b, t):
-    return tuple(int(a[i] + (b[i] - a[i]) * t) for i in range(len(a)))
+
+def metal(stops):
+    small = 256
+    g = Image.new("RGB", (small, small))
+    px = g.load()
+    n = len(stops) - 1
+    for y in range(small):
+        for x in range(small):
+            t = (x + y) / (2 * (small - 1))
+            i = min(n - 1, int(t * n))
+            f = t * n - i
+            a, b = stops[i], stops[i + 1]
+            px[x, y] = tuple(int(a[k] + (b[k] - a[k]) * f) for k in range(3))
+    return g.resize((W, W), Image.BICUBIC).convert("RGBA")
+
+
+def mask_of(draw):
+    m = Image.new("L", (W, W), 0)
+    draw(ImageDraw.Draw(m))
+    return m
 
 
 def make():
-    W = S * K
-    # sfondo: quadrato arrotondato con sfumatura diagonale (petrolio scuro → verde smeraldo)
-    grad = Image.new("RGBA", (W, W))
-    px = grad.load()
-    c1, c2 = (14, 30, 48, 255), (18, 128, 96, 255)
-    for y in range(0, W, 2):
-        for x in range(0, W, 2):
-            t = min(1.0, max(0.0, (x * 0.45 + y * 0.75) / (W * 1.2)))
-            c = _lerp(c1, c2, t)
-            px[x, y] = px[x + 1, y] = px[x, y + 1] = px[x + 1, y + 1] = c
-    mask = Image.new("L", (W, W), 0)
-    m = 52 * K
-    ImageDraw.Draw(mask).rounded_rectangle([m, m, W - m, W - m], radius=220 * K, fill=255)
+    # fondo: quadrato arrotondato bianco perla, leggera sfumatura verticale
+    shape = mask_of(lambda d: d.rounded_rectangle([52 * K, 52 * K, W - 52 * K, W - 52 * K], radius=220 * K, fill=255))
+    g = Image.new("RGBA", (W, W))
+    gd = ImageDraw.Draw(g)
+    top, bottom = (255, 255, 255), (226, 226, 230)
+    for y in range(W):
+        t = y / (W - 1)
+        gd.line([(0, y), (W, y)], fill=tuple(int(top[k] + (bottom[k] - top[k]) * t) for k in range(3)) + (255,))
     img = Image.new("RGBA", (W, W), (0, 0, 0, 0))
-    img.paste(grad, (0, 0), mask)
+    img.paste(g, (0, 0), shape)
+    onyx = metal(ONYX)
 
-    # griglia leggera (disegnata a parte e sovrapposta, così resta trasparente)
-    grid = Image.new("RGBA", (W, W), (0, 0, 0, 0))
-    gd = ImageDraw.Draw(grid)
-    for gy in (380, 540, 700):
-        gd.line([(170 * K, gy * K), (854 * K, gy * K)], fill=(255, 255, 255, 30), width=4 * K)
-    img.alpha_composite(grid)
+    # cornice sottile
+    img.paste(onyx, (0, 0), mask_of(lambda d: d.rounded_rectangle(
+        [92 * K, 92 * K, W - 92 * K, W - 92 * K], radius=178 * K, outline=255, width=4 * K)))
 
-    # linea che sale (il segnale che diventa guadagno), con alone
-    pts = [(200, 720), (390, 560), (520, 630), (760, 360)]
-    pts = [(x * K, y * K) for x, y in pts]
-    glow = Image.new("RGBA", (W, W), (0, 0, 0, 0))
-    ImageDraw.Draw(glow).line(pts, fill=(120, 255, 190, 150), width=90 * K, joint="curve")
-    img.alpha_composite(glow.filter(ImageFilter.GaussianBlur(28 * K)))
-    d = ImageDraw.Draw(img)
-    d.line(pts, fill=(255, 255, 255, 255), width=58 * K, joint="curve")
-    for x, y in pts[:-1]:
-        r = 29 * K
-        d.ellipse([x - r, y - r, x + r, y + r], fill=(255, 255, 255, 255))
+    # candele con ombra morbida
+    def candles(d):
+        for i, (x, bt, bb, wt, wb) in enumerate(CANDLES):
+            d.line([(x * K, wt * K), (x * K, wb * K)], fill=255, width=LINE_W * K)
+            box = [(x - BODY_W / 2) * K, bt * K, (x + BODY_W / 2) * K, bb * K]
+            if i in HOLLOW:
+                d.rounded_rectangle(box, radius=8 * K, fill=0, outline=255, width=LINE_W * K)
+            else:
+                d.rounded_rectangle(box, radius=8 * K, fill=255)
+    m = mask_of(candles)
+    shadow = Image.new("RGBA", (W, W), (0, 0, 0, 0))
+    shadow.putalpha(m.filter(ImageFilter.GaussianBlur(18 * K)).point(lambda v: int(v * 0.6)))
+    img.alpha_composite(shadow, (0, 14 * K))
+    img.paste(onyx, (0, 0), m)
 
-    # punta di freccia nella direzione dell'ultimo tratto
-    (x1, y1), (x2, y2) = pts[-2], pts[-1]
-    ang = math.atan2(y2 - y1, x2 - x1)
-    L, Wd = 150 * K, 120 * K
-    tip = (x2 + math.cos(ang) * 60 * K, y2 + math.sin(ang) * 60 * K)
-    left = (tip[0] - L * math.cos(ang) + Wd * math.sin(ang), tip[1] - L * math.sin(ang) - Wd * math.cos(ang))
-    right = (tip[0] - L * math.cos(ang) - Wd * math.sin(ang), tip[1] - L * math.sin(ang) + Wd * math.cos(ang))
-    d.polygon([tip, left, right], fill=(255, 255, 255, 255))
+    # riflesso lucido in alto
+    gloss = Image.new("RGBA", (W, W), (0, 0, 0, 0))
+    ImageDraw.Draw(gloss).ellipse([-300 * K, -700 * K, 1324 * K, 430 * K], fill=(255, 255, 255, 50))
+    gloss = gloss.filter(ImageFilter.GaussianBlur(30 * K))
+    img.alpha_composite(Image.composite(gloss, Image.new("RGBA", (W, W), (0, 0, 0, 0)), shape))
     return img.resize((S, S), Image.LANCZOS)
 
 
