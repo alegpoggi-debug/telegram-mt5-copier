@@ -1,7 +1,7 @@
-3.33
-«Migliora impostazioni» più efficace: ora fa una terza ricerca con impostazioni in più, che prima non provava:
-Stop Loss più largo del segnale, margine del pareggio, trailing stop, solo BUY / solo SELL e Take Profit anticipato.
-Le tiene solo se migliorano anche sui mesi mai usati per sceglierle (niente risultati «fortunati»).
-Il Radar ora simula anche il trailing stop, come la copia vera.
-Nuove voci in Impostazioni → Trading e nel ⚙ di ogni canale: «Stop Loss più largo di», «Take Profit anticipato di»,
-«Direzione» e «Trailing stop». Le analisi già fatte restano valide.
+3.34
+Corretta la lettura dei segnali scritti così: «Entry Point: 3660-3655», «Stop Loss (SL): 3650»,
+«Take Profit 1 (TP1): 3665». Prima lo Stop Loss non veniva letto, i TP risultavano 1, 2, 3 e la fascia di entrata
+si perdeva. Ora si leggono anche le parentesi tra la parola e il prezzo («SL [S/L]: …», «SL (2340)», «TP1) …»)
+e «Entry Level / Price / Zone».
+Tutti gli altri formati restano letti come prima (controllato su oltre 8000 messaggi veri).
+Per vedere nel Radar i risultati corretti di un canale con questo formato, premi «Aggiorna».

@@ -18,6 +18,8 @@ KNOWN_SYMBOLS = {"US30", "NAS100", "US100", "US500", "SPX500", "GER40", "GER30",
                  "NGAS", "EU50", "ESP35", "VIX", "DXY"}
 
 NUM = r"(?<![A-Z0-9.])(\d+(?:\.\d+)?)(?![A-Z0-9])"
+# tra la parola e il prezzo: «Stop Loss (SL): 3650», «Take Profit 1 (TP1): 3665», «SL]: 3650»
+SEP = r"\s*(?:\([^()\n]{0,20}\)|\[[^\[\]\n]{0,20}\])?\s*[)\]]?\s*[:=@\-]?\s*[(\[]?\s*"
 
 
 def _kw_pattern(words: list[str], digit_after: bool = False) -> str | None:
@@ -113,7 +115,7 @@ def parse_message(text: str, s: dict, broker_symbols: list[str] | None = None) -
     sl_p = _kw_pattern(split_words(s["kw_sl"]), digit_after=True)
     sl_spans = []
     if sl_p:
-        for m in re.finditer(rf"{sl_p}\s*(?:\d{{1,2}}(?![\d.]))?\s*[:=@\-]?\s*(?:A|AT|TO|A QUOTA)?\s*{NUM}", work):
+        for m in re.finditer(rf"{sl_p}\s*(?:\d{{1,2}}(?![\d.]))?{SEP}(?:A|AT|TO|A QUOTA)?\s*{NUM}", work):
             if res["sl"] is None:
                 res["sl"] = float(m.group(1))
             sl_spans.append(m.span())
@@ -122,7 +124,7 @@ def parse_message(text: str, s: dict, broker_symbols: list[str] | None = None) -
     tp_p = _kw_pattern(split_words(s["kw_tp"]), digit_after=True)
     tp_spans = []
     if tp_p:
-        for m in re.finditer(rf"{tp_p}\s*(?:\d{{1,2}}(?![\d.]))?\s*[:=@\-]?\s*{NUM}", work):
+        for m in re.finditer(rf"{tp_p}\s*(?:\d{{1,2}}(?![\d.]))?{SEP}{NUM}", work):
             if any(a <= m.start() < b for a, b in sl_spans):
                 continue
             res["tps"].append(float(m.group(1)))
@@ -134,7 +136,7 @@ def parse_message(text: str, s: dict, broker_symbols: list[str] | None = None) -
         rest = rest[:a] + " " * (b - a) + rest[b:]
     entry_p = _kw_pattern(split_words(s["kw_entry"]))
     rng = rf"{NUM}(?:\s*(?:-|/|TO|A)\s*{NUM})?"
-    m = re.search(rf"{entry_p}\s*(?:ZONE|ZONA|AREA)?\s*[:=@\-]?\s*{rng}", rest) if entry_p else None
+    m = re.search(rf"{entry_p}\s*(?:ZONE|ZONA|AREA|POINT|POINTS|LEVEL|PRICE|PREZZO|PUNTO)?{SEP}{rng}", rest) if entry_p else None
     if not m:
         # primo numero dopo la direzione (stessa riga o subito dopo)
         anchor = re.search(r"SIDE", rest) or (re.search(buy_p if side == "buy" else sell_p, rest) if side else None)
