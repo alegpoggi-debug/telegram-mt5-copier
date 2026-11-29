@@ -88,6 +88,8 @@ class Engine:
         self.settings = SettingsStore(DATA_DIR / "settings.json")
         from .notifier import Notifier
         self.notifier = Notifier(self)
+        from .assistant import Assistant
+        self.assistant = Assistant(self)    # il bot risponde quando gli scrivi
         self.db = SignalDB(DATA_DIR / "signals.json")
         self.bridge: Bridge | None = None
         self.tg = None
@@ -129,6 +131,7 @@ class Engine:
     async def _main(self):
         self.setup_bridge()
         asyncio.create_task(self._state_loop())
+        asyncio.create_task(self.assistant.run())
         try:
             await self.start_telegram()
         except Exception as e:

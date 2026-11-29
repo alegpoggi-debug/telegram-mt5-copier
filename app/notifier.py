@@ -62,11 +62,13 @@ class Notifier:
         s = s or self.engine.settings.get()
         return bool(s.get("notify_enabled") and s.get("notify_bot_token") and s.get("notify_chat_id"))
 
-    async def send(self, text: str, s=None) -> bool:
+    async def send(self, text: str, s=None, buttons: list | None = None) -> bool:
         s = s or self.engine.settings.get()
         if not self.ready(s):
             return False
         data = {"chat_id": s["notify_chat_id"], "text": text, "parse_mode": "HTML", "disable_web_page_preview": "true"}
+        if buttons and s.get("notify_chat", True):     # pulsanti dell'assistente (grafico, pareggio, chiudi)
+            data["reply_markup"] = json.dumps({"inline_keyboard": buttons})
         try:
             res = await asyncio.to_thread(self.post, s["notify_bot_token"], "sendMessage", data)
             ok = bool(res.get("ok"))
@@ -142,7 +144,15 @@ class Notifier:
             lines.append(f"Oggi finora: {money(acc['equity'] - self.engine.day['start_equity'], acc.get('currency', 'EUR'))}")
         if sig.get("text"):
             lines += ["", "<i>Messaggio del canale:</i>", quote(sig["text"])]
-        await self.send("\n".join(lines), s)
+        t0 = int(r0.get("ticket") or 0)
+        buttons = None
+        if t0:
+            buttons = [[{"text": "📈 Grafico", "callback_data": f"g:{t0}"}]]
+            if not pending:
+                buttons[0] += ([{"text": "⚖️ Pareggio", "callback_data": f"b:{t0}"},
+                                {"text": "✖️ Chiudi", "callback_data": f"c:{t0}"}] if len(opened) == 1 else
+                               [{"text": "📂 Gestisci", "callback_data": "p:list"}])
+        await self.send("\n".join(lines), s, buttons)
 
     async def check_closed(self):
         """Confronta le posizioni con il giro precedente: quelle sparite sono state chiuse."""
@@ -191,7 +201,7 @@ class Notifier:
                      f"Lotti: {num(p.get('volume') or 0)} · aperta a {price(p['price_open'])} → chiusa a {price(close_px)}"]
             if eng.day and acc:
                 lines.append(f"Oggi: {money(acc['equity'] - eng.day['start_equity'], ccy)}")
-            await self.send("\n".join(lines), s)
+            await self.send("\n".join(lines), s, [[{"text": "📈 Grafico", "callback_data": f"g:{p['ticket']}"}]])
 
     async def _deals(self, days: int) -> tuple[list[dict], int]:
         """Transazioni degli ultimi giorni dal ponte (con profitto reale, commissioni e swap) e ora del broker."""

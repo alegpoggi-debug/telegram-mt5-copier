@@ -1,3 +1,5 @@
-3.28
-Nuovo design lusso: sfondo in marmo bianco di Carrara con venature d'oro, dettagli dorati,
-pulsanti principali in oro e titoli eleganti. Cambiano solo colori e aspetto: le funzioni restano identiche.
+3.29
+Il bot di Telegram ora è un assistente con cui puoi parlare: «com'è andata oggi?», «resoconto della settimana»,
+«operazioni aperte», «fammi vedere l'ultima operazione» (ti manda la foto del grafico), «quanto ho sul conto?»,
+«chiudi tutto», «metti a pareggio», «pausa»… Per chiudere o mettere in pausa chiede sempre conferma con un pulsante.
+Anche sotto le notifiche ci sono i pulsanti Grafico / Pareggio / Chiudi. Si accende e spegne in Impostazioni → Notifiche.

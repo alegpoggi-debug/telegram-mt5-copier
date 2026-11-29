@@ -72,6 +72,7 @@ DEFAULTS = {
     "notify_close": True,
     "notify_summary": True,
     "notify_summary_time": "22:00",      # canali tolti dall'elenco con il cestino
+    "notify_chat": True,                # il bot risponde quando gli scrivi (assistente)
     "zone_wait": False,
     "zone_wait_seconds": 15,
     "min_sl_distance_pips": 40,   # non entra se il prezzo è a questi pips (o meno) dallo Stop Loss; 0 = no

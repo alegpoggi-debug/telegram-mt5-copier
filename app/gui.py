@@ -236,6 +236,9 @@ class MainWindow(QMainWindow):
         self.setStyleSheet(STYLE)
         marble(self)
         self.setMinimumSize(900, 560)
+        if hasattr(engine, "assistant"):       # foto dei grafici per il bot di Telegram
+            from .chart import ChartPhotos
+            engine.assistant.renderer = self._photos = ChartPhotos()
         _fit_to_screen(self, 1240, 780)
 
         # ---- intestazione
@@ -1632,7 +1635,11 @@ class SettingsDialog(QDialog):
         sum_box.addWidget(self.sw_n_sum)
         self._row(l2, "Riepilogo della giornata", "Operazioni aperte e chiuse, vinte e perse, guadagno della giornata, "
                   "conto e operazioni ancora aperte con il loro messaggio. Ora del Mac.", sum_box)
-        for sw in (self.sw_n_open, self.sw_n_close, self.sw_n_sum):
+        self.sw_n_chat = Switch(s.get("notify_chat", True))
+        self._row(l2, "Rispondi quando gli scrivi", "Scrivi al bot come in una chat: «com'è andata oggi?», "
+                  "«fammi vedere l'ultima operazione», «operazioni aperte», «chiudi tutto», «pausa»… "
+                  "Per chiudere o mettere in pausa chiede sempre conferma con un pulsante.", self.sw_n_chat)
+        for sw in (self.sw_n_open, self.sw_n_close, self.sw_n_sum, self.sw_n_chat):
             sw.toggled.connect(lambda _c: self._notify_prefs())
         self.tm_sum.timeChanged.connect(lambda _t: self._notify_prefs())
         btns = QHBoxLayout()
@@ -1650,7 +1657,8 @@ class SettingsDialog(QDialog):
     def _notify_prefs(self):
         """Le scelte delle notifiche si salvano subito."""
         vals = {"notify_open": self.sw_n_open.isChecked(), "notify_close": self.sw_n_close.isChecked(),
-                "notify_summary": self.sw_n_sum.isChecked(), "notify_summary_time": self.tm_sum.time().toString("HH:mm")}
+                "notify_summary": self.sw_n_sum.isChecked(), "notify_summary_time": self.tm_sum.time().toString("HH:mm"),
+                "notify_chat": self.sw_n_chat.isChecked()}
         self.engine.settings.update(vals)
         self.s.update(vals)
 

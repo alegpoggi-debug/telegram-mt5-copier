@@ -7,12 +7,13 @@ from __future__ import annotations
 
 import asyncio
 import bisect
+import concurrent.futures
 import datetime as dt
 import math
 from dataclasses import dataclass, field
 
-from PySide6.QtCore import QPointF, QRectF, Qt, QTimer
-from PySide6.QtGui import QColor, QFont, QPainter, QPainterPath, QPen, QPolygonF
+from PySide6.QtCore import QBuffer, QIODevice, QObject, QPointF, QRectF, Qt, QTimer, Signal
+from PySide6.QtGui import QColor, QFont, QImage, QPainter, QPainterPath, QPen, QPolygonF
 from PySide6.QtWidgets import QButtonGroup, QComboBox, QDialog, QHBoxLayout, QLabel, QPushButton, QVBoxLayout, QWidget
 
 from . import gui
@@ -511,6 +512,44 @@ class CandleChart(QWidget):
 
 
 # ============================================================================ finestra
+class ChartPhotos(QObject):
+    """Foto del grafico di un'operazione (per il bot di Telegram). Disegna nel thread della finestra:
+    il motore chiama photos(bars, trade, tf) e riceve un Future con l'immagine PNG."""
+    _ask = Signal(object)
+    SIZE = (1100, 620)
+
+    def __init__(self):
+        super().__init__()
+        self._ask.connect(self._draw, Qt.QueuedConnection)
+
+    def __call__(self, bars, trade, tf) -> concurrent.futures.Future:
+        fut = concurrent.futures.Future()
+        self._ask.emit((bars, trade, tf, fut))
+        return fut
+
+    def draw(self, bars, trade, tf) -> bytes:
+        w, h = self.SIZE
+        chart = CandleChart()
+        chart.resize(w, h)
+        chart.set_data(bars, trade, tf)
+        img = QImage(w * 2, h * 2, QImage.Format_ARGB32_Premultiplied)
+        img.setDevicePixelRatio(2)
+        img.fill(QColor(gui.SURFACE))
+        chart.render(img)
+        chart.deleteLater()
+        buf = QBuffer()
+        buf.open(QIODevice.WriteOnly)
+        img.save(buf, "PNG")
+        return bytes(buf.data())
+
+    def _draw(self, job):
+        bars, trade, tf, fut = job
+        try:
+            fut.set_result(self.draw(bars, trade, tf))
+        except Exception as e:      # noqa: BLE001
+            fut.set_exception(e)
+
+
 class ChartWindow(QDialog):
     _instance = None
 
