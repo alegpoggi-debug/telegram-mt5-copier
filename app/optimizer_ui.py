@@ -11,7 +11,6 @@ from PySide6.QtWidgets import (
 )
 
 from . import gui, optimizer, radar
-from .settings import CHANNEL_KEYS
 
 # colori delle serie (tavolozza validata per il tema scuro); «le tue impostazioni» in grigio, come riferimento
 SERIES = [
@@ -141,7 +140,7 @@ class OptimizeDialog(QDialog):
     """Prova migliaia di combinazioni e propone quelle più costanti, con il pulsante per applicarle."""
 
     def __init__(self, parent, engine, cid, name, lot, on_applied=None, workers=None, plan=None, embedded=False,
-                 on_back=None):
+                 on_back=None, force=False):
         super().__init__(parent)
         self.engine, self.cid, self.name, self.lot = engine, cid, name, lot
         self.on_applied = on_applied
@@ -223,7 +222,7 @@ class OptimizeDialog(QDialog):
 
         self._timer = QTimer(self)
         self._timer.timeout.connect(self._poll)
-        QTimer.singleShot(0, self.start)
+        QTimer.singleShot(0, lambda: self.start(force=force))
 
     def is_running(self) -> bool:
         return self._thread is not None and self._thread.is_alive()
@@ -263,29 +262,19 @@ class OptimizeDialog(QDialog):
         self.lbl_count.show()
         self.btn_stop.show()
         self.lbl_phase.setText("Preparo i dati…")
-        payload = optimizer.prepare(rep, self.engine.settings.get(), self.cid, self.lot,
-                                    float(radar.prefs().get("commission", 0.0)))
-        why = optimizer.check(payload)
+        from . import improve
+        run, why = improve.start_optimizer(self.engine, self.cid, self.lot, float(radar.prefs().get("commission", 0.0)),
+                                           workers=self._workers, plan=self._plan)
         if why:
             self._fail(why)
             return
-        days = (payload["end"] - payload["week0"]) // 86400
-        self.lbl_intro.setText(self.intro_text + f"\n\nDati: {len(payload['msgs'])} messaggi, circa {days} giorni "
-                               f"· confronto con {self.lot:g} lotti per posizione.")
-        meta = {"report_generated": rep.generated, "lot": self.lot, "settings_sig": radar.settings_sig(self.current)}
-        cid = self.cid
-
-        def save(result):                                     # anche se la pagina è stata chiusa nel frattempo
-            m = dict(meta, saved_at=dt.datetime.now().strftime("%d/%m/%Y %H:%M"))
-            try:
-                optimizer.save_result(cid, result, m)
-            except OSError:
-                pass
-            run.meta = m
-        run = optimizer.Run(payload, workers=self._workers, plan=self._plan, on_done=save)
-        run.rep_generated = rep.generated
+        info = getattr(run, "payload_info", None)
+        if info:
+            self.lbl_intro.setText(self.intro_text + f"\n\nDati: {info['msgs']} messaggi, circa {info['days']} giorni "
+                                   f"· confronto con {self.lot:g} lotti per posizione.")
+        self._rep_generated = getattr(run, "rep_generated", self._rep_generated)
         self.run = run
-        self._thread = run.start(key=self.cid)
+        self._thread = run.thread
         self._timer.start(200)
 
     def _poll(self):
@@ -470,17 +459,8 @@ class OptimizeDialog(QDialog):
                                 "Valgono sia per la copia vera sia per il Radar. Le altre impostazioni non cambiano.") \
                 != QMessageBox.Yes:
             return
-        all_over = dict(self.engine.settings.get().get("channel_overrides") or {})
-        mine = dict(all_over.get(str(self.cid)) or {})
-        for k in optimizer.KEYS:
-            if k in CHANNEL_KEYS and k in cfg:
-                if k == "tp_index" and cfg.get("multi_tp_mode") != "index":
-                    continue
-                if k == "lot_split" and cfg.get("multi_tp_mode") != "split":
-                    continue
-                mine[k] = cfg[k]
-        all_over[str(self.cid)] = mine
-        self.engine.settings.update({"channel_overrides": all_over})
+        from . import improve
+        improve.apply(self.engine, self.cid, cfg)
         self.applied = cfg
         QMessageBox.information(self, "Fatto", f"Impostazioni «{title}» messe per il canale «{self.name}».\n\n"
                                 "Le trovi nel ⚙ accanto al canale (pagina Telegram). Ora il Radar si aggiorna.")

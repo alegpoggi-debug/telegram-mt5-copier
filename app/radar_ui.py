@@ -339,16 +339,24 @@ class RadarPanel(QWidget):
             self.cb_days.addItem(label, d)
         self.cb_days.setCurrentIndex(max(0, self.cb_days.findData(int(engine.settings["radar_days"]))))
         self.cb_days.setMinimumWidth(170)
-        self.btn_run = gui._btn("Aggiorna", self.run_scan, "primary")
+        self.btn_run = gui._btn("Aggiorna", lambda: self.run_scan(), "primary")
         head = QHBoxLayout()
         head.addWidget(self.lbl_name, 1)
         head.addWidget(self.cb_days)
-        self.btn_opt = gui._btn("Migliora impostazioni", self.open_optimizer)
+        self.btn_opt = gui._btn("Migliora impostazioni", lambda: self.open_optimizer())
         self.btn_opt.setToolTip("Prova migliaia di combinazioni di impostazioni sui dati di questa analisi e propone "
                                 "le più costanti")
         head.addWidget(self.btn_opt)
         head.addWidget(self.btn_run)
         self.lbl_progress = gui._label("", "muted", wrap=True)
+        # ⚡ sotto, accanto alle informazioni dell'analisi (in alto non c'è posto per un altro pulsante)
+        self.btn_auto = gui._btn("⚡ Analizza e migliora", lambda: self.analyze_and_improve())
+        self.btn_auto.setToolTip("In un clic: «Aggiorna» del Radar (almeno 6 mesi di messaggi) e poi «Migliora "
+                                 "impostazioni». Alla fine scegli tu se applicare le impostazioni proposte.")
+        sub = QHBoxLayout()
+        sub.setSpacing(12)
+        sub.addWidget(self.lbl_progress, 1)
+        sub.addWidget(self.btn_auto, 0, Qt.AlignTop)
 
         self.pills = [gui._label("", "pill") for _ in range(7)]
         pills = QVBoxLayout()           # su due righe: dentro le Impostazioni lo spazio è minore
@@ -406,7 +414,7 @@ class RadarPanel(QWidget):
         d.setContentsMargins(0, 0, 0, 0)
         d.setSpacing(10)
         d.addLayout(head)
-        d.addWidget(self.lbl_progress)
+        d.addLayout(sub)
         d.addLayout(pills)
         d.addWidget(eq_card)
         d.addLayout(list_box, 1)
@@ -541,7 +549,7 @@ class RadarPanel(QWidget):
                                   + (f" · {rep.error}" if rep.error else ""))
 
     # ---------------------------------------------------------------- migliora impostazioni
-    def open_optimizer(self):
+    def open_optimizer(self, force=False):
         cid, name = self.current()
         if cid is None or self.running:
             return
@@ -556,10 +564,28 @@ class RadarPanel(QWidget):
                 self.pages.removeWidget(v)
                 v.deleteLater()
             v = OptimizeDialog(self, self.engine, cid, name, self.lot(), on_applied=self._after_apply,
-                               embedded=True, on_back=self.back_to_radar)
+                               embedded=True, on_back=self.back_to_radar, force=force)
             self.opt_view = v
             self.pages.addWidget(v)
+        elif force and not busy:
+            v.start(force=True)                  # «Analizza e migliora»: ricalcola con l'analisi appena fatta
         self.pages.setCurrentWidget(v)
+
+    def analyze_and_improve(self, cid=None):
+        """⚡ Aggiorna il Radar del canale (almeno 6 mesi) e subito dopo rifà «Migliora impostazioni»."""
+        from . import improve
+        if cid is not None:
+            idx = next((i for i in range(self.nav.count()) if self.nav.item(i).data(Qt.UserRole) == cid), None)
+            if idx is None:
+                return
+            self.nav.setCurrentRow(idx)
+        cid, _name = self.current()
+        if cid is None or self.running:
+            return
+        days = improve.days_for_improve(self.engine.settings.get())
+        if self.cb_days.currentData() < days:
+            self.cb_days.setCurrentIndex(max(0, self.cb_days.findData(days)))
+        self.run_scan(then=lambda rep: self.open_optimizer(force=True))
 
     def back_to_radar(self):
         """← Torna al Radar (un calcolo in corso continua: ripremendo il pulsante si ritrova)."""
@@ -570,7 +596,8 @@ class RadarPanel(QWidget):
         self.run_scan()
 
     # ---------------------------------------------------------------- analisi
-    def run_scan(self):
+    def run_scan(self, then=None):
+        from . import improve
         cid, name = self.current()
         if cid is None or self.running:
             return
@@ -580,7 +607,7 @@ class RadarPanel(QWidget):
         self.btn_run.setEnabled(False)
         self.lbl_progress.setText("Inizio l'analisi…")
         fut = asyncio.run_coroutine_threadsafe(
-            radar.scan(self.engine, cid, name, days, progress=self._prog.say), self.engine.loop)
+            improve.analyze(self.engine, cid, name, days, progress=self._prog.say), self.engine.loop)
         poll = QTimer(self)
 
         def check():
@@ -599,6 +626,8 @@ class RadarPanel(QWidget):
                 self.lbl_progress.setText(rep.error)
                 return
             self.reload_channels()
+            if callable(then):
+                then(rep)
         poll.timeout.connect(check)
         poll.start(100)
 

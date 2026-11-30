@@ -593,7 +593,7 @@ class ChannelRow(QFrame):
     """Riga di un canale: si clicca ovunque per sceglierlo."""
 
     def __init__(self, cid, name, checked, on_change, radar=False, on_radar=None, on_gear=None, custom=False,
-                 on_trash=None):
+                 on_trash=None, on_boost=None):
         super().__init__()
         self.cid, self.name = cid, name
         self.setCursor(Qt.PointingHandCursor)
@@ -619,9 +619,21 @@ class ChannelRow(QFrame):
         self.gear.setFixedWidth(30)
         if on_gear:
             self.gear.clicked.connect(lambda: on_gear(self))
+        self.boost = QPushButton("⚡")         # Radar + «Migliora impostazioni» in un clic
+        self.boost.setCursor(Qt.PointingHandCursor)
+        self.boost.setFixedWidth(30)
+        self.boost.setToolTip("Analizza e migliora: guarda col Radar quanto avrebbe guadagnato questo canale e cerca "
+                              "le impostazioni migliori (non apre operazioni; scegli tu se applicarle)")
+        self.boost.setStyleSheet(f"QPushButton {{ background: transparent; border: none; padding: 2px; font-size: 14px;"
+                                 f" color: {GOLD}; }} QPushButton:hover {{ color: {TEXT}; }}")
+        if on_boost:
+            self.boost.clicked.connect(lambda: on_boost(self))
+        else:
+            self.boost.hide()
         lay.addWidget(self.lbl)
         lay.addWidget(self.trash)
         lay.addStretch(1)
+        lay.addWidget(self.boost)
         lay.addWidget(self.gear)
         lay.addWidget(self.radar)
         lay.addWidget(self.switch)
@@ -1100,7 +1112,7 @@ class SettingsDialog(QDialog):
             return
         row = ChannelRow(cid, name, checked, self._channels_changed, radar, self._radar_changed,
                          self.open_channel_settings, bool(self.s["channel_overrides"].get(str(cid))),
-                         self.trash_channel)
+                         self.trash_channel, self.boost_channel)
         self.rows.append(row)
         self.rows_box.addWidget(row)
         self.lbl_no_rows.hide()
@@ -1114,7 +1126,11 @@ class SettingsDialog(QDialog):
         on = {r.cid: r.name for r in self.rows if r.radar.isChecked()}
         old = [c for c in self.s["radar_channels"] if c["id"] in on]
         have = {c["id"] for c in old}
-        return old + [{"id": cid, "name": n} for cid, n in on.items() if cid not in have]
+        shown = {r.cid for r in self.rows}
+        # canali messi nel Radar da Telegram (assistente) mentre questa finestra era aperta: restano
+        extra = [c for c in self.engine.settings.get().get("radar_channels", [])
+                 if c.get("id") not in shown and c.get("id") not in have]
+        return old + [{"id": cid, "name": n} for cid, n in on.items() if cid not in have] + extra
 
     def _radar_changed(self):
         lst = self._radar_list()
@@ -1123,6 +1139,13 @@ class SettingsDialog(QDialog):
 
     def open_radar(self):
         self.nav.setCurrentRow(self.PAGES.index("Radar"))
+
+    def boost_channel(self, row):
+        """⚡ accanto al canale: lo mette nel Radar, lo analizza e cerca le impostazioni migliori."""
+        if not row.radar.isChecked():
+            row.radar.setChecked(True)            # il Radar osserva soltanto: non copia niente
+        self.open_radar()
+        self.radar.analyze_and_improve(row.cid)
 
     def open_channel_settings(self, row):
         dlg = ChannelSettingsDialog(self, self.engine, row.cid, row.name, self.current_values())

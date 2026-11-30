@@ -422,16 +422,17 @@ def main():
     t, d = reply("il radar di segnali pro")
     check("Vinti 2 · persi 1" in t and "67% vinti" in t and "ignorati: 1" in t and "senza prezzi: 1" in t
           and "<b>Risultato con 0,10 lotti: +60,00 €</b>" in t and "Calo massimo: −30,00 €" in t and "Doppioni: 1" in t
-          and "+30,00 €" in t and "t:impostazioni consigliate Segnali Pro" in d.get("reply_markup", ""),
+          and "+30,00 €" in t and '"k:-100"' in d.get("reply_markup", "") and '"m:-100"' in d.get("reply_markup", ""),
           "dettagli del Radar di un canale (con l'ottimizzazione salvata)", t)
     t, _d = reply("impostazioni consigliate per segnali pro")
     check("Migliora impostazioni · Segnali Pro" in t and "+20,00 € al mese" in t and "+30,00 € al mese" in t
           and "Aspetta il prezzo del segnale: spento → <b>acceso</b>" in t and "1234 combinazioni" in t,
           "risultato di «Migliora impostazioni»", t)
     t, _d = reply("cosa consiglia migliora impostazioni per oro radar club?")
-    check("Non hai ancora usato «Migliora impostazioni» per Oro Radar Club" in t, "nessun calcolo salvato: lo dice", t)
+    check("Per <b>Oro Radar Club</b> non ho ancora fatto «Migliora impostazioni»" in t and "Vuoi che lo faccia" in t
+          and '"m:-300"' in _d.get("reply_markup", ""), "nessun calcolo salvato: propone di farlo adesso", t)
     t, _d = reply("aggiorna il radar")
-    check("Per aggiornare" in t, "aggiornare il Radar: spiega come", t)
+    check("«analizza» e il nome" in t, "aggiornare il Radar senza dire il canale: spiega come chiederlo", t)
     t, _d = reply("cosa significa ignorato nel radar")
     check("Segnale «ignorato» (Radar)" in t, "spiega gli esiti del Radar", t)
     t, _d = reply("quando arriva il prossimo segnale?")
@@ -484,6 +485,173 @@ def main():
     from app.assistant import MEMORY as _MEM
     import json as _json2
     check(any(q == "xyzzy plugh" for _ts, q in _json2.loads(_MEM.read_text())["missed"]), "le domande non capite restano salvate")
+
+    # ------------------------------------------------ 4e) «analizza» e «migliora le impostazioni» fatti da Telegram
+    import types as _types
+    from app import improve as IMP
+    calls = {"scan": [], "opt": []}
+    saved_tg = (eng.tg, eng.tg_authorized)
+    saved_radar = list(eng.settings["radar_channels"])
+
+    async def fake_analyze(engine, cid, name, days, progress=lambda t: None):
+        calls["scan"].append((cid, name, days))
+        progress("Leggo i messaggi del canale…")
+        import asyncio as _a
+        await _a.sleep(0.2)
+        rep = R.Report(cid, name, days, dt.datetime.now().strftime("%d/%m/%Y %H:%M"),
+                       [rsig(1, "vinto", 700, 30), rsig(2, "perso", -200, 50)], [], {}, [], currency="EUR",
+                       usd_to_acc=1.0, precise=True,
+                       settings_sig=R.settings_sig(R.effective_settings(engine.settings.get(), cid)))
+        R.save_report(rep)
+        return rep
+
+    class FakeRun:
+        def __init__(self, cid, fail=None):
+            self.cid, self.cancelled, self.error, self.result = cid, False, None, None
+            self.phase, self.done, self.total = "Prima ricerca…", 0, 3000
+            self.fail = fail
+            self.th = threading.Thread(target=self.work, daemon=True)
+            self.th.start()
+
+        def work(self):
+            time.sleep(0.6)
+            self.done = 3000
+            if self.fail:
+                self.error = self.fail
+                return
+            cur = {k: R.effective_settings(eng.settings.get(), self.cid).get(k) for k in O.KEYS}
+            best = dict(cur, multi_tp_mode="first", sl_adjust_points=300, zone_wait=True, zone_margin_points=500,
+                        zone_wait_seconds=7200)
+            calm = dict(cur, multi_tp_mode="first", be_after_points=200)
+            self.result = {"current": {"cfg": cur, "m": {"tot": 100.0, "dd": 80.0, "n": 20}},
+                           "picks": {"consigliata": {"cfg": best, "m": {"tot": 160.0, "dd": 40.0, "n": 20}},
+                                     "tranquilla": {"cfg": calm, "m": {"tot": 120.0, "dd": 15.0, "n": 20}}},
+                           "tested": 3000, "weeks": 26}
+            self.meta = {"saved_at": "30/11/2026 18:00", "lot": 0.1,
+                         "settings_sig": R.settings_sig(R.effective_settings(eng.settings.get(), self.cid))}
+            O.save_result(self.cid, self.result, self.meta)
+
+        def alive(self):
+            return self.th.is_alive()
+
+    def fake_start(engine, cid, lot=None, commission=None, workers=None, plan=None):
+        calls["opt"].append(cid)
+        return FakeRun(cid), None
+
+    IMP.analyze, IMP.start_optimizer = fake_analyze, fake_start
+    eng.tg, eng.tg_authorized = _types.SimpleNamespace(is_connected=lambda: True), True
+
+    async def fake_chats():
+        return [{"id": -777, "name": "Gold Nuovo Canale"}, {"id": -100, "name": "Segnali Pro"}]
+    eng.tg_list_chats = fake_chats
+
+    # «quanto potrebbe guadagnare X?»: risponde con l'analisi salvata
+    t, _d = reply("quanto potrebbe guadagnare oro radar club?")
+    check("Radar · Oro Radar Club" in t and not calls["scan"], "«quanto potrebbe guadagnare…»: analisi salvata", t)
+    # «analizza X col radar»: fa partire il Radar da qui
+    n0 = len(SENT)
+    write("analizza oro radar club col radar")
+    check(wait_until(lambda: any("Radar · Oro Radar Club" in x and "Vinti 1 · persi 1" in x for x in texts(n0))),
+          "«analizza … col radar»: analisi fatta da Telegram e risultato", texts(n0))
+    check(calls["scan"][-1] == (-300, "Oro Radar Club", 30), "periodo del Radar scelto nell'app", calls["scan"])
+    check(any("Leggo i messaggi" in d.get("text", "") for m, d in SENT[n0:] if m == "editMessageText")
+          or any("Leggo i messaggi" in x for x in texts(n0)), "avanzamento mostrato mentre lavora")
+    # «migliora le impostazioni di X»: Radar (almeno 6 mesi), poi Migliora impostazioni, poi le proposte
+    n0 = len(SENT)
+    write("migliora le impostazioni di segnali pro")
+    check(wait_until(lambda: any("Vuoi che applichi" in x for x in texts(n0)), 10),
+          "«migliora le impostazioni di …»: Radar, calcolo e proposte", texts(n0))
+    allt = "\n".join(texts(n0))
+    check("Analizza e migliora · Segnali Pro" in allt and "Non apre nessuna operazione" in allt,
+          "spiega cosa sta per fare", allt[:300])
+    check(calls["scan"][-1][2] >= 180 and calls["opt"][-1] == -100, "per migliorare usa almeno 6 mesi di dati",
+          calls["scan"][-1])
+    prop = next(d for m, d in SENT[n0:] if m == "sendMessage" and "Vuoi che applichi" in d["text"])
+    check("Stop Loss più largo di: no (come il segnale) → <b>300 punti</b>" in prop["text"] and
+          "★ Consigliata" in prop["text"] and "😌 Più tranquilla" in prop["text"] and "3000 combinazioni" in prop["text"],
+          "proposte con le impostazioni che cambiano", prop["text"])
+    import json as _js
+
+    def _kb(dd):
+        return _js.dumps(_js.loads(dd.get("reply_markup", "{}")), ensure_ascii=False)
+    kb = _kb(prop)
+    check("Applica «Consigliata»" in kb and "Applica «Più tranquilla»" in kb and "No, lascia così" in kb,
+          "un pulsante per ogni proposta e «No»", kb)
+    check(eng.settings["channel_overrides"].get("-100") in (None, {}), "prima del «sì» non cambia niente")
+    # «no» scritto: niente cambia e le proposte spariscono
+    t, _d = reply("no")
+    check("Annullato" in t and not any((v.get("data") or {}).get("group") for v in eng.assistant.pending.values()),
+          "«no»: annulla tutte le proposte", (t, eng.assistant.pending))
+    # dalla scheda salvata: «sì» = la consigliata
+    t, d = reply("impostazioni consigliate per segnali pro")
+    check("Vuoi che applichi" in t, "le proposte salvate si possono applicare anche dopo", t)
+    n0 = len(SENT)
+    write("sì")
+    check(wait_until(lambda: (eng.settings["channel_overrides"].get("-100") or {}).get("sl_adjust_points") == 300),
+          "«sì»: applica la consigliata al canale")
+    over = eng.settings["channel_overrides"]["-100"]
+    check(over.get("multi_tp_mode") == "first" and over.get("zone_margin_points") == 500 and
+          "be_after_points" in over, "impostazioni del canale scritte come con «Applica» nell'app", over)
+    check(wait_until(lambda: any("✅ Fatto: impostazioni «Consigliata» messe per <b>Segnali Pro</b>" in x
+                                 for x in texts(n0))), "conferma di quello che ha fatto")
+    check(any("impostazioni «Consigliata» messe" in x for x, _l in ui.logs), "scritto anche nell'Attività dell'app")
+    # dopo l'applicazione il calcolo è «vecchio»: non propone di applicarlo di nuovo
+    t, d = reply("impostazioni consigliate per segnali pro")
+    check("rifallo" in t and "Applica" not in _kb(d) and '"m:-100"' in d.get("reply_markup", ""),
+          "calcolo fatto con impostazioni diverse: propone di rifarlo", t)
+    # pulsante «Più tranquilla»
+    eng.settings.update({"channel_overrides": {}})
+    t, d = reply("impostazioni consigliate per segnali pro")
+    nonce = _kb(d).split("Applica «Più tranquilla»")[1].split('"y:')[1].split('"')[0]
+    press("y:" + nonce)
+    check(wait_until(lambda: (eng.settings["channel_overrides"].get("-100") or {}).get("be_after_points") == 200),
+          "pulsante: applica la proposta scelta")
+    check(not any((v.get("data") or {}).get("group") for v in eng.assistant.pending.values()),
+          "scelta una proposta, le altre non si possono più applicare")
+    # canale nuovo, mai aggiunto nell'app: lo trova su Telegram, lo mette nel Radar e lo migliora
+    n0 = len(SENT)
+    write("ottimizza gold nuovo canale")
+    check(wait_until(lambda: any("Vuoi che applichi" in x and "Gold Nuovo Canale" in x for x in texts(n0)), 10),
+          "canale nuovo di Telegram: analizzato e migliorato", texts(n0))
+    check(any(c["id"] == -777 for c in eng.settings["radar_channels"]), "canale nuovo aggiunto al Radar")
+    check(any("Aggiunto al Radar" in x for x in texts(n0)), "dice che l'ha aggiunto al Radar")
+    # mentre lavora non ne fa partire un altro uguale
+    n0 = len(SENT)
+    write("migliora le impostazioni di segnali pro")
+    QTest.qWait(150)
+    write("migliora le impostazioni di segnali pro")
+    check(wait_until(lambda: any("Sto già lavorando su <b>Segnali Pro</b>" in x for x in texts(n0))),
+          "un calcolo alla volta per canale")
+    check(wait_until(lambda: any("Vuoi che applichi" in x for x in texts(n0)), 10), "il primo finisce")
+    # pulsante ⚡ della scheda del Radar
+    n0 = len(SENT)
+    press("m:-300")
+    check(wait_until(lambda: any("Analizza e migliora · Oro Radar Club" in x for x in texts(n0))),
+          "pulsante ⚡: analizza e migliora quel canale")
+    check(wait_until(lambda: any("Vuoi che applichi" in x for x in texts(n0)), 10), "pulsante ⚡: proposte")
+    reply("no")
+    # senza canale: chiede quale
+    t, d = reply("migliora le impostazioni")
+    check("Di quale canale?" in t and '"m:-100"' in d.get("reply_markup", ""), "senza canale: chiede quale", t)
+    # calcolo non riuscito
+    IMP.start_optimizer = lambda *a, **k: (FakeRun(-100, fail="dati insufficienti"), None)
+    n0 = len(SENT)
+    write("migliora le impostazioni di segnali pro")
+    check(wait_until(lambda: any("non è riuscito: dati insufficienti" in x for x in texts(n0)), 10),
+          "errore del calcolo spiegato")
+    IMP.start_optimizer = lambda *a, **k: (None, "Servono almeno 6 settimane di dati")
+    n0 = len(SENT)
+    write("migliora le impostazioni di segnali pro")
+    check(wait_until(lambda: any("non si può fare: Servono almeno 6 settimane" in x for x in texts(n0)), 10),
+          "dati insufficienti: spiega il motivo")
+    # senza MetaTrader: non parte
+    eng.bridge, saved_b = None, eng.bridge
+    t, _d = reply("migliora le impostazioni di segnali pro")
+    check("servono Telegram collegato nell'app e MetaTrader" in t, "senza MetaTrader: spiega cosa serve", t)
+    eng.bridge = saved_b
+    check(wait_until(lambda: eng.mt5_connected()), "MetaTrader di nuovo collegato")
+    eng.tg, eng.tg_authorized = saved_tg
+    eng.settings.update({"channel_overrides": {}, "radar_channels": saved_radar})
 
     # ------------------------------------------------ 5) foto del grafico
     n = len(PHOTOS)

@@ -217,6 +217,38 @@ def main():
     check(ch == [("Stop Loss più largo di", "no (come il segnale)", "300 punti")] and not any("None" in str(c) for c in ch),
           "differenze: le voci non toccate dalla proposta non compaiono (niente «None»)", ch)
 
+    # ---- velocità: i messaggi si leggono una volta sola, con risultati identici
+    parsed = radar.parse_all(payload["msgs"], payload["base"])
+    s0 = dict(payload["base"])
+    a1 = radar.analyze(payload["msgs"], s0, lambda raw: "XAUUSD", lambda sym: payload["bars"]["XAUUSD"],
+                       spreads=payload["spreads"], points=payload["points"])
+    a2 = radar.analyze(payload["msgs"], s0, lambda raw: "XAUUSD", lambda sym: payload["bars"]["XAUUSD"],
+                       spreads=payload["spreads"], points=payload["points"], parsed=parsed, sparks=False)
+    check([(x.msg_id, x.status, x.points, x.exit_t) for x in a1[0]] == [(x.msg_id, x.status, x.points, x.exit_t)
+                                                                         for x in a2[0]] and a1[2] == a2[2],
+          "messaggi letti una volta sola: risultati identici")
+    optimizer._init(payload)
+    fast = slow = 1e9
+    for _ in range(4):                      # il migliore di più prove: non dipende da un momento di computer occupato
+        t1 = time.time()
+        optimizer.simulate({k: radar_s.get(k) for k in optimizer.KEYS})
+        fast = min(fast, time.time() - t1)
+        t1 = time.time()
+        radar.analyze(payload["msgs"], s0, lambda raw: "XAUUSD", lambda sym: payload["bars"]["XAUUSD"],
+                      spreads=payload["spreads"], points=payload["points"])
+        slow = min(slow, time.time() - t1)
+    check(fast < slow, "una simulazione del miglioramento è più veloce di un'analisi completa", (fast, slow))
+    # ---- regola di scelta: nei mesi più recenti deve andare almeno come le impostazioni attuali
+    def row(tot, tr, te, dd=50.0):
+        return {"cfg": {"x": tot}, "m": {"tot": tot, "dd": dd, "n": 50, "weeks": []}, "train": tr, "test": te,
+                "pos": 10, "nblocks": 10, "worst": 1, "nb_min": tot, "nb_med": tot, "nb_n": 3}
+    cur_r = row(100, 60, 40, dd=80)
+    lucky = row(300, 280, 20)          # guadagna di più in totale, ma solo grazie ai mesi vecchi
+    steady = row(150, 90, 60)
+    got = optimizer.pick([cur_r, lucky, steady], cur_r)
+    check(all(v is not lucky for v in got.values()) and got.get("consigliata") is steady,
+          "scarta chi va peggio delle attuali nei mesi più recenti", got)
+
     # ---- se nessuna combinazione è migliore delle attuali, nessuna proposta
     rows = optimizer.evaluate([({"a": 1}, res["current"]["m"])])
     check(optimizer.pick(rows, rows[0]) == {}, "impostazioni già migliori: nessuna proposta")

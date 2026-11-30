@@ -1,7 +1,8 @@
-3.34
-Corretta la lettura dei segnali scritti così: «Entry Point: 3660-3655», «Stop Loss (SL): 3650»,
-«Take Profit 1 (TP1): 3665». Prima lo Stop Loss non veniva letto, i TP risultavano 1, 2, 3 e la fascia di entrata
-si perdeva. Ora si leggono anche le parentesi tra la parola e il prezzo («SL [S/L]: …», «SL (2340)», «TP1) …»)
-e «Entry Level / Price / Zone».
-Tutti gli altri formati restano letti come prima (controllato su oltre 8000 messaggi veri).
-Per vedere nel Radar i risultati corretti di un canale con questo formato, premi «Aggiorna».
+3.35
+⚡ Analizza e migliora in un clic: accanto a ogni canale (Impostazioni → Telegram) e nel Radar c'è il pulsante ⚡.
+Mette il canale nel Radar, lo analizza (almeno 6 mesi) e subito dopo fa «Migliora impostazioni». Scegli tu se applicare.
+Anche da Telegram: «migliora le impostazioni di Segnali Pro» (anche per un canale non ancora aggiunto nell'app),
+«analizza Segnali Pro col radar», «quanto potrebbe guadagnare Segnali Pro?». Alla fine l'assistente mostra le proposte
+con un pulsante per applicarle (o «sì» / «no»): nessuna impostazione cambia senza la tua conferma.
+«Migliora impostazioni» è circa 9 volte più veloce, con risultati identici. Scelta più severa: una proposta deve andare
+almeno come le tue impostazioni anche nei mesi più recenti. Nelle prove sui dati veri: mai peggio, a volte molto meglio.

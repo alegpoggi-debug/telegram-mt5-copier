@@ -141,6 +141,30 @@ def main():
              if brain.route(q, APP_CHANNELS) not in {w} | APP_ALSO_OK.get(q, set())]
     check(sum(len(v) for v in APP.values()) >= 130 and not wrong, "capisce le domande su Radar, app e notifiche", wrong[:6])
 
+    # ---- «analizza e migliora» un canale da Telegram (fa partire un calcolo: solo se chiesto chiaramente)
+    ch = ["Gold Signals VIP", "Forex Pro", "Segnali Pro"]
+    want = {
+        "improve": ["migliora le impostazioni di gold signals vip", "migliorami le impostazioni di forex pro",
+                    "ottimizza forex pro", "trova le impostazioni migliori per segnali pro",
+                    "cerca le impostazioni migliori per forex pro", "sistemami le impostazioni di forex pro",
+                    "analizza e migliora forex pro", "riesci a ottimizzare segnali pro?",
+                    "puoi migliorare le impostazioni di forex pro", "rifai il calcolo di migliora impostazioni",
+                    "guarda quanto guadagnerebbe forex pro e migliorami le impostazioni",
+                    "vorrei ottimizzare gold signals vip", "fai migliora impostazioni su segnali pro"],
+        "radar": ["vedi quanto potrebbe guadagnare gold signals vip con il radar", "quanto potrebbe guadagnare forex pro",
+                  "analizza gold signals vip col radar", "fammi il radar di forex pro", "aggiorna il radar di forex pro",
+                  "quanto guadagnerebbe segnali pro"],
+        "optimizer": ["quali impostazioni mi consigli per forex pro", "impostazioni consigliate per forex pro",
+                      "cosa consiglia migliora impostazioni", "risultato di migliora impostazioni"],
+    }
+    not_improve = ["come faccio a migliorare le impostazioni", "cos e migliora impostazioni", "che impostazioni ho",
+                   "fammi vedere le impostazioni", "mostrami le impostazioni di forex pro", "puoi migliorare il mio umore",
+                   "vorrei migliorare", "migliora il mio trading", "quanto potrei guadagnare il mese prossimo",
+                   "dimmi le impostazioni di forex pro"]
+    wrong = [(w, brain.route(q, ch), q) for w, qs in want.items() for q in qs if brain.route(q, ch) != w]
+    wrong += [("non improve", "improve", q) for q in not_improve if brain.route(q, ch) == "improve"]
+    check(not wrong, "«migliora le impostazioni di …», «quanto potrebbe guadagnare …» e le domande simili", wrong)
+
     # ---- sicurezza: una frase che non è un comando non diventa mai «chiudi/pausa/pareggio», neanche con errori
     rnd = random.Random(9)
     danger_wrong = []

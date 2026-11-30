@@ -240,6 +240,35 @@ def main():
           ov.lbl_phase.text())
     ov.btn_back.click()
     check(rw.pages.currentWidget() is rw.main_page, "«← Torna al Radar»")
+    # ---- ⚡ «Analizza e migliora»: Radar e subito dopo «Migliora impostazioni» (qui 7 giorni per fare presto)
+    from app import improve
+    improve.MIN_DAYS = 7
+    check(rw.btn_auto.text() == "⚡ Analizza e migliora", "pulsante «⚡ Analizza e migliora» nel Radar")
+    rw.btn_auto.click()
+    check(rw.running, "⚡: parte l'analisi del Radar")
+    check(wait_until(lambda: not rw.running and rw.pages.currentWidget() is rw.opt_view, 60),
+          "⚡: finita l'analisi si apre «Migliora impostazioni»", rw.lbl_progress.text())
+    QTest.qWait(300)
+    check("6 settimane" in rw.opt_view.lbl_phase.text(), "⚡: il miglioramento riparte con i dati appena analizzati",
+          rw.opt_view.lbl_phase.text())
+    rw.opt_view.btn_back.click()
+    # ⚡ accanto al canale nella pagina Telegram: lo mette nel Radar, apre il Radar e analizza
+    eng.settings.update({"radar_channels": []})
+    dt2 = gui.SettingsDialog(win, eng, "Telegram")
+    dt2.show()
+    wait_until(lambda: len(dt2.rows) == 3, 5)
+    r2 = next(r for r in dt2.rows if r.cid == CH)
+    check(not r2.radar.isChecked() and r2.boost.isVisible(), "⚡ accanto a ogni canale")
+    r2.boost.click()
+    check(r2.radar.isChecked() and any(c["id"] == CH for c in eng.settings["radar_channels"]),
+          "⚡ accanto al canale: lo mette nel Radar")
+    check(not r2.isChecked() and CH not in eng.channels, "⚡ non attiva la copia")
+    check(dt2.stack.currentWidget() is dt2.radar and dt2.radar.current()[0] == CH, "⚡ apre il Radar su quel canale")
+    check(wait_until(lambda: not dt2.radar.running and dt2.radar.pages.currentWidget() is dt2.radar.opt_view, 60),
+          "⚡ accanto al canale: analisi e poi «Migliora impostazioni»")
+    dt2.radar.opt_view.btn_back.click()
+    dt2.close()
+    improve.MIN_DAYS = 180
     rep = rw.report
     st = rep.stats
     check(st["signals"] == 10 and st["duplicates"] == 4, "10 segnali, 4 doppioni ignorati", (st["signals"], st["duplicates"]))

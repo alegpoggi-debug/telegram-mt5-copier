@@ -188,9 +188,15 @@ def check(payload: dict) -> str | None:
 _P: dict = {}
 
 
+# impostazioni che cambiano la lettura dei messaggi: l'ottimizzatore non le tocca mai
+PARSE_KEYS = ("kw_", "symbol_aliases", "allowed_symbols", "default_symbol")
+
+
 def _init(payload):
     global _P
-    _P = payload
+    _P = dict(payload)
+    # i messaggi si leggono una volta sola per processo (prima si rileggevano a ogni combinazione: ~80% del tempo)
+    _P["_parsed"] = payload.get("_parsed") or radar.parse_all(payload["msgs"], payload["base"])
 
 
 def _value(x, lot, usd_to_acc, vpp_map=None, commission=0.0):
@@ -210,9 +216,11 @@ def simulate(cfg: dict, detail: bool = False) -> dict:
     p = _P
     s = dict(p["base"])
     s.update(cfg)
+    same_reading = not any(k.startswith(PARSE_KEYS) for k in cfg)
     sig, _rm, _st, _eq = radar.analyze(p["msgs"], s, lambda raw: p["resolve"].get((raw or "").upper(), raw),
                                        lambda sym: p["bars"].get(sym, []), spreads=p["spreads"], points=p["points"],
-                                       specs=p["specs"])
+                                       specs=p["specs"], parsed=p.get("_parsed") if same_reading else None,
+                                       sparks=False)
     done = [x for x in sig if x.status in ("vinto", "perso", "pareggio", "aperto")]
     weeks = [0.0] * p["nweeks"]
     ev = []
@@ -353,6 +361,11 @@ def evaluate(results: list) -> list[dict]:
 
 def pick(rows: list, current: dict | None) -> dict:
     """Le tre proposte: consigliata (equilibrio), più guadagno, più tranquilla."""
+    if current:
+        # anche nei mesi più recenti («prova») deve andare almeno come le impostazioni attuali: una combinazione che
+        # vince solo grazie ai mesi vecchi di solito smette di funzionare (verificato sui dati veri: mai peggio, a
+        # volte molto meglio sulle settimane successive, mai viste)
+        rows = [r for r in rows if r is current or r["test"] >= current["test"] - 1e-9]
     min_ops = max(10, int(0.3 * (current["m"]["n"] if current else 0)))
 
     def ok(r, strict=True):

@@ -249,12 +249,24 @@ RULES = [
                 r"che sono|che differenza|differenza tra|cosa intendi (per|con)|che intendi (per|con)|"
                 r"perche si chiama|perche si dice)\b",
      r"\b(e successo|e cambiato|arrivat\w*|mandato|scritto|pubblicato)\b"),
+    ("improve", r"\b(migliora\w*|ottimizza|ottimizzami|ottimizzalo|ottimizzala|ottimizzate|sistema\w*|trova\w*|"
+                r"cerca\w*|calcola\w*|ricalcola\w*|rifai|rifammi|fai|fammi|lancia|avvia|fai partire)\b"
+                r"( \w+){0,4} (le |i |delle |dei )?(sue |tue |mie |nuove |migliori )?(impostazion\w*|settaggi\w*|parametri|"
+                r"migliora impostazioni|ottimizzazion\w*)\b(?! consigliat)"
+                r"|\b(ottimizza|ottimizzami|ottimizzalo|ottimizzala|analizza e migliora|analizzalo e miglioralo|"
+                r"analizzala e migliorala|migliorami|miglioralo|migliorala)\b"
+                r"|\b(puoi|potresti|riesci a|riusciresti a|voglio|vorrei|devi|dovresti)( \w+){0,2} "
+                r"(ottimizzar\w*|migliorarl[eoai]|analizzare e migliorare)\b",
+     r"\b(quali|quale|che impostazion\w* (dovrei|devo|conviene|mi consigli|uso)|consigliat\w*|consiglia\w*|proposte|"
+     r"vedere|mostra\w*|vedi|dimmi|dici|sapere|leggere|elenca\w*|ricordami|risultat\w*|esito|ha trovato|"
+     r"cosa dice|come e andat\w*|hai fatto|hai gia)\b"),
     ("optimizer", r"\b(migliora impostazioni|ottimizzator\w*|ottimizzazion\w*|ottimizza\w*|impostazion\w* consigliat\w*|"
                   r"combinazion\w* consigliat\w*|combinazioni|cosa consiglia|consigliat[ae]|propost[ae]|"
                   r"(che|quali|quale) impostazion\w* (dovrei|devo|conviene|mi consigli|uso|usare|metto|mettere)|"
                   r"impostazion\w* (migliori|ideali|giuste|perfette)|quale impostazione)\b", None),
     ("radar", r"\b(radar|simulazion\w*|simula|simulare|simulato|simulati|avrei (fatto|guadagnato|perso|vinto)|"
               r"avremmo (fatto|guadagnato|perso)|avrebbe\w* (fatto|guadagnato|perso|reso|vinto)|se avessi copiato|"
+              r"(potrebbe|potrebbero) (guadagnare|rendere|fare|vincere)|guadagnerebbe\w*|renderebbe\w*|"
               r"se copiassi|analisi del canale|sto osservando|"
               r"osservati|osservo|quanti segnali (ha|hanno) (mandato|inviato|pubblicato))\b", None),
     ("next_signal", r"\b(prossimo segnale|prossimi segnali|prossima operazione|prossima entrata|quando arriva\w* (il |un |i |dei )?"
@@ -392,6 +404,11 @@ RULES = [
     ("yes", r"^(si|sii|si si|esatto|confermo|conferma|vai|procedi|fallo|certo che si)$", None),
     ("no", r"^(no|nope|annulla|lascia stare|lascia perdere|niente|non farlo|no grazie|meglio di no)$", None),
 ]
+VOCAB.update({"cerca", "cercami", "cercale", "trova", "trovami", "trovale", "sistema", "sistemami", "sistemale",
+              "migliora", "migliorami", "miglioralo", "migliorala", "ottimizza", "ottimizzami", "ottimizzalo",
+              "ottimizzala", "ricalcola", "rifammi", "analizza", "analizzalo", "analizzala", "guadagnerebbe",
+              "renderebbe", "potrebbe", "riesci", "riusciresti", "ottimizzare", "migliorare", "analizzare",
+              "ottimizzarle", "migliorarle", "ottimizzarlo", "migliorarlo"})
 RULE_WORDS: set = set()
 for _n, _p, _x in RULES:        # le parole intere usate nelle regole sono «giuste»: non vanno corrette
     _src = re.sub(r"\\w\*?|\\d\{[^}]*\}", "§", re.sub(r"\\[bsS]", " ", _p + " " + (_x or "")))
@@ -402,7 +419,7 @@ _COMMON_TARGETS = sorted(COMMON)
 _COMPILED = [(n, re.compile(p), re.compile(x) if x else None) for n, p, x in RULES]
 
 # azioni: cambiano qualcosa (chiedono sempre conferma) → mai indovinate dal «senso della frase», mai in più domande
-DANGER = {"close", "breakeven", "pause", "resume", "negated", "notify_control"}
+DANGER = {"close", "breakeven", "pause", "resume", "negated", "notify_control", "improve"}
 # richieste che non vanno sostituite dal discorso di prima («e l'oro?» non trasforma un «chiudi» in un resoconto)
 ACTIONS = DANGER | {"why", "advice", "howto", "explain"}
 # chiacchiere: da sole non bastano per «più domande in un messaggio»
@@ -425,7 +442,8 @@ LABELS = {
     "projection": "🔮 Una stima per il futuro", "streak": "🔥 Le serie di fila", "records": "🏅 I record",
     "help": "❓ Cosa so fare", "time": "🕐 L'ora", "version": "🧩 La versione", "identity": "🤖 Chi sono",
     "joke": "😄 Una battuta", "channel_info": "📡 Un canale", "radar": "📡 I risultati del Radar",
-    "optimizer": "🔧 Le impostazioni consigliate", "navigation": "🧭 Dove trovare qualcosa nell'app",
+    "optimizer": "🔧 Le impostazioni consigliate", "improve": "⚡ Analizzare e migliorare un canale",
+    "navigation": "🧭 Dove trovare qualcosa nell'app",
     "change_settings": "⚙️ Cambiare un'impostazione", "safety": "🛡 La sicurezza", "next_signal": "⏳ Il prossimo segnale",
     "missed": "📝 Le domande che non ho capito", "notify_control": "🔔 Cambiare le notifiche",
     "repeat": "🔁 Ripetere l'ultima risposta", "confused": "🤔 Spiegare meglio",

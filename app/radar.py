@@ -600,11 +600,23 @@ def calibrate_offset(messages, s, resolve, rates_for) -> int:
     return best if best != 0 and scores[best] < scores[0] * 0.5 else 0
 
 
+def parse_all(messages: list[dict], s: dict) -> list:
+    """Lettura di tutti i messaggi, fatta una volta sola: dipende solo dalle parole chiave e dai simboli,
+    non dalle impostazioni di gestione (così «Migliora impostazioni» non rilegge il canale a ogni prova)."""
+    out = []
+    for m in messages:
+        r = parse_message(m["text"], s, None)
+        out.append((r, describe(r)))
+    return out
+
+
 def analyze(messages: list[dict], s: dict, resolve, rates_for, spreads: dict | None = None,
-            points: dict | None = None, specs: dict | None = None) -> tuple[list, list, dict, list]:
+            points: dict | None = None, specs: dict | None = None, parsed: list | None = None,
+            sparks: bool = True) -> tuple[list, list, dict, list]:
     """messages: [{id, t (ora broker), utc, text, reply_to, edited}] in ordine di tempo.
     resolve(raw) → simbolo del broker o None.   rates_for(symbol) → candele M1 [(t,o,h,l,c)].
     spreads / points: per simbolo, in prezzo (dati letti da MetaTrader).
+    parsed: messaggi già letti con parse_all (stesse parole chiave). sparks=False: senza miniature dei grafici.
     """
     spreads, points, specs = spreads or {}, points or {}, specs or {}
     signals: list[RSignal] = []
@@ -628,9 +640,10 @@ def analyze(messages: list[dict], s: dict, resolve, rates_for, spreads: dict | N
         seen[fp] = t
         return False
 
-    for m in messages:
-        r = parse_message(m["text"], s, None)
-        rm = RMessage(m["id"], m["t"], m["text"][:500], describe(r), edited=bool(m.get("edited")),
+    if parsed is None or len(parsed) != len(messages):
+        parsed = parse_all(messages, s)
+    for m, (r, desc) in zip(messages, parsed):
+        rm = RMessage(m["id"], m["t"], m["text"][:500], desc, edited=bool(m.get("edited")),
                       reply_to=m.get("reply_to"))
         rmsgs.append(rm)
         kind = r["kind"]
@@ -751,7 +764,7 @@ def analyze(messages: list[dict], s: dict, resolve, rates_for, spreads: dict | N
             n = free
         accepted.append((start, None if sig.status == "aperto" else sig.exit_t, sig.symbol, n))
     for sig in signals:
-        if sig.status in ("vinto", "perso", "pareggio", "aperto") and sig.entry_t:
+        if sparks and sig.status in ("vinto", "perso", "pareggio", "aperto") and sig.entry_t:
             bars, times = bars_times(sig.symbol)
             sig.spark = make_spark(bars, sig, times=times)
     stats, equity = summarize(signals, rmsgs, dups)
