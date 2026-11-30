@@ -249,6 +249,9 @@ RULES = [
                 r"che sono|che differenza|differenza tra|cosa intendi (per|con)|che intendi (per|con)|"
                 r"perche si chiama|perche si dice)\b",
      r"\b(e successo|e cambiato|arrivat\w*|mandato|scritto|pubblicato)\b"),
+    ("combo", r"\bcanal\w*\b.*\b(insieme|combinar\w*|combinat\w*|abbinar\w*|abbinat\w*|accoppiar\w*|unire|uniti)\b"
+              r"|\b(combinazion\w*|mix|gruppo|gruppi|coppia|coppie|abbinament\w*) (di |dei |tra |fra i |dei miei )?canal\w*\b"
+              r"|\b(insieme|combinar\w*|abbinar\w*)\b.*\bcanal\w*\b", None),
     ("improve", r"\b(migliora\w*|ottimizza|ottimizzami|ottimizzalo|ottimizzala|ottimizzate|sistema\w*|trova\w*|"
                 r"cerca\w*|calcola\w*|ricalcola\w*|rifai|rifammi|fai|fammi|lancia|avvia|fai partire)\b"
                 r"( \w+){0,4} (le |i |delle |dei )?(sue |tue |mie |nuove |migliori )?(impostazion\w*|settaggi\w*|parametri|"
@@ -408,7 +411,8 @@ VOCAB.update({"cerca", "cercami", "cercale", "trova", "trovami", "trovale", "sis
               "migliora", "migliorami", "miglioralo", "migliorala", "ottimizza", "ottimizzami", "ottimizzalo",
               "ottimizzala", "ricalcola", "rifammi", "analizza", "analizzalo", "analizzala", "guadagnerebbe",
               "renderebbe", "potrebbe", "riesci", "riusciresti", "ottimizzare", "migliorare", "analizzare",
-              "ottimizzarle", "migliorarle", "ottimizzarlo", "migliorarlo"})
+              "ottimizzarle", "migliorarle", "ottimizzarlo", "migliorarlo", "insieme", "combinare", "abbinare",
+              "combinati", "abbinati", "combinazione", "combinazioni"})
 RULE_WORDS: set = set()
 for _n, _p, _x in RULES:        # le parole intere usate nelle regole sono «giuste»: non vanno corrette
     _src = re.sub(r"\\w\*?|\\d\{[^}]*\}", "§", re.sub(r"\\[bsS]", " ", _p + " " + (_x or "")))
@@ -443,6 +447,7 @@ LABELS = {
     "help": "❓ Cosa so fare", "time": "🕐 L'ora", "version": "🧩 La versione", "identity": "🤖 Chi sono",
     "joke": "😄 Una battuta", "channel_info": "📡 Un canale", "radar": "📡 I risultati del Radar",
     "optimizer": "🔧 Le impostazioni consigliate", "improve": "⚡ Analizzare e migliorare un canale",
+    "combo": "🧩 I canali che funzionano meglio insieme",
     "navigation": "🧭 Dove trovare qualcosa nell'app",
     "change_settings": "⚙️ Cambiare un'impostazione", "safety": "🛡 La sicurezza", "next_signal": "⏳ Il prossimo segnale",
     "missed": "📝 Le domande che non ho capito", "notify_control": "🔔 Cambiare le notifiche",

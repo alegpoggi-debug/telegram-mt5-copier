@@ -431,6 +431,30 @@ def main():
           "trailing spento: le analisi già salvate non risultano «impostazioni cambiate»")
     check("trailing_points" in radar.SIM_KEYS and "trailing_step_points" in radar.SIM_KEYS,
           "il trailing conta nella firma delle impostazioni del Radar")
+    # analisi e preferenze tenute in memoria: si vedono subito le versioni nuove salvate
+    rep = radar.Report(-42, "Cache", 30, "01/01/2026 10:00", [], [], {"x": 1}, [])
+    radar.save_report(rep)
+    check(radar.load_report(-42).stats == {"x": 1}, "analisi letta")
+    check(radar.load_report(-42) is radar.load_report(-42), "riletta dalla memoria se il file non cambia")
+    rep.stats = {"x": 2}
+    radar.save_report(rep)
+    check(radar.load_report(-42).stats == {"x": 2}, "dopo il salvataggio si vede l'analisi nuova")
+    radar.save_prefs(lot=0.07)
+    check(radar.prefs()["lot"] == 0.07, "preferenze lette")
+    radar.save_prefs(lot=0.25)
+    check(radar.prefs()["lot"] == 0.25, "preferenze cambiate: si vedono subito")
+    pp = radar.prefs()
+    pp["lot"] = 99
+    check(radar.prefs()["lot"] == 0.25, "le preferenze in memoria non si cambiano per sbaglio")
+    check(radar.load_report(-43) is None, "canale mai analizzato: niente")
+    # verifica dell'ora: veloce anche con un anno di candele (prima rifaceva l'elenco dei tempi a ogni segnale)
+    big = [(T0 + i * 60, 2000.0, 2000.5, 1999.5, 2000.0) for i in range(300000)]
+    msgs = [{"id": i, "t": T0 + i * 3000, "utc": T0 + i * 3000, "text": "BUY GOLD 2000 SL 1990 TP 2010"}
+            for i in range(300)]
+    import time as _t
+    t1 = _t.time()
+    radar.calibrate_offset(msgs, S(), lambda raw: "XAUUSD", lambda sym: big)
+    check(_t.time() - t1 < 5, "verifica dell'ora veloce con un anno di prezzi", _t.time() - t1)
     print(f"TUTTI I {len(PASSED)} TEST DEL RADAR (SIMULAZIONE) SUPERATI")
 
 

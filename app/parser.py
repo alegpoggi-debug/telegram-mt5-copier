@@ -7,6 +7,7 @@ Tutte le parole chiave sono personalizzabili dalle impostazioni.
 """
 from __future__ import annotations
 
+import functools
 import re
 
 from .settings import parse_aliases, split_words
@@ -22,7 +23,23 @@ NUM = r"(?<![A-Z0-9.])(\d+(?:\.\d+)?)(?![A-Z0-9])"
 SEP = r"\s*(?:\([^()\n]{0,20}\)|\[[^\[\]\n]{0,20}\])?\s*[)\]]?\s*[:=@\-]?\s*[(\[]?\s*"
 
 
-def _kw_pattern(words: list[str], digit_after: bool = False) -> str | None:
+@functools.lru_cache(maxsize=512)
+def _sw(raw: str) -> tuple:
+    """Parole chiave di un'impostazione (lette una volta sola: prima si rileggevano a ogni messaggio)."""
+    return tuple(split_words(raw))
+
+
+@functools.lru_cache(maxsize=64)
+def _aliases(raw: str) -> dict:
+    return parse_aliases(raw)
+
+
+def _kw_pattern(words, digit_after: bool = False) -> str | None:
+    return _kw_cached(tuple(words), digit_after)
+
+
+@functools.lru_cache(maxsize=1024)
+def _kw_cached(words: tuple, digit_after: bool) -> str | None:
     words = sorted({w.upper() for w in words if w.strip()}, key=len, reverse=True)
     if not words:
         return None
@@ -70,19 +87,19 @@ def parse_message(text: str, s: dict, broker_symbols: list[str] | None = None) -
            "sl": None, "tps": [], "percent": None, "new_sl": None, "info": ""}
     if not t.strip():
         return res
-    if split_words(s["kw_ignore"]) and _has(t, split_words(s["kw_ignore"])):
+    if _sw(s["kw_ignore"]) and _has(t, _sw(s["kw_ignore"])):
         res["kind"] = "ignore"
         res["info"] = "contiene una parola da ignorare"
         return res
 
-    aliases = parse_aliases(s["symbol_aliases"])
-    extra = split_words(s["allowed_symbols"]) + [b.split(".")[0] for b in (broker_symbols or [])]
+    aliases = _aliases(s["symbol_aliases"])
+    extra = list(_sw(s["allowed_symbols"])) + [b.split(".")[0] for b in (broker_symbols or [])]
     symbol = find_symbol(t, aliases, extra)
     res["symbol"] = symbol
 
     # --- direzione e tipo ordine
-    buy_p = _kw_pattern(split_words(s["kw_buy"]))
-    sell_p = _kw_pattern(split_words(s["kw_sell"]))
+    buy_p = _kw_pattern(_sw(s["kw_buy"]))
+    sell_p = _kw_pattern(_sw(s["kw_sell"]))
     m_buy = re.search(buy_p, t) if buy_p else None
     m_sell = re.search(sell_p, t) if sell_p else None
     side = None
@@ -92,8 +109,8 @@ def parse_message(text: str, s: dict, broker_symbols: list[str] | None = None) -
         side = "sell"
 
     work = t
-    lim_p = _kw_pattern(split_words(s["kw_limit"]))
-    stp_p = _kw_pattern(split_words(s["kw_stop_order"]))
+    lim_p = _kw_pattern(_sw(s["kw_limit"]))
+    stp_p = _kw_pattern(_sw(s["kw_stop_order"]))
     if side:
         side_p = buy_p if side == "buy" else sell_p
         if lim_p and re.search(rf"{side_p}\s*{lim_p}|{lim_p}\s*{side_p}", work):
@@ -112,7 +129,7 @@ def parse_message(text: str, s: dict, broker_symbols: list[str] | None = None) -
             work = work[:m.start()] + " SIDE " + work[m.end():]
 
     # --- SL
-    sl_p = _kw_pattern(split_words(s["kw_sl"]), digit_after=True)
+    sl_p = _kw_pattern(_sw(s["kw_sl"]), digit_after=True)
     sl_spans = []
     if sl_p:
         for m in re.finditer(rf"{sl_p}\s*(?:\d{{1,2}}(?![\d.]))?{SEP}(?:A|AT|TO|A QUOTA)?\s*{NUM}", work):
@@ -121,7 +138,7 @@ def parse_message(text: str, s: dict, broker_symbols: list[str] | None = None) -
             sl_spans.append(m.span())
 
     # --- TP (TP, TP1, TP 2: …)
-    tp_p = _kw_pattern(split_words(s["kw_tp"]), digit_after=True)
+    tp_p = _kw_pattern(_sw(s["kw_tp"]), digit_after=True)
     tp_spans = []
     if tp_p:
         for m in re.finditer(rf"{tp_p}\s*(?:\d{{1,2}}(?![\d.]))?{SEP}{NUM}", work):
@@ -134,7 +151,7 @@ def parse_message(text: str, s: dict, broker_symbols: list[str] | None = None) -
     rest = work
     for a, b in sorted(sl_spans + tp_spans, reverse=True):
         rest = rest[:a] + " " * (b - a) + rest[b:]
-    entry_p = _kw_pattern(split_words(s["kw_entry"]))
+    entry_p = _kw_pattern(_sw(s["kw_entry"]))
     rng = rf"{NUM}(?:\s*(?:-|/|TO|A)\s*{NUM})?"
     m = re.search(rf"{entry_p}\s*(?:ZONE|ZONA|AREA|POINT|POINTS|LEVEL|PRICE|PREZZO|PUNTO)?{SEP}{rng}", rest) if entry_p else None
     if not m:
@@ -164,26 +181,26 @@ def parse_message(text: str, s: dict, broker_symbols: list[str] | None = None) -
         return res
 
     # --- messaggi di gestione
-    if _has(t, split_words(s["kw_cancel"])):
+    if _has(t, _sw(s["kw_cancel"])):
         res["kind"] = "cancel"
-    elif _has(t, split_words(s["kw_close_partial"])) or (pct and _has(t, split_words(s["kw_close_all"]))):
+    elif _has(t, _sw(s["kw_close_partial"])) or (pct and _has(t, _sw(s["kw_close_all"]))):
         res["kind"] = "partial"
         res["percent"] = float(pct.group(1)) if pct else None
         if "METÀ" in t or "META" in t or "HALF" in t:
             res["percent"] = res["percent"] or 50.0
-        if _has(t, split_words(s["kw_breakeven"])):
+        if _has(t, _sw(s["kw_breakeven"])):
             res["also_breakeven"] = True
-    elif _has(t, split_words(s["kw_breakeven"])):
+    elif _has(t, _sw(s["kw_breakeven"])):
         res["kind"] = "breakeven"
-    elif _has(t, split_words(s["kw_move_sl"])) and re.search(NUM, t):
-        mv = _kw_pattern(split_words(s["kw_move_sl"]))
+    elif _has(t, _sw(s["kw_move_sl"])) and re.search(NUM, t):
+        mv = _kw_pattern(_sw(s["kw_move_sl"]))
         m = re.search(rf"{mv}\s*(?:A|AT|TO)?\s*[:=@\-]?\s*{NUM}", t)
         if m:
             res["kind"] = "move_sl"
             res["new_sl"] = float(m.group(1))
-    elif _has(t, split_words(s["kw_tp_hit"])):
+    elif _has(t, _sw(s["kw_tp_hit"])):
         res["kind"] = "tp_hit"
-    elif _has(t, split_words(s["kw_close_all"])):
+    elif _has(t, _sw(s["kw_close_all"])):
         res["kind"] = "close"
     elif side and res["entry"] is not None:
         res["kind"] = "signal"

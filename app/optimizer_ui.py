@@ -428,7 +428,7 @@ class OptimizeDialog(QDialog):
         head.addWidget(sw)
         head.addWidget(gui._label(("★ " if key == "consigliata" else "") + title, "h2"), 1)
         if key == "consigliata":       # la proposta consigliata si riconosce subito
-            card.setStyleSheet(f"QFrame#card {{ border: 2px solid {color}; background: rgba(240, 245, 252, 235); }}")
+            card.setStyleSheet(f"QFrame#card {{ border: 2px solid {color}; background: rgba(20, 26, 36, 235); }}")
         lay.addLayout(head)
         big = gui._label(_eur(self._per_month(m["tot"], nweeks)) + " al mese", "h1")
         lay.addWidget(big)

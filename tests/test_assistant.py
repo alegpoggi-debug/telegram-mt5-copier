@@ -653,6 +653,34 @@ def main():
     eng.tg, eng.tg_authorized = saved_tg
     eng.settings.update({"channel_overrides": {}, "radar_channels": saved_radar})
 
+    # ------------------------------------------------ 4f) «quali canali funzionano meglio insieme?»
+    t, _d = reply("quali canali funzionano meglio insieme?")
+    check("🧩" in t and ("periodi diversi" in t or "almeno 2 canali" in t), "pochi dati: spiega cosa serve", t)
+    saved_radar = list(eng.settings["radar_channels"])
+
+    def long_rep(cid, name, vals):
+        sigs, msgs = [], []
+        for i, pts in enumerate(vals):
+            tt = now_l - (len(vals) - i) * 86400
+            sigs.append(R.RSignal(i, tt, "XAUUSD", "buy", "market", 2000.0, None, 1990.0, [2010.0], "BUY",
+                                  status="vinto" if pts > 0 else "perso", points=pts, entry_t=tt + 60, exit_t=tt + 3600,
+                                  vpp=1.0, vpp_acc=1.0))
+            msgs.append(R.RMessage(i, tt, "BUY", "segnale"))
+        R.save_report(R.Report(cid, name, 60, gen, sigs, msgs, {}, [], currency="EUR", usd_to_acc=1.0, precise=True))
+    wave = [(300 if (i // 3) % 2 else -250) for i in range(60)]
+    long_rep(-501, "Oro Alfa", [v + 40 for v in wave])
+    long_rep(-502, "Oro Beta", [-v + 40 for v in wave])
+    long_rep(-503, "Oro Gamma", [-200 if i % 2 else 150 for i in range(60)])
+    eng.settings.update({"radar_channels": [{"id": -501, "name": "Oro Alfa"}, {"id": -502, "name": "Oro Beta"},
+                                            {"id": -503, "name": "Oro Gamma"}]})
+    t, _d = reply("quali canali funzionano meglio insieme?")
+    check("Canali insieme" in t and "★ Lavorano meglio insieme</b>: Oro Alfa + Oro Beta" in t and "Da solo il migliore" in t
+          and "calo massimo" in t, "trova i canali che lavorano meglio insieme", t)
+    t, _d = reply("oro alfa e oro gamma insieme come vanno?")
+    check("<b>Oro Alfa + Oro Gamma</b>" in t and "Oro Alfa da solo" in t and "° posto" in t,
+          "due canali nominati: quel gruppo e ciascuno da solo", t)
+    eng.settings.update({"radar_channels": saved_radar})
+
     # ------------------------------------------------ 5) foto del grafico
     n = len(PHOTOS)
     write("fammi vedere l'ultima operazione")

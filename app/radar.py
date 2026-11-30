@@ -10,6 +10,7 @@ import bisect
 import datetime as dt
 import json
 import re
+import threading
 import time
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
@@ -132,15 +133,38 @@ class Report:
 
 def save_report(rep: Report):
     RADAR_DIR.mkdir(parents=True, exist_ok=True)
-    (RADAR_DIR / f"canale_{rep.channel_id}.json").write_text(rep.to_json(), encoding="utf-8")
+    p = RADAR_DIR / f"canale_{rep.channel_id}.json"
+    p.write_text(rep.to_json(), encoding="utf-8")
+    with _REPORTS_LOCK:
+        _REPORTS.pop(str(p), None)
+
+
+_REPORTS: dict = {}            # analisi già lette: si rileggono dal disco solo se il file cambia
+_REPORTS_LOCK = threading.Lock()
+_REPORTS_MAX = 8
 
 
 def load_report(cid: int) -> Report | None:
+    """Analisi salvata del canale (da trattare in sola lettura: per cambiarla si usa save_report)."""
     p = RADAR_DIR / f"canale_{cid}.json"
     try:
-        return Report.from_json(p.read_text(encoding="utf-8"))
+        st = p.stat()
+    except OSError:
+        return None
+    key = (str(p), st.st_mtime_ns, st.st_size)
+    with _REPORTS_LOCK:
+        hit = _REPORTS.get(str(p))
+        if hit and hit[0] == key:
+            return hit[1]
+    try:
+        rep = Report.from_json(p.read_text(encoding="utf-8"))
     except (OSError, ValueError, TypeError, KeyError):
         return None
+    with _REPORTS_LOCK:
+        _REPORTS[str(p)] = (key, rep)
+        while len(_REPORTS) > _REPORTS_MAX:
+            _REPORTS.pop(next(iter(_REPORTS)))
+    return rep
 
 
 # ============================================================================ simulazione
@@ -368,6 +392,9 @@ def simulate_signal(sig: RSignal, bars: list, events: list, s: dict, spread: flo
         sl -= side * s["sl_adjust_points"] * pt
     tps = [tp - side * s["tp_adjust_points"] * pt if (tp is not None and s["tp_adjust_points"]) else tp for tp in tps]
     weights = _weights(len(tps), s)
+    # come la copia vera: un TP con 0% nella ripartizione (es. «100») non apre nessuna posizione
+    pairs = [(tp, w) for tp, w in zip(tps, weights) if w > 0]
+    tps, weights = [p[0] for p in pairs], [p[1] for p in pairs]
     subs = [{"tp": tp, "sl": sl, "w": w, "open": w, "pnl": 0.0, "exit": None} for tp, w in zip(tps, weights)]
     sig.lots = sum(weights)
     sig.n_pos = len(subs)
@@ -566,22 +593,26 @@ def simulate_signal(sig: RSignal, bars: list, events: list, s: dict, spread: flo
     sig.vpp_acc = spec.get("vpp_acc") if spec else None
 
 
-def calibrate_offset(messages, s, resolve, rates_for) -> int:
+def calibrate_offset(messages, s, resolve, rates_for, parsed: list | None = None) -> int:
     """Correzione dell'ora del broker (in secondi) confrontando i prezzi d'entrata dei segnali con i prezzi reali.
 
     Se un broker usa un fuso orario diverso dal solito, i segnali finirebbero sulle candele sbagliate:
     si prova a spostare di ±1/±2 ore e si sceglie lo spostamento che fa combaciare i prezzi.
     """
     samples = []
-    for m in messages:
-        r = parse_message(m["text"], s, None)
+    times_of: dict = {}          # tempi delle candele: una volta per simbolo (prima: per ogni segnale, ~30 s in un anno)
+    if parsed is None or len(parsed) != len(messages):
+        parsed = [(parse_message(m["text"], s, None), None) for m in messages]
+    for m, (r, _d) in zip(messages, parsed):
         if r["kind"] != "signal" or r["entry"] is None or r["order_type"] != "market" or not r["symbol"]:
             continue
         sym = resolve(r["symbol"])
         bars = rates_for(sym) if sym else []
         if bars:
             entry = r["entry"] if r.get("entry2") is None else (r["entry"] + r["entry2"]) / 2
-            samples.append((m["t"], entry, bars, [b[0] for b in bars]))
+            if sym not in times_of:
+                times_of[sym] = [b[0] for b in bars]
+            samples.append((m["t"], entry, bars, times_of[sym]))
     if len(samples) < 3:
         return 0
     scores = {}
@@ -905,10 +936,19 @@ def _cache_path(symbol: str, day_start: int) -> Path:
     return CACHE_DIR / re.sub(r"[^A-Za-z0-9._-]", "_", symbol) / f"{day_start}.txt"
 
 
+_PREFS: list = [None, {}]
+
+
 def prefs() -> dict:
-    """Preferenze del Radar (lotto della stima)."""
+    """Preferenze del Radar (lotto della stima). Rilette dal disco solo se il file cambia."""
+    p = RADAR_DIR / "preferenze.json"
     try:
-        return json.loads((RADAR_DIR / "preferenze.json").read_text(encoding="utf-8"))
+        st = p.stat()
+        key = (str(p), st.st_mtime_ns, st.st_size)
+        if _PREFS[0] != key:
+            _PREFS[1] = json.loads(p.read_text(encoding="utf-8"))
+            _PREFS[0] = key
+        return dict(_PREFS[1])
     except (OSError, ValueError):
         return {}
 
@@ -1013,8 +1053,8 @@ async def scan(engine, cid: int, name: str, days: int, progress=lambda text: Non
     now_server = int(time.time() + server_offset(time.time(), base))
     today_server = now_server // 86400 * 86400
     need: dict[str, set] = {}
-    for mm in msgs:
-        r = parse_message(mm["text"], s, None)
+    parsed = parse_all(msgs, s)          # una volta sola: serve qui, alla verifica dell'ora e alla simulazione
+    for mm, (r, _desc) in zip(msgs, parsed):
         if r["kind"] == "signal" and r["symbol"]:
             sym = engine.resolve_symbol(r["symbol"])
             if sym:
@@ -1065,7 +1105,7 @@ async def scan(engine, cid: int, name: str, days: int, progress=lambda text: Non
     # 5) verifica dell'ora del broker sui prezzi reali
     def rates_for(sym):
         return bars_by_sym.get(sym, [])
-    shift = calibrate_offset(msgs, s, engine.resolve_symbol, rates_for)
+    shift = calibrate_offset(msgs, s, engine.resolve_symbol, rates_for, parsed)
     note = ""
     if shift:
         for mm in msgs:
@@ -1074,7 +1114,8 @@ async def scan(engine, cid: int, name: str, days: int, progress=lambda text: Non
 
     # 6) simulazione
     progress("Calcolo i risultati…")
-    signals, rmsgs, stats, equity = analyze(msgs, s, engine.resolve_symbol, rates_for, spreads, points, specs)
+    signals, rmsgs, stats, equity = analyze(msgs, s, engine.resolve_symbol, rates_for, spreads, points, specs,
+                                            parsed=parsed)
     acc = (engine.state or {}).get("account") or {}
     currency = acc.get("currency") or "USD"
     usd_to_acc = 1.0 if currency == "USD" else None

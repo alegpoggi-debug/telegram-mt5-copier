@@ -1,7 +1,10 @@
-3.36
-Dopo «Aggiorna ora» l'app si riapre di nuovo da sola: aspetta che la versione vecchia sia chiusa davvero e poi si
-riapre (prima, se l'assistente di Telegram era in ascolto, la chiusura durava di più e l'app restava chiusa).
-L'app ora si chiude subito, senza aspettare l'assistente di Telegram.
-L'icona dell'app (Dock, Launchpad, Applicazioni) si aggiorna da sola con gli aggiornamenti, senza reinstallare:
-al primo avvio di questa versione il Dock si ridisegna un attimo con l'icona nuova.
-Nota: solo per QUESTO aggiornamento, se l'app non si riapre, aprila tu una volta. Dai prossimi si riapre da sola.
+3.37
+Nuovo design: marmo nero con venature d'oro (stesse pagine, stessi pulsanti). Anche l'icona è nuova: candele d'oro su
+marmo nero; si aggiorna da sola nel Dock e nel Launchpad (il Dock si ridisegna un attimo).
+🧩 Canali insieme: nel Radar «Quali canali insieme?» trova i gruppi di canali che, copiati insieme, avrebbero guadagnato
+di più rispetto ai cali. Anche su Telegram: «quali canali funzionano meglio insieme?».
+Radar molto più veloce con risultati identici (la verifica dell'ora passa da ~30 secondi a meno di 1). La pagina del
+Radar con tanti segnali non si blocca più e si apre in metà tempo.
+Corretto: con «Ripartizione del lotto» a 0% su qualche TP (es. «100») non manda più ordini da 0 lotti (rifiutati).
+Lotto «intelligente» provato sui dati veri contro la % del conto: nessun metodo era davvero migliore, quindi non è stato
+aggiunto (la % del conto resta la scelta migliore).

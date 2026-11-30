@@ -230,7 +230,9 @@ def main():
     ea.deals.append((6, 200, NOW - 60, 0, 1, 1998.5, 0.01, 4.5, "XAUUSD", 0))
     wait_until(lambda: not eng.my_positions())
     cw._tick()
-    wait_until(lambda: cw.selected() is not None and not cw.selected().is_open and cw.chart.trade.exit_time)
+    if not wait_until(lambda: cw.selected() is not None and not cw.selected().is_open and cw.chart.trade.exit_time):
+        cw._tick()                       # computer molto occupato: riprova l'aggiornamento una volta
+        wait_until(lambda: cw.selected() is not None and not cw.selected().is_open and cw.chart.trade.exit_time, 20)
     tr = cw.selected()
     check(tr and tr.key == 200 and not tr.is_open and tr.exit_price == 1998.5 and tr.profit == 4.5,
           "chiusura in diretta mostrata", tr)

@@ -1,4 +1,5 @@
-"""Texture di marmo bianco (tipo Carrara) con venature grigie e d'oro."""
+"""Texture di marmo nero (tipo Nero Marquina) con venature d'oro e qualche venatura chiara sottile.
+(python3 tools/make_marble.py 7 app/marble.jpg)"""
 import sys
 import numpy as np
 from PIL import Image, ImageFilter
@@ -33,15 +34,16 @@ grey = (0.70 * veins(0.6, 1.7, 0.75, 22) * fade(500) + 0.45 * veins(0.45, 3.1, 0
 grey = np.clip(grey, 0, 1)
 gold = np.clip(1.3 * veins(0.58, 1.2, 0.8, 90, 0.15) * fade(600) + 0.9 * veins(0.4, 2.3, 0.6, 150, 0.55) * fade(420) + 0.6 * veins(0.75, 3.4, 0.5, 220, 0.9) * fade(380), 0, 1)
 cloud = fbm([500, 250, 120])
-base = np.array([250, 248, 244], np.float32)
-img = base[None, None, :] - (cloud[..., None] - 0.5) * np.array([10, 10, 12], np.float32)
-img = img * (1 - grey[..., None] * 0.38) + np.array([140, 140, 142], np.float32) * grey[..., None] * 0.38
+base = np.array([17, 16, 15], np.float32)                  # nero caldo, quasi lucido
+img = base[None, None, :] + (cloud[..., None] - 0.5) * np.array([22, 20, 17], np.float32)
+light = np.array([118, 112, 104], np.float32)              # venature chiare, molto leggere
+img = img * (1 - grey[..., None] * 0.30) + light * grey[..., None] * 0.30
 from PIL import Image as _I
-halo = np.asarray(_I.fromarray((gold * 255).astype(np.uint8)).filter(ImageFilter.GaussianBlur(6)), np.float32) / 255
-img = img * (1 - halo[..., None] * 0.35) + np.array([226, 196, 120], np.float32) * halo[..., None] * 0.35
-sheen = 0.75 + 0.5 * fbm([200, 100])           # oro con riflessi: più chiaro e più scuro lungo la vena
-gcol = np.stack([196 * sheen, 152 * sheen, 64 * sheen], -1).clip(0, 255)
-img = img * (1 - gold[..., None] * 0.9) + gcol * gold[..., None] * 0.9
+halo = np.asarray(_I.fromarray((gold * 255).astype(np.uint8)).filter(ImageFilter.GaussianBlur(7)), np.float32) / 255
+img = img * (1 - halo[..., None] * 0.30) + np.array([150, 112, 40], np.float32) * halo[..., None] * 0.30
+sheen = 0.70 + 0.55 * fbm([200, 100])          # oro con riflessi: più chiaro e più scuro lungo la vena
+gcol = np.stack([214 * sheen, 168 * sheen, 74 * sheen], -1).clip(0, 255)
+img = img * (1 - gold[..., None] * 0.85) + gcol * gold[..., None] * 0.85
 out = Image.fromarray(np.clip(img, 0, 255).astype(np.uint8)).filter(ImageFilter.GaussianBlur(0.6))
 out.save(sys.argv[2] if len(sys.argv) > 2 else "marble.jpg", quality=88, optimize=True)
 print("ok")

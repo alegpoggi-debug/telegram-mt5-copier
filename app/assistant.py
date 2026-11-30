@@ -59,6 +59,7 @@ HELP = ("Scrivimi come scriveresti a una persona, anche con errori o abbreviazio
         "💰 <b>Conto e mercato</b>: «quanto ho sul conto?», «prezzo dell'oro», «il mercato è aperto?»\n"
         "📡 <b>Radar</b>: «cosa dice il radar?», «quanto potrebbe guadagnare Segnali Pro?», «analizza Segnali Pro col "
         "radar», «impostazioni consigliate»\n"
+        "🧩 <b>Canali insieme</b>: «quali canali funzionano meglio insieme?»\n"
         "⚡ <b>Migliora</b>: «migliora le impostazioni di Segnali Pro»: lo guardo col Radar, cerco le impostazioni "
         "migliori e, se vuoi, le applico (anche per un canale nuovo)\n"
         "📖 <b>Spiegazioni</b>: «cos'è lo spread?», «cosa vuol dire pareggio?», «come funziona il Radar?»\n"
@@ -443,6 +444,8 @@ class Assistant:
         chans = find_channels(text, names)
         if chans and intent in ("report", "channels", "unknown") and not mentions_period(text):
             intent = "channel_info"                       # «come va Segnali Pro?»
+        if len(chans) >= 2 and intent in ("channel_info", "radar", "compare") and _has(clean(text), r"\binsieme\b"):
+            intent = "combo"                              # «Segnali Pro e Oro VIP insieme come vanno?»
         same = intent == ctx.get("intent")
         self.ctx = {"intent": intent, "time": time.time(),
                     "ptext": period_words(text) if mentions_period(text) else (ctx.get("ptext", "") if same else ""),
@@ -1771,6 +1774,69 @@ class Assistant:
         lines.append(f"❓ Vuoi che applichi una di queste al canale? <i>(puoi anche rispondere «sì» per {first} "
                      "o «no»)</i>")
         await self.say("\n".join(lines), {"inline_keyboard": rows})
+
+    async def do_combo(self, text):
+        """Quali canali del Radar, copiati insieme, avrebbero funzionato meglio (dalle analisi già salvate)."""
+        from . import combo as C, radar as R
+        from .combo_ui import reports_for
+        prefs = R.prefs()
+        lot = float(prefs.get("lot", self.engine.settings["fixed_lot"]))
+        comm = float(prefs.get("commission", 0.0))
+        reps = reports_for(self.engine)
+        named = find_channels(text, [r.channel for r in reps])
+        res = await asyncio.to_thread(C.analyze, reps, lot, comm)
+        if res.get("error"):
+            missing = [c.get("name") for c in self.engine.settings.get().get("radar_channels", [])
+                       if R.load_report(int(c["id"])) is None]
+            extra = (f"\nNon ancora analizzati: {html.escape(', '.join(missing))} (scrivimi «analizza» e il nome)."
+                     if missing else "")
+            await self.say(f"🧩 {html.escape(res['error'])}{extra}")
+            return
+        ccy, in_money = res["currency"], res["money"]
+
+        def val(v):
+            return money(v, ccy) if in_money else f"{v:+.0f} punti".replace(".", ",")
+        a = dt.datetime.fromtimestamp(res["start"], dt.timezone.utc).strftime("%d/%m")
+        b = dt.datetime.fromtimestamp(res["end"], dt.timezone.utc).strftime("%d/%m/%Y")
+        lines = [f"🧩 <b>Canali insieme</b> · dal {a} al {b} · {len(res['channels'])} canali, "
+                 f"{len(res['combos'])} gruppi provati" + (f" · {num(lot)} lotti" if in_money else "")]
+        best = res["best_single"]
+
+        def row(r):
+            return (f"{val(r['total'])} (circa {val(r['per_month'])} al mese) · calo massimo {val(-r['dd'])} · "
+                    f"mesi in guadagno {r['pos_months']}/{r['n_months']}")
+        if len(named) >= 2:
+            want = sorted(named)
+            r = next((x for x in res["combos"] if sorted(x["names"]) == want), None)
+            if r is None:
+                await self.say("🧩 Non trovo un'analisi del Radar recente per tutti questi canali.")
+                return
+            lines.append(f"\n<b>{html.escape(' + '.join(r['names']))}</b>: {row(r)}")
+            for c in res["channels"]:
+                if c["names"][0] in named:
+                    lines.append(f"• {html.escape(c['names'][0])} da solo: {row(c)}")
+            rank = res["combos"].index(r) + 1
+            lines.append(f"\nTra tutti i gruppi è al {rank}° posto (guadagno rispetto al calo massimo).")
+        else:
+            titles = (("insieme", "★ Lavorano meglio insieme"), ("guadagno", "💰 Più guadagno"),
+                      ("tranquilla", "😌 Più tranquilla"))
+            picks = res.get("picks") or {}
+            if not picks:
+                lines.append("\nNessun gruppo di canali guadagna in entrambe le metà del periodo: meglio non copiarli "
+                             f"insieme. Da solo il migliore è <b>{html.escape(best['names'][0])}</b>.")
+            for key, title in titles:
+                r = picks.get(key)
+                if r:
+                    lines.append(f"\n<b>{title}</b>: {html.escape(' + '.join(r['names']))}\n{row(r)}")
+            lines.append(f"\nDa solo il migliore è {html.escape(best['names'][0])}: {row(best)}")
+            why = C.explain(res)
+            if why:
+                lines.append("👉 " + "; ".join(why) + ".")
+        if res.get("short"):
+            lines.append("ℹ️ Non considerati (analisi su un periodo più corto): " + html.escape(", ".join(res["short"])))
+        lines.append("<i>Stime sul passato con le impostazioni di ogni canale. Per copiarli: nell'app accendi «Copia» "
+                     "accanto ai canali.</i>")
+        await self.say("\n".join(lines))
 
     # ------------------------------------------------------------ analisi e miglioramento fatti da qui
     async def _telegram_channel(self, text):

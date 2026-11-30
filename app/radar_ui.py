@@ -306,6 +306,10 @@ class RadarPanel(QWidget):
                                   "quelle di ogni canale. Non apre nessuna operazione.", "muted", wrap=True))
         left.addSpacing(6)
         left.addWidget(self.nav, 1)
+        self.btn_combo = gui._btn("🧩 Quali canali insieme?", lambda: self.open_combos())
+        self.btn_combo.setToolTip("Cerca i gruppi di canali che, copiati insieme, avrebbero guadagnato di più rispetto "
+                                  "ai cali (usa le analisi del Radar già fatte)")
+        left.addWidget(self.btn_combo)
         est, el = gui._card(margins=12, spacing=8)
         el.addWidget(gui._label("STIMA IN DENARO", "section"))
         self.sp_lot = QDoubleSpinBox()
@@ -510,7 +514,9 @@ class RadarPanel(QWidget):
         self.detail.show()
         self.empty.hide()
         idx = next((i for i in range(self.nav.count()) if self.nav.item(i).data(Qt.UserRole) == cur), 0)
+        self.nav.blockSignals(True)          # una sola volta: prima il canale veniva mostrato due volte
         self.nav.setCurrentRow(idx)
+        self.nav.blockSignals(False)
         self.show_saved()
 
     def channel_gain_text(self, row):
@@ -590,6 +596,18 @@ class RadarPanel(QWidget):
     def back_to_radar(self):
         """← Torna al Radar (un calcolo in corso continua: ripremendo il pulsante si ritrova)."""
         self.pages.setCurrentWidget(self.main_page)
+
+    def open_combos(self):
+        """🧩 Quali canali lavorano meglio insieme (dalle analisi del Radar già salvate)."""
+        from .combo_ui import ComboView
+        v = getattr(self, "combo_view", None)
+        if v is not None:
+            self.pages.removeWidget(v)
+            v.deleteLater()
+        v = ComboView(self.engine, self.lot(), self.commission(), on_back=self.back_to_radar)
+        self.combo_view = v
+        self.pages.addWidget(v)
+        self.pages.setCurrentWidget(v)
 
     def _after_apply(self):
         self.back_to_radar()
@@ -682,6 +700,11 @@ class RadarPanel(QWidget):
 
         # tabella dei segnali
         sigs = sorted(rep.signals, key=lambda s: -s.t)
+        # riempita «a schermo spento»: altrimenti con la tabella visibile ricalcola le colonne a ogni casella
+        # (con un anno di segnali non finiva più); le larghezze si calcolano una volta sola alla fine
+        hdr = self.t_sig.horizontalHeader()
+        self.t_sig.setUpdatesEnabled(False)
+        hdr.setSectionResizeMode(QHeaderView.Interactive)
         self.t_sig.setRowCount(len(sigs))
         for r, s in enumerate(sigs):
             entry = s.entry_p if s.entry_p is not None else s.entry
@@ -701,6 +724,9 @@ class RadarPanel(QWidget):
                     it.setData(Qt.UserRole, s.msg_id)
                     it.setToolTip(s.text)
                 self.t_sig.setItem(r, c, it)
+        hdr.setSectionResizeMode(QHeaderView.ResizeToContents)
+        hdr.setStretchLastSection(True)
+        self.t_sig.setUpdatesEnabled(True)
         self._fill_feed()
 
     def _clear_feed(self):

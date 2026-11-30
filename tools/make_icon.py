@@ -1,5 +1,5 @@
-"""Genera l'icona dell'app (app/icon.png e AppIcon.icns): candele giapponesi nere su fondo bianco perla,
-con cornice sottile. Stile essenziale e lucido."""
+"""Genera l'icona dell'app (app/icon.png e AppIcon.icns): candele giapponesi d'oro su marmo nero con venature
+d'oro (lo stesso marmo dell'app), con cornice sottile d'oro. Stile essenziale e lucido."""
 import sys
 from pathlib import Path
 
@@ -10,8 +10,9 @@ K = 3                       # disegno al triplo e poi riduco: bordi morbidi
 W = S * K
 out_dir = Path(sys.argv[1]) if len(sys.argv) > 1 else Path(".")
 
-# nero lucido (fermate della sfumatura metallica, in diagonale)
-ONYX = [(4, 4, 6), (30, 30, 34), (64, 64, 70), (22, 22, 26), (2, 2, 4)]
+# oro lucido (fermate della sfumatura metallica, in diagonale)
+ONYX = [(150, 108, 38), (214, 174, 92), (246, 222, 160), (196, 150, 66), (128, 90, 30)]
+MARBLE = Path(__file__).resolve().parent.parent / "app" / "marble.jpg"
 # candele: (x, corpo alto, corpo basso, stoppino alto, stoppino basso); la seconda è vuota
 CANDLES = [(290, 590, 720, 540, 780), (437, 480, 640, 420, 690), (584, 540, 620, 490, 670), (731, 290, 520, 230, 580)]
 HOLLOW = (1,)
@@ -40,14 +41,15 @@ def mask_of(draw):
 
 
 def make():
-    # fondo: quadrato arrotondato bianco perla, leggera sfumatura verticale
+    # fondo: quadrato arrotondato di marmo nero con venature d'oro (un pezzo del marmo dell'app)
     shape = mask_of(lambda d: d.rounded_rectangle([52 * K, 52 * K, W - 52 * K, W - 52 * K], radius=220 * K, fill=255))
-    g = Image.new("RGBA", (W, W))
-    gd = ImageDraw.Draw(g)
-    top, bottom = (255, 255, 255), (226, 226, 230)
-    for y in range(W):
-        t = y / (W - 1)
-        gd.line([(0, y), (W, y)], fill=tuple(int(top[k] + (bottom[k] - top[k]) * t) for k in range(3)) + (255,))
+    src = Image.open(MARBLE).convert("RGB")
+    side = min(src.size) * 3 // 4
+    x0, y0 = int(src.size[0] * 0.04), int(src.size[1] * 0.06)
+    g = src.crop((x0, y0, x0 + side, y0 + side)).resize((W, W), Image.LANCZOS).convert("RGBA")
+    dark = Image.new("RGBA", (W, W), (0, 0, 0, 0))     # centro un po' più scuro: le candele risaltano
+    ImageDraw.Draw(dark).ellipse([180 * K, 160 * K, W - 180 * K, W - 160 * K], fill=(0, 0, 0, 110))
+    g.alpha_composite(dark.filter(ImageFilter.GaussianBlur(120 * K)))
     img = Image.new("RGBA", (W, W), (0, 0, 0, 0))
     img.paste(g, (0, 0), shape)
     onyx = metal(ONYX)
@@ -67,13 +69,13 @@ def make():
                 d.rounded_rectangle(box, radius=8 * K, fill=255)
     m = mask_of(candles)
     shadow = Image.new("RGBA", (W, W), (0, 0, 0, 0))
-    shadow.putalpha(m.filter(ImageFilter.GaussianBlur(18 * K)).point(lambda v: int(v * 0.6)))
+    shadow.putalpha(m.filter(ImageFilter.GaussianBlur(18 * K)).point(lambda v: int(v * 0.85)))
     img.alpha_composite(shadow, (0, 14 * K))
     img.paste(onyx, (0, 0), m)
 
     # riflesso lucido in alto
     gloss = Image.new("RGBA", (W, W), (0, 0, 0, 0))
-    ImageDraw.Draw(gloss).ellipse([-300 * K, -700 * K, 1324 * K, 430 * K], fill=(255, 255, 255, 50))
+    ImageDraw.Draw(gloss).ellipse([-300 * K, -700 * K, 1324 * K, 430 * K], fill=(255, 255, 255, 26))
     gloss = gloss.filter(ImageFilter.GaussianBlur(30 * K))
     img.alpha_composite(Image.composite(gloss, Image.new("RGBA", (W, W), (0, 0, 0, 0)), shape))
     return img.resize((S, S), Image.LANCZOS)

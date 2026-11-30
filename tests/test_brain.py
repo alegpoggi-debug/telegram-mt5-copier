@@ -161,6 +161,12 @@ def main():
                    "fammi vedere le impostazioni", "mostrami le impostazioni di forex pro", "puoi migliorare il mio umore",
                    "vorrei migliorare", "migliora il mio trading", "quanto potrei guadagnare il mese prossimo",
                    "dimmi le impostazioni di forex pro"]
+    want["combo"] = ["quali canali funzionano meglio insieme", "che canali posso combinare",
+                     "migliore combinazione di canali", "quali canali copiare insieme",
+                     "trova i canali che lavorano meglio insieme", "mettere insieme i canali conviene?",
+                     "gruppo di canali migliore"]
+    want["channels_rank"] = ["quale canale va meglio"]
+    want["optimizer"] += ["combinazioni consigliate", "quante combinazioni ha provato"]
     wrong = [(w, brain.route(q, ch), q) for w, qs in want.items() for q in qs if brain.route(q, ch) != w]
     wrong += [("non improve", "improve", q) for q in not_improve if brain.route(q, ch) == "improve"]
     check(not wrong, "«migliora le impostazioni di …», «quanto potrebbe guadagnare …» e le domande simili", wrong)

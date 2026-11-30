@@ -632,6 +632,8 @@ class Engine:
         cap = min(s["max_lot_per_trade"], room / n if not s["dry_run"] else s["max_lot_per_trade"])
         orders = []
         for tp, w in zip(tps, weights):
+            if w <= 0:
+                continue        # ripartizione con 0% su questo TP (es. «100»): nessun ordine da 0 lotti (verrebbe rifiutato)
             vol, risk = 0.0, 0.0
             if s["lot_mode"] == "fixed":
                 vol = s["fixed_lot"] * w if split_mode else s["fixed_lot"]

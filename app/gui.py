@@ -21,17 +21,17 @@ from .bridge import find_common_files_dir
 from .mt5_install import install_ea
 from .settings import CHANNEL_KEYS
 
-# ----------------------------------------------------------------------------- palette (marmo bianco e oro)
-BG, SURFACE, SURFACE2, BORDER = "#f6f3ee", "#fffdf9", "#f5eee0", "#e4d6ba"
-TEXT, MUTED, FAINT = "#221d16", "#7c7262", "#a99c86"
-GREEN, RED, AMBER, BLUE = "#1f8f4e", "#c23b31", "#b07a12", "#2c64b4"
-GOLD, GOLD_HI, GOLD_DK = "#b8903f", "#ecd28e", "#8c6a24"
-CARD = "rgba(255, 253, 249, 222)"           # carte leggermente trasparenti: sotto si intravede il marmo
-GOLD_LINE = "rgba(184, 144, 63, 120)"
+# ----------------------------------------------------------------------------- palette (marmo nero e oro)
+BG, SURFACE, SURFACE2, BORDER = "#0f0e0c", "#1b1915", "#262119", "#3d3426"
+TEXT, MUTED, FAINT = "#f2ebdf", "#b3a68f", "#7d7262"
+GREEN, RED, AMBER, BLUE = "#45c27f", "#e8695e", "#e3ac3e", "#6aa6f0"
+GOLD, GOLD_HI, GOLD_DK = "#c9a24f", "#f0d79a", "#dcb867"   # GOLD_DK: l'oro delle scritte (chiaro sul nero)
+CARD = "rgba(22, 20, 17, 220)"              # carte leggermente trasparenti: sotto si intravede il marmo
+GOLD_LINE = "rgba(201, 162, 79, 115)"
 GOLD_GRAD = f"qlineargradient(x1:0, y1:0, x2:1, y2:1, stop:0 #c9a14e, stop:0.45 {GOLD_HI}, stop:1 #a87c2c)"
 SERIF = '"Didot", "Bodoni 72", "Playfair Display", "Georgia", serif'
 
-LOG_COLORS = {"msg": "#6b6356", "ai": BLUE, "trade": GOLD_DK, "ok": GREEN, "warn": AMBER, "error": RED, "info": MUTED}
+LOG_COLORS = {"msg": "#c9bda8", "ai": BLUE, "trade": GOLD_DK, "ok": GREEN, "warn": AMBER, "error": RED, "info": MUTED}
 
 STYLE = f"""
 * {{ font-size: 13px; }}
@@ -58,12 +58,12 @@ QPushButton:hover {{ border-color: {GOLD}; }}
 QPushButton#primary {{ background: {GOLD_GRAD}; border: 1px solid #a37a2a; color: #2a1d05; font-weight: 700; }}
 QPushButton#primary:hover {{ border-color: {GOLD_DK}; background: qlineargradient(x1:0, y1:0, x2:1, y2:1,
   stop:0 #d4ad58, stop:0.45 #f4dea0, stop:1 #b68934); }}
-QPushButton#danger {{ color: {RED}; border-color: #e6c3bd; }}
-QPushButton#danger:hover {{ background: #fbeceb; }}
+QPushButton#danger {{ color: {RED}; border-color: #6e3a33; }}
+QPushButton#danger:hover {{ background: #3a1e1a; }}
 QPushButton#ghost {{ background: transparent; border: none; color: {MUTED}; padding: 6px 8px; }}
 QPushButton#ghost:hover {{ color: {GOLD_DK}; }}
-QTableWidget {{ background: transparent; border: none; gridline-color: transparent; selection-background-color: #f1e5c9;
-  selection-color: {TEXT}; alternate-background-color: rgba(245, 238, 224, 150); }}
+QTableWidget {{ background: transparent; border: none; gridline-color: transparent; selection-background-color: #3b3120;
+  selection-color: {TEXT}; alternate-background-color: rgba(38, 33, 25, 150); }}
 QFrame#tile {{ background: {CARD}; border: 1px solid {GOLD_LINE}; border-top: 2px solid {GOLD}; border-radius: 14px; }}
 QLabel#tileValue {{ font-family: {SERIF}; font-size: 24px; font-weight: 700; color: {TEXT}; }}
 QLabel#logo {{ background: {GOLD_GRAD}; color: #2a1d05; border-radius: 8px; font-size: 15px; font-weight: 800; }}
@@ -77,7 +77,7 @@ QListWidget#nav::item:selected {{ background: {CARD}; color: {GOLD_DK}; border: 
 QScrollArea {{ border: none; background: transparent; }}
 QScrollArea > QWidget > QWidget {{ background: transparent; }}
 QScrollBar:vertical {{ background: transparent; width: 8px; }}
-QScrollBar::handle:vertical {{ background: #d8c7a2; border-radius: 4px; min-height: 30px; }}
+QScrollBar::handle:vertical {{ background: #5c4c32; border-radius: 4px; min-height: 30px; }}
 QScrollBar::add-line, QScrollBar::sub-line {{ height: 0; }}
 QSplitter::handle {{ background: transparent; width: 12px; }}
 QToolTip {{ background: {SURFACE}; color: {TEXT}; border: 1px solid {GOLD_LINE}; }}
@@ -481,7 +481,7 @@ class MainWindow(QMainWindow):
                 if c == 2:
                     buy = p["side"].startswith("buy")
                     item.setForeground(QColor(GREEN if buy else RED))
-                    item.setBackground(QColor("#e9f4ec" if buy else "#fbeceb"))
+                    item.setBackground(QColor("#173322" if buy else "#3a1e1a"))
                     item.setTextAlignment(Qt.AlignCenter)
                     f = item.font()
                     f.setBold(True)
