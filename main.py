@@ -68,8 +68,40 @@ def main():
     win = MainWindow(ui, engine)
     win.show()
     engine.start()
-    return app.exec()
+    refresh_icon_later()
+    rc = app.exec()
+    try:
+        if engine.tg is not None:
+            engine.call(engine.tg.disconnect(), timeout=3)
+    except Exception:
+        pass
+    return rc
+
+
+def refresh_icon_later():
+    """Icona nuova nel Dock e nel Launchpad dopo un aggiornamento (in sottofondo, solo se è cambiata)."""
+    import threading
+
+    def work():
+        try:
+            from app import mac_icon
+            logging.getLogger("icona").info(mac_icon.refresh())
+        except Exception:      # noqa: BLE001 - l'icona non deve mai disturbare il programma
+            logging.getLogger("icona").exception("icona")
+    threading.Thread(target=work, daemon=True).start()
+
+
+def quit_now(rc: int):
+    """Chiusura immediata: senza aspettare l'assistente di Telegram, che resta in ascolto fino a 25 secondi
+    (così dopo un aggiornamento l'app si riapre subito). Impostazioni e dati sono già salvati a ogni modifica."""
+    import atexit
+    try:
+        atexit._run_exitfuncs()        # registro e processi di «Migliora impostazioni»
+        sys.stdout.flush()
+        sys.stderr.flush()
+    finally:
+        os._exit(rc)
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    quit_now(main() or 0)

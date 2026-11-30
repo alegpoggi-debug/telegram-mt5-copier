@@ -122,10 +122,20 @@ def apply() -> str:
     return version
 
 
+def restart_command(pid: int, bundle: str | None, python: str, main_py: str, darwin: bool) -> str:
+    """Comando che aspetta la chiusura VERA di questa copia dell'app e poi la riapre.
+    (Se si riapre mentre la vecchia si sta ancora chiudendo, il Mac non apre niente e l'app resta chiusa.)"""
+    wait = (f"i=0; while kill -0 {pid} 2>/dev/null && [ $i -lt 120 ]; do sleep 0.5; i=$((i+1)); done; "
+            f"kill -9 {pid} 2>/dev/null; sleep 1; ")
+    if darwin and bundle:
+        return wait + f'/usr/bin/open "{bundle}"'
+    return wait + f'"{python}" "{main_py}"'
+
+
 def restart():
-    """Riapre l'app dopo qualche secondo (il chiamante deve poi chiudere la finestra)."""
+    """Riapre l'app appena questa si è chiusa (il chiamante deve poi chiudere la finestra)."""
     bundle = os.environ.get("TGMT5_APP")
-    if sys.platform == "darwin" and bundle:
-        subprocess.Popen(["/bin/sh", "-c", f'sleep 2; /usr/bin/open "{bundle}"'], start_new_session=True)
-    else:
-        subprocess.Popen([sys.executable, str(support_dir() / "code" / "main.py")], start_new_session=True)
+    cmd = restart_command(os.getpid(), bundle, sys.executable, str(support_dir() / "code" / "main.py"),
+                          sys.platform == "darwin")
+    subprocess.Popen(["/bin/sh", "-c", cmd], start_new_session=True, stdin=subprocess.DEVNULL,
+                     stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)

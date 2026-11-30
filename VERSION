@@ -1,8 +1,7 @@
-3.35
-⚡ Analizza e migliora in un clic: accanto a ogni canale (Impostazioni → Telegram) e nel Radar c'è il pulsante ⚡.
-Mette il canale nel Radar, lo analizza (almeno 6 mesi) e subito dopo fa «Migliora impostazioni». Scegli tu se applicare.
-Anche da Telegram: «migliora le impostazioni di Segnali Pro» (anche per un canale non ancora aggiunto nell'app),
-«analizza Segnali Pro col radar», «quanto potrebbe guadagnare Segnali Pro?». Alla fine l'assistente mostra le proposte
-con un pulsante per applicarle (o «sì» / «no»): nessuna impostazione cambia senza la tua conferma.
-«Migliora impostazioni» è circa 9 volte più veloce, con risultati identici. Scelta più severa: una proposta deve andare
-almeno come le tue impostazioni anche nei mesi più recenti. Nelle prove sui dati veri: mai peggio, a volte molto meglio.
+3.36
+Dopo «Aggiorna ora» l'app si riapre di nuovo da sola: aspetta che la versione vecchia sia chiusa davvero e poi si
+riapre (prima, se l'assistente di Telegram era in ascolto, la chiusura durava di più e l'app restava chiusa).
+L'app ora si chiude subito, senza aspettare l'assistente di Telegram.
+L'icona dell'app (Dock, Launchpad, Applicazioni) si aggiorna da sola con gli aggiornamenti, senza reinstallare:
+al primo avvio di questa versione il Dock si ridisegna un attimo con l'icona nuova.
+Nota: solo per QUESTO aggiornamento, se l'app non si riapre, aprila tu una volta. Dai prossimi si riapre da sola.
