@@ -1,12 +1,5 @@
-3.38
-Nuove istruzioni del canale (Impostazioni → Trading → «Messaggi del canale», anche per singolo canale nel ⚙):
-• «sposta lo SL a …» (anche solo «SL: 4990» o «Stop level updated to …»);
-• «sposta il TP a …» (anche «TP2 a 3690»);
-• «aggiungi un'entrata a …»: una posizione in più sul segnale aperto, stesso SL e TP (di base spenta: accendila tu).
-Controlli di sicurezza: SL e TP solo dalla parte giusta del prezzo e mai lontanissimi (errori di battitura); entrate in
-più mai oltre lo Stop Loss, mai nella direzione opposta, al massimo il numero che scegli per segnale.
-Nuova protezione dai messaggi che non sono istruzioni: commenti e racconti («ho aggiunto un'entrata a 3633 e ho fatto…»,
-«I closed…»), domande, riepiloghi dei risultati e pubblicità non diventano mai segnali né comandi. «BE» e «CLOSE» da
-soli valgono solo come comando («SL to BE», «Close all»). Provata su ~10.000 messaggi veri: tolti 249 falsi segnali,
-116 falsi «pareggio» e 12 falsi «chiudi tutto», nessun segnale vero perso.
-Il Radar simula anche le nuove istruzioni, come la copia vera: premi «Aggiorna» per rifare le analisi.
+3.39
+Entrata in più («aggiungi un'entrata a …»): l'ordine resta valido solo finché il segnale di partenza è aperto.
+Quando il segnale si chiude (TP, SL o «chiudete» del canale) l'ordine dell'entrata in più viene cancellato subito,
+così non si apre più tardi un'operazione «a sorpresa» su un segnale finito. Le 4 ore (o la scadenza degli ordini
+pendenti che hai scelto) restano solo come limite massimo. Anche il Radar lo simula allo stesso modo.

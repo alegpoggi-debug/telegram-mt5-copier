@@ -1583,8 +1583,8 @@ class SettingsDialog(QDialog):
                   "lo sposta, con gli stessi controlli dello SL.", self.sw_move_tp)
         self.sw_add_entry = Switch(s["follow_add_entry"])
         self._row(l7, "Segui «aggiungi un'entrata a …»", "Apre una posizione in più sul segnale ancora aperto, allo "
-                  "stesso SL e TP, al prezzo indicato (subito se il prezzo è lì, altrimenti con un ordine pendente "
-                  "che scade). Mai oltre lo Stop Loss, mai nella direzione opposta.", self.sw_add_entry)
+                  "stesso SL e TP, al prezzo indicato (subito se il prezzo è lì, altrimenti con un ordine che resta valido "
+                  "solo finché il segnale è aperto). Mai oltre lo Stop Loss, mai nella direzione opposta.", self.sw_add_entry)
         self.sp_add_max = QSpinBox()
         self.sp_add_max.setRange(1, 10)
         self.sp_add_max.setValue(s["add_entry_max"])

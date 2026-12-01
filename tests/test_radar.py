@@ -491,6 +491,12 @@ def main():
                   S(follow_add_entry=True), b2)
     check([x.status for x in sig if x.parent] == ["ignorato: il segnale di partenza non era aperto"],
           "segnale già chiuso: nessuna entrata in più")
+    # segnale di partenza chiuso prima che il prezzo arrivi all'entrata in più: l'ordine si cancella
+    b3 = bars_from(flat + ramp(2000, 2007, 15) + [2007] * 30 + ramp(2007, 1995, 60) + [1995] * 30)
+    sig, *_ = run([(T0, "BUY GOLD 2000 SL 1990 TP 2006", None), (T0 + 120, "Aggiungete un'entrata a 1997", None)],
+                  S(follow_add_entry=True), b3)
+    check(sig[0].status == "vinto" and [x.status for x in sig if x.parent] == ["ordine mai eseguito"],
+          "segnale chiuso al TP: l'entrata in più non si apre più tardi «a sorpresa»", [(x.status, x.parent) for x in sig])
     # ---- protezione: i riepiloghi dei risultati non diventano segnali
     sig, *_ = run([(T0, "Today's results\nXAUUSD BUY: +150 pips\nXAUUSD SELL: +80 pips", None)], S(), b)
     check(not sig, "riepilogo dei risultati: nessun segnale nel Radar")

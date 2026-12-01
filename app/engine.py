@@ -486,8 +486,12 @@ class Engine:
         if q:
             ref = q[1] if side == "buy" else q[0]
         else:
-            ref = next((it.get("price_current") for _k, it in targets if it.get("price_current")), None)
-        if ref and abs(price - ref) / ref > 0.05:
+            info = ((self.state or {}).get("symbols") or {}).get(sym) or {}
+            ref = (info.get("ask") if side == "buy" else info.get("bid")) or \
+                next((it.get("price_current") for _k, it in targets if it.get("price_current")), None)
+        if not ref:
+            return ["prezzo attuale non disponibile: entrata in più non aggiunta"]
+        if abs(price - ref) / ref > 0.05:
             return [f"entrata {price:g} troppo lontana dal prezzo attuale {ref:g} (errore di battitura?): non aggiunta"]
         otype = "market"
         if ref:
@@ -502,7 +506,13 @@ class Engine:
         s2 = dict(s, order_type_mode="as_signal", pending_expiry_min=s["pending_expiry_min"] or 240)
         sig["adds"] = done + 1
         self.db.save()
-        return [f"entrata in più sul segnale #{key} ({otype} a {price:g})"] + await self.open_signal(r2, s2, key)
+        before = set(sig.get("tickets") or [])
+        out = await self.open_signal(r2, s2, key)
+        sig = self.db.get(key) or sig
+        # ordini delle entrate in più: si cancellano da soli quando il segnale di partenza si chiude
+        sig["add_tickets"] = list(sig.get("add_tickets") or []) + [t for t in (sig.get("tickets") or []) if t not in before]
+        self.db.save()
+        return [f"entrata in più sul segnale #{key} ({otype} a {price:g}, valida finché il segnale è aperto)"] + out
 
     def _duplicate(self, fp, s, edited) -> str | None:
         """Se lo stesso messaggio è già arrivato da poco, ritorna il motivo per ignorarlo."""
@@ -968,7 +978,32 @@ class Engine:
         sig = self.db.get(k) if k else None
         return self.settings_for(sig["chat_id"]) if sig else self.settings.get()
 
+    async def _cancel_orphan_adds(self):
+        """Ordini pendenti delle entrate in più il cui segnale di partenza si è chiuso (TP, SL, «chiudete»):
+        si cancellano subito, così non si aprono operazioni «a sorpresa» su un segnale finito."""
+        orders = self.my_orders()
+        if not orders:
+            return
+        positions = self.my_positions()
+        for o in orders:
+            k = self.db.key_for(o["ticket"], o["comment"])
+            sig = self.db.get(k) if k else None
+            adds = set((sig or {}).get("add_tickets") or [])
+            if not sig or o["ticket"] not in adds:
+                continue
+            alive = [p for p in positions if self.db.key_for(p["ticket"], p["comment"]) == k]
+            alive += [x for x in orders if x["ticket"] not in adds and self.db.key_for(x["ticket"], x["comment"]) == k]
+            if alive:
+                continue
+            self.ui.on_log(f"Segnale #{k} chiuso: cancello l'ordine dell'entrata in più #{o['ticket']}", "ok")
+            for x in await self.cancel([o["ticket"]]):
+                self.ui.on_log(f"  → {x}", "trade")
+
     async def _auto_manage(self):
+        try:
+            await self._cancel_orphan_adds()
+        except Exception:
+            log.exception("entrate in più")
         positions = {p["ticket"]: p for p in self.my_positions()}
         # 1) TP preso su una posizione → pareggio sulle altre dello stesso segnale
         if self._prev_positions:

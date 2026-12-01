@@ -184,7 +184,8 @@ SCHEMA = {
         ("follow_move_sl", "Esegui 'nuovo SL a …' del canale", "bool", None, None),
         ("follow_move_tp", "Esegui 'nuovo TP a …' del canale", "bool", None, None),
         ("follow_add_entry", "Esegui 'aggiungi un'entrata a …' del canale", "bool", None,
-         "Apre una posizione in più sullo stesso segnale, con lo stesso SL e gli stessi TP (se il messaggio non ne dà altri)."),
+         "Apre una posizione in più sullo stesso segnale, con lo stesso SL e gli stessi TP (se il messaggio non ne dà altri). "
+         "L'ordine resta valido solo finché il segnale è aperto."),
         ("add_entry_max", "Entrate aggiunte al massimo per segnale", "int", (1, 10), None),
         ("protect_chatter", "Protezione dai messaggi che non sono istruzioni", "bool", None,
          "Commenti, racconti («ho aggiunto un'entrata e ho fatto…»), domande, riepiloghi dei risultati e pubblicità "

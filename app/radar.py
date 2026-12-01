@@ -810,7 +810,13 @@ def analyze(messages: list[dict], s: dict, resolve, rates_for, spreads: dict | N
 
     def sim(sig, max_positions=None):
         bars, times = bars_times(sig.symbol)
-        simulate_signal(sig, bars, events.get(sig.parent if sig.parent is not None else sig.msg_id, []),
+        evs = events.get(sig.parent if sig.parent is not None else sig.msg_id, [])
+        if sig.parent is not None:
+            par = by_msg.get(sig.parent)
+            if par is not None and par.exit_t and par.status in ("vinto", "perso", "pareggio"):
+                # come la copia vera: chiuso il segnale di partenza, l'ordine dell'entrata in più si cancella
+                evs = evs + [(par.exit_t, "cancel", None)]
+        simulate_signal(sig, bars, evs,
                         s_add if sig.parent is not None else s, spread=spreads.get(sig.symbol, 0.0),
                         point=points.get(sig.symbol), spec=specs.get(sig.symbol), max_positions=max_positions,
                         times=times)
