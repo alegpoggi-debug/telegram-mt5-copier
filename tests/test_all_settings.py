@@ -209,6 +209,17 @@ def main():
           "impostazioni del canale solo per quel canale")
     reloaded = SettingsStore(TMP / "data" / "prova.json").get()
     check(set(DEFAULTS) <= set(reloaded), "impostazioni salvate e rilette senza perdere niente")
+    # aggiornamento: chi ha le parole chiave di base vecchie riceve quelle nuove, chi le ha cambiate le tiene
+    import json
+    from app.settings import OLD_DEFAULTS
+    f = TMP / "data" / "vecchie.json"
+    f.write_text(json.dumps({"kw_move_sl": OLD_DEFAULTS["kw_move_sl"], "kw_buy": "COMPRA ORA", "fixed_lot": 0.07}))
+    st = SettingsStore(f).get()
+    check(st["kw_move_sl"] == DEFAULTS["kw_move_sl"] and "STOP LEVEL UPDATED TO" in st["kw_move_sl"]
+          and st["kw_buy"] == "COMPRA ORA" and st["fixed_lot"] == 0.07 and st["follow_add_entry"] is False,
+          "aggiornamento: parole chiave nuove senza perdere le personalizzazioni", st["kw_move_sl"][:60])
+    f.write_text(json.dumps({"kw_move_sl": "SPOSTA SOLO QUESTO"}))
+    check(SettingsStore(f).get()["kw_move_sl"] == "SPOSTA SOLO QUESTO", "parole chiave cambiate da te: restano")
     print(f"TUTTI I {len(PASSED)} TEST GENERALI DELLE IMPOSTAZIONI SUPERATI")
 
 

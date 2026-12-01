@@ -782,6 +782,16 @@ class ChannelSettingsDialog(QDialog):
                      ("partial_be", "Chiudi una parte e SL a pareggio")], eff)
         self._spin(cl, "Quanto chiudere al «TP raggiunto»", None, "tp_hit_partial_percent", 1, 99, " %", eff)
         bl.addWidget(c)
+
+        # messaggi del canale
+        c, cl = _card(spacing=12)
+        cl.addWidget(_label("MESSAGGI DEL CANALE", "section"))
+        self._switch(cl, "Segui «sposta lo SL a …»", None, "follow_move_sl", eff)
+        self._switch(cl, "Segui «sposta il TP a …»", None, "follow_move_tp", eff)
+        self._switch(cl, "Segui «aggiungi un'entrata a …»", None, "follow_add_entry", eff)
+        self._spin(cl, "Entrate in più al massimo per segnale", None, "add_entry_max", 1, 10, "", eff)
+        self._switch(cl, "Protezione dai messaggi che non sono istruzioni", None, "protect_chatter", eff)
+        bl.addWidget(c)
         bl.addStretch(1)
 
         sc = QScrollArea()
@@ -1561,6 +1571,38 @@ class SettingsDialog(QDialog):
         self.tphit_wrap.setVisible(s["tp_hit_action"] in ("partial", "partial_be"))
         lay.addWidget(c4)
 
+        # istruzioni del canale e protezione
+        c7, l7 = _card(spacing=14)
+        l7.addWidget(_label("MESSAGGI DEL CANALE", "section"))
+        self.sw_move_sl = Switch(s["follow_move_sl"])
+        self._row(l7, "Segui «sposta lo SL a …»", "Quando il canale scrive un nuovo Stop Loss (anche solo «SL: 4990»), "
+                  "lo sposta. Solo se è dalla parte giusta del prezzo e non lontanissimo (errori di battitura).",
+                  self.sw_move_sl)
+        self.sw_move_tp = Switch(s["follow_move_tp"])
+        self._row(l7, "Segui «sposta il TP a …»", "Quando il canale scrive un nuovo Take Profit (anche «TP2 a 3660»), "
+                  "lo sposta, con gli stessi controlli dello SL.", self.sw_move_tp)
+        self.sw_add_entry = Switch(s["follow_add_entry"])
+        self._row(l7, "Segui «aggiungi un'entrata a …»", "Apre una posizione in più sul segnale ancora aperto, allo "
+                  "stesso SL e TP, al prezzo indicato (subito se il prezzo è lì, altrimenti con un ordine pendente "
+                  "che scade). Mai oltre lo Stop Loss, mai nella direzione opposta.", self.sw_add_entry)
+        self.sp_add_max = QSpinBox()
+        self.sp_add_max.setRange(1, 10)
+        self.sp_add_max.setValue(s["add_entry_max"])
+        _clean_spin(self.sp_add_max)
+        self.add_wrap = QWidget()
+        aw = QVBoxLayout(self.add_wrap)
+        aw.setContentsMargins(0, 0, 0, 0)
+        self._row(aw, "Entrate in più al massimo per segnale", "Oltre questo numero le altre richieste del canale "
+                  "vengono ignorate.", self.sp_add_max)
+        l7.addWidget(self.add_wrap)
+        self.add_wrap.setVisible(s["follow_add_entry"])
+        self.sw_add_entry.toggled.connect(lambda on: self.add_wrap.setVisible(on))
+        self.sw_protect = Switch(s["protect_chatter"])
+        self._row(l7, "Protezione dai messaggi che non sono istruzioni", "Commenti e racconti («ho aggiunto un'entrata "
+                  "a 3633 e ho fatto…», «I closed…»), domande, riepiloghi dei risultati e pubblicità non diventano mai "
+                  "segnali né istruzioni. Consigliato: acceso.", self.sw_protect)
+        lay.addWidget(c7)
+
         # orario
         c5, l5 = _card(spacing=14)
         l5.addWidget(_label("ORARIO", "section"))
@@ -1631,6 +1673,11 @@ class SettingsDialog(QDialog):
             "default_sl_points": self.sp_slpts.value(),
             "be_on_tp1": self.sw_be.isChecked(),
             "follow_breakeven": self.sw_follow_be.isChecked(),
+            "follow_move_sl": self.sw_move_sl.isChecked(),
+            "follow_move_tp": self.sw_move_tp.isChecked(),
+            "follow_add_entry": self.sw_add_entry.isChecked(),
+            "add_entry_max": self.sp_add_max.value(),
+            "protect_chatter": self.sw_protect.isChecked(),
             "be_after_points": self.sp_be_after.value(),
             "be_offset_points": self.sp_be_off.value(),
             "tp_hit_action": self.cb_tphit.currentData(),

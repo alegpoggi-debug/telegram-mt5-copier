@@ -403,10 +403,29 @@ class Engine:
             if not s["follow_breakeven"]:
                 return ["'SL a pareggio' del canale disattivato nelle impostazioni"]
             return await self.breakeven([p[1]["ticket"] for p in pos])
-        if kind == "move_sl":
-            if not s["follow_move_sl"]:
-                return ["'nuovo SL' del canale disattivato nelle impostazioni"]
-            return await self.modify([t[1]["ticket"] for t in targets], sl=r["new_sl"])
+        if kind in ("move_sl", "move_tp"):
+            what = "SL" if kind == "move_sl" else "TP"
+            if not s["follow_move_sl" if kind == "move_sl" else "follow_move_tp"]:
+                return [f"'nuovo {what}' del canale disattivato nelle impostazioni"]
+            level = r["new_sl"] if kind == "move_sl" else r["new_tp"]
+            items = targets
+            if kind == "move_tp" and r.get("tp_n"):
+                # «TP2 a …»: la seconda posizione del segnale (una per ogni TP, in ordine di apertura)
+                ordered = sorted(targets, key=lambda x: x[1]["ticket"])
+                if len(ordered) >= r["tp_n"]:
+                    items = [ordered[r["tp_n"] - 1]]
+            out, tickets = [], []
+            for _k, it in items:
+                why = level_problem(kind, it, level)
+                if why:
+                    out.append(f"#{it['ticket']}: nuovo {what} {level:g} ignorato ({why})")
+                else:
+                    tickets.append(it["ticket"])
+            if tickets:
+                out += await self.modify(tickets, **({"sl": level} if kind == "move_sl" else {"tp": level}))
+            return out
+        if kind == "add_entry":
+            return await self._add_entry(r, s, targets)
         if kind == "close":
             if not s["follow_close"]:
                 return ["'chiudete' del canale disattivato nelle impostazioni"]
@@ -435,6 +454,55 @@ class Engine:
                 out += await self.breakeven([p[1]["ticket"] for p in pos])
             return out or ["impostato: non fare nulla al 'TP raggiunto'"]
         return []
+
+    async def _add_entry(self, r, s, targets) -> list[str]:
+        """«Aggiungi un'entrata a 3633»: una posizione in più sullo stesso segnale (stesso SL e stessi TP, se il
+        messaggio non ne dà altri), al prezzo indicato: subito se il prezzo è già lì, altrimenti con un ordine
+        pendente che scade (come i pendenti dei segnali, al massimo 4 ore se non hai scelto una scadenza)."""
+        if not s["follow_add_entry"]:
+            return ["'aggiungi un'entrata' del canale disattivato nelle impostazioni"]
+        keys = [self.db.key_for(it["ticket"], it["comment"]) for _k, it in targets]
+        keys = [k for k in keys if k is not None]
+        if not keys:
+            return ["nessun segnale aperto a cui aggiungere l'entrata"]
+        key = max(keys)
+        sig = self.db.get(key) or {}
+        done = int(sig.get("adds", 0))
+        if done >= max(1, int(s["add_entry_max"])):
+            return [f"entrate aggiunte già al massimo ({done}) per questo segnale"]
+        side = sig.get("side")
+        if not side or not sig.get("symbol"):
+            return ["segnale di partenza non trovato: entrata non aggiunta"]
+        if r.get("side") and r["side"] != side:
+            return [f"il messaggio dice {r['side'].upper()} ma il segnale è {side.upper()}: entrata non aggiunta"]
+        price = r["entry"]
+        sl = r["sl"] if r.get("sl") is not None else sig.get("sl")
+        tps = list(r.get("tps") or sig.get("tps") or [])
+        if sl is not None and ((side == "buy" and price <= sl) or (side == "sell" and price >= sl)):
+            return [f"entrata {price:g} oltre lo Stop Loss {sl:g}: non aggiunta"]
+        sym = self.resolve_symbol(sig["symbol"]) or sig["symbol"]
+        q = await self._quote(sym) if self.bridge is not None else None
+        ref = None
+        if q:
+            ref = q[1] if side == "buy" else q[0]
+        else:
+            ref = next((it.get("price_current") for _k, it in targets if it.get("price_current")), None)
+        if ref and abs(price - ref) / ref > 0.05:
+            return [f"entrata {price:g} troppo lontana dal prezzo attuale {ref:g} (errore di battitura?): non aggiunta"]
+        otype = "market"
+        if ref:
+            pt = (q[2] if q else None) or self._point(sym) or 0.01
+            tol = max(int(s["zone_margin_points"]), 50) * pt
+            if side == "buy":
+                otype = "limit" if price < ref - tol else ("stop" if price > ref + tol else "market")
+            else:
+                otype = "limit" if price > ref + tol else ("stop" if price < ref - tol else "market")
+        r2 = {"kind": "signal", "side": side, "symbol": sig["symbol"], "order_type": otype, "entry": price,
+              "entry2": None, "sl": sl, "tps": tps, "percent": None, "new_sl": None, "info": "entrata in più"}
+        s2 = dict(s, order_type_mode="as_signal", pending_expiry_min=s["pending_expiry_min"] or 240)
+        sig["adds"] = done + 1
+        self.db.save()
+        return [f"entrata in più sul segnale #{key} ({otype} a {price:g})"] + await self.open_signal(r2, s2, key)
 
     def _duplicate(self, fp, s, edited) -> str | None:
         """Se lo stesso messaggio è già arrivato da poco, ritorna il motivo per ignorarlo."""
@@ -969,6 +1037,25 @@ class Engine:
             for o in orders:
                 lines.append("Verrebbe inviato: " + _desc(o))
         return "\n".join(lines)
+
+
+def level_problem(kind: str, it: dict, level: float) -> str | None:
+    """Un nuovo SL/TP del canale ha senso per questa posizione (o ordine)? Ritorna il motivo se no.
+    SL dalla parte giusta del prezzo (altrimenti chiuderebbe subito o verrebbe rifiutato) e non più lontano del 5%
+    (protegge dagli errori di battitura, es. «SL 499» invece di «4990»)."""
+    if "price_current" in it:
+        side, ref = it["side"], it["price_current"]
+    else:
+        side, ref = ("buy" if "BUY" in str(it.get("type", "")).upper() else "sell"), it.get("price")
+    if not ref or level is None or level <= 0:
+        return "prezzo non disponibile" if not ref else "livello non valido"
+    if abs(level - ref) / ref > 0.05:
+        return f"troppo lontano dal prezzo {ref:g}: errore di battitura?"
+    if kind == "move_sl" and ((side == "buy" and level >= ref) or (side == "sell" and level <= ref)):
+        return f"dalla parte sbagliata del prezzo {ref:g}: chiuderebbe subito"
+    if kind == "move_tp" and ((side == "buy" and level <= ref) or (side == "sell" and level >= ref)):
+        return f"dalla parte sbagliata del prezzo {ref:g}"
+    return None
 
 
 def _base(sym: str) -> str:

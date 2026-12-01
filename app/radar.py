@@ -86,6 +86,7 @@ class RSignal:
     swap_lot: float | None = None  # swap totale con 1 lotto, valuta del conto (None = non noto)
     exit_reason: str = ""        # TP, SL, Pareggio, TP + pareggio, Chiuso dal canale…
     spark: list = field(default_factory=list)   # miniatura del grafico: [[tempo, prezzo], …]
+    parent: int | None = None    # entrata in più («aggiungi un'entrata a …»): il messaggio del segnale di partenza
 
 
 @dataclass
@@ -196,6 +197,15 @@ def value_per_point(symbol: str, point: float, price: float) -> float | None:
     if base == "USD" and price:
         return value_in_quote / price
     return None
+
+
+def level_ok(kind: str, buy: bool, ref: float | None, level: float | None) -> bool:
+    """Nuovo SL/TP del canale sensato (come la copia vera): dalla parte giusta del prezzo e entro il 5%."""
+    if not ref or level is None or level <= 0 or abs(level - ref) / ref > 0.05:
+        return False
+    if kind == "move_sl":
+        return level < ref if buy else level > ref
+    return level > ref if buy else level < ref
 
 
 def _weights(n, s) -> list[float]:
@@ -492,9 +502,13 @@ def simulate_signal(sig: RSignal, bars: list, events: list, s: dict, spread: flo
         # messaggi arrivati mentre l'operazione non era ancora aperta: non la riguardano
         # (solo «nuovo SL» vale anche per l'ordine pendente, come nella copia vera)
         for et, kind, prm in ev:
-            if et < entry_t and kind == "move_sl" and sig.otype != "market":
+            if et < entry_t and kind == "move_sl" and sig.otype != "market" and level_ok(kind, buy, sig.entry, prm):
                 for sub in subs:
                     sub["sl"] = prm
+            elif et < entry_t and kind == "move_tp" and sig.otype != "market" and level_ok(kind, buy, sig.entry, prm[0]):
+                for n_, sub in enumerate(subs, 1):
+                    if not prm[1] or len(subs) < prm[1] or n_ == prm[1]:
+                        sub["tp"] = prm[0]
         ev = [e for e in ev if e[0] >= entry_t]
     k = 0
     be_auto_done = False
@@ -515,9 +529,16 @@ def simulate_signal(sig: RSignal, bars: list, events: list, s: dict, spread: flo
             if kind == "breakeven":
                 to_be()
             elif kind == "move_sl":
-                for sub in subs:
-                    if sub["open"] > 0:
-                        sub["sl"] = prm
+                if level_ok(kind, buy, pb if buy else pb + sp(pj), prm):
+                    for sub in subs:
+                        if sub["open"] > 0:
+                            sub["sl"] = prm
+            elif kind == "move_tp":
+                level, tp_n = prm
+                if level_ok(kind, buy, pb if buy else pb + sp(pj), level):
+                    for n_, sub in enumerate(subs, 1):
+                        if sub["open"] > 0 and (not tp_n or len(subs) < tp_n or n_ == tp_n):
+                            sub["tp"] = level
             elif kind == "close":
                 for sub in subs:
                     if sub["open"] > 0:
@@ -654,6 +675,7 @@ def analyze(messages: list[dict], s: dict, resolve, rates_for, spreads: dict | N
     rmsgs: list[RMessage] = []
     events: dict[int, list] = {}
     by_msg: dict[int, RSignal] = {}
+    adds: dict[int, int] = {}            # entrate in più per segnale
     seen: dict = {}
     window = max(1, int(s["duplicate_window_min"])) * 60
     dups = 0
@@ -715,23 +737,45 @@ def analyze(messages: list[dict], s: dict, resolve, rates_for, spreads: dict | N
             rm.note = "doppio: ignorato"
             continue
         follow = {"breakeven": "follow_breakeven", "move_sl": "follow_move_sl", "close": "follow_close",
-                  "partial": "follow_partial", "cancel": "follow_cancel"}
-        if kind in follow and not s[follow[kind]]:
+                  "partial": "follow_partial", "cancel": "follow_cancel", "move_tp": "follow_move_tp",
+                  "add_entry": "follow_add_entry"}
+        if kind in follow and not s.get(follow[kind], kind != "add_entry"):
             rm.note = "non seguito (impostazioni)"
             continue
         if m.get("reply_to") in by_msg:
             targets = [by_msg[m["reply_to"]]]
         else:
-            prev = [x for x in signals if x.t <= m["t"] and not x.status.startswith("ignorato")]
+            prev = [x for x in signals if x.t <= m["t"] and not x.status.startswith("ignorato") and x.parent is None]
             if r.get("symbol"):
                 prev = [x for x in prev if x.symbol.upper().startswith(r["symbol"].upper()[:6])] or prev
             targets = prev[-1:] if s["updates_target"] == "last_signal" else prev
         if not targets:
             rm.note = "nessun segnale a cui applicarlo"
             continue
+        if kind == "add_entry":
+            par = targets[-1]
+            if adds.get(par.msg_id, 0) >= max(1, int(s.get("add_entry_max", 1))):
+                rm.note = "entrate aggiunte già al massimo"
+                continue
+            if r.get("side") and r["side"] != par.side:
+                rm.note = "entrata in più: direzione diversa dal segnale"
+                continue
+            sl_c = r["sl"] if r.get("sl") is not None else par.sl
+            if sl_c is not None and ((par.side == "buy" and r["entry"] <= sl_c) or (par.side == "sell" and r["entry"] >= sl_c)):
+                rm.note = "entrata in più oltre lo Stop Loss"
+                continue
+            adds[par.msg_id] = adds.get(par.msg_id, 0) + 1
+            child = RSignal(m["id"], m["t"], par.symbol, par.side, "market", r["entry"], None, sl_c,
+                            list(r.get("tps") or par.tps), m["text"][:500], edited=bool(m.get("edited")),
+                            parent=par.msg_id)
+            signals.append(child)
+            rm.note = "entrata in più"
+            continue
         evs = []
         if kind == "breakeven":
             evs.append(("breakeven", None))
+        elif kind == "move_tp" and r.get("new_tp") is not None:
+            evs.append(("move_tp", (r["new_tp"], r.get("tp_n"))))
         elif kind == "move_sl" and r.get("new_sl") is not None:
             evs.append(("move_sl", r["new_sl"]))
         elif kind == "close":
@@ -761,15 +805,47 @@ def analyze(messages: list[dict], s: dict, resolve, rates_for, spreads: dict | N
             times_of[sym] = (b, [x[0] for x in b] if b else [])
         return times_of[sym]
 
+    # entrate in più: ordine pendente che scade come quelli dei segnali (al massimo 4 ore se non c'è una scadenza)
+    s_add = dict(s, pending_expiry_min=s["pending_expiry_min"] or 240)
+
     def sim(sig, max_positions=None):
         bars, times = bars_times(sig.symbol)
-        simulate_signal(sig, bars, events.get(sig.msg_id, []), s, spread=spreads.get(sig.symbol, 0.0),
+        simulate_signal(sig, bars, events.get(sig.parent if sig.parent is not None else sig.msg_id, []),
+                        s_add if sig.parent is not None else s, spread=spreads.get(sig.symbol, 0.0),
                         point=points.get(sig.symbol), spec=specs.get(sig.symbol), max_positions=max_positions,
                         times=times)
 
     for sig in signals:
-        if not sig.status:
+        if not sig.status and sig.parent is None:
             sim(sig)
+    # entrate in più (come la copia vera): solo se il segnale di partenza è ancora aperto in quel momento;
+    # subito se il prezzo è già lì, altrimenti ordine pendente al prezzo indicato
+    executed = ("vinto", "perso", "pareggio", "aperto")
+    for ch in [x for x in signals if x.parent is not None and not x.status]:
+        par = by_msg.get(ch.parent)
+        if par is None or par.status not in executed or par.entry_t is None or par.entry_t > ch.t or \
+                (par.exit_t is not None and par.exit_t <= ch.t):
+            ch.status = "ignorato: il segnale di partenza non era aperto"
+            continue
+        bars, times = bars_times(ch.symbol)
+        bid, j = price_at(bars, times, ch.t + EXEC_DELAY)
+        if bid is None:
+            ch.status = "senza prezzi"
+            continue
+        pt = points.get(ch.symbol) or _point(bars)
+        b = bars[j]
+        spr = b[5] * pt if len(b) > 5 and b[5] > 0 else spreads.get(ch.symbol, 0.0)
+        buy = ch.side == "buy"
+        ref = bid + spr if buy else bid
+        if abs(ch.entry - ref) / ref > 0.05:
+            ch.status = "ignorato: entrata troppo lontana dal prezzo"
+            continue
+        tol = max(int(s["zone_margin_points"]), 50) * pt
+        if buy:
+            ch.otype = "limit" if ch.entry < ref - tol else ("stop" if ch.entry > ref + tol else "market")
+        else:
+            ch.otype = "limit" if ch.entry > ref + tol else ("stop" if ch.entry < ref - tol else "market")
+        sim(ch)
 
     # limiti di posizioni aperte delle impostazioni (totali e per simbolo), in ordine di tempo come la copia vera
     limited = 0
@@ -831,6 +907,7 @@ SIM_KEYS = ["multi_tp_mode", "tp_index", "lot_split", "no_sl_mode", "default_sl_
             "default_tp_points", "sl_adjust_points", "tp_adjust_points", "reverse", "direction_filter",
             "order_type_mode", "pending_expiry_min", "ignore_duplicates", "duplicate_window_min",
             "follow_breakeven", "follow_move_sl", "follow_close", "follow_partial", "follow_cancel",
+            "follow_move_tp", "follow_add_entry", "add_entry_max", "protect_chatter",
             "partial_percent", "be_on_tp1", "be_after_points", "be_offset_points", "trailing_points",
             "trailing_step_points", "tp_hit_action",
             "tp_hit_partial_percent", "max_spread_points", "zone_wait", "zone_wait_seconds", "zone_margin_points", "min_sl_distance_pips",

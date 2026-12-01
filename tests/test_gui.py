@@ -172,6 +172,17 @@ def main():
            eng.settings["trailing_points"]) == (300, 50, "buy", 800), "SL più largo, TP anticipato, direzione e trailing salvati",
           {k: eng.settings[k] for k in ("sl_adjust_points", "tp_adjust_points", "direction_filter", "trailing_points")})
     eng.settings.update(extras_before)
+    d2 = gui.SettingsDialog(win, eng, "Trading")
+    check(d2.sw_move_sl.isChecked() and d2.sw_move_tp.isChecked() and not d2.sw_add_entry.isChecked()
+          and d2.sw_protect.isChecked() and d2.add_wrap.isHidden(), "messaggi del canale: valori di base mostrati")
+    d2.sw_add_entry.setChecked(True)
+    check(not d2.add_wrap.isHidden(), "«entrate in più al massimo» visibile solo se acceso")
+    d2.sp_add_max.setValue(3)
+    d2.sw_move_tp.setChecked(False)
+    d2.save()
+    check((eng.settings["follow_add_entry"], eng.settings["add_entry_max"], eng.settings["follow_move_tp"],
+           eng.settings["protect_chatter"]) == (True, 3, False, True), "messaggi del canale salvati")
+    eng.settings.update({"follow_add_entry": False, "add_entry_max": 1, "follow_move_tp": True})
     check(eng.settings["tp_hit_action"] == "partial_be" and eng.settings["tp_hit_partial_percent"] == 70,
           "percentuale al «TP raggiunto» salvata", (eng.settings["tp_hit_action"], eng.settings["tp_hit_partial_percent"]))
     eng.settings.update({"tp_hit_action": "breakeven"})

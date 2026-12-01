@@ -1,10 +1,12 @@
-3.37
-Nuovo design: marmo nero con venature d'oro (stesse pagine, stessi pulsanti). Anche l'icona è nuova: candele d'oro su
-marmo nero; si aggiorna da sola nel Dock e nel Launchpad (il Dock si ridisegna un attimo).
-🧩 Canali insieme: nel Radar «Quali canali insieme?» trova i gruppi di canali che, copiati insieme, avrebbero guadagnato
-di più rispetto ai cali. Anche su Telegram: «quali canali funzionano meglio insieme?».
-Radar molto più veloce con risultati identici (la verifica dell'ora passa da ~30 secondi a meno di 1). La pagina del
-Radar con tanti segnali non si blocca più e si apre in metà tempo.
-Corretto: con «Ripartizione del lotto» a 0% su qualche TP (es. «100») non manda più ordini da 0 lotti (rifiutati).
-Lotto «intelligente» provato sui dati veri contro la % del conto: nessun metodo era davvero migliore, quindi non è stato
-aggiunto (la % del conto resta la scelta migliore).
+3.38
+Nuove istruzioni del canale (Impostazioni → Trading → «Messaggi del canale», anche per singolo canale nel ⚙):
+• «sposta lo SL a …» (anche solo «SL: 4990» o «Stop level updated to …»);
+• «sposta il TP a …» (anche «TP2 a 3690»);
+• «aggiungi un'entrata a …»: una posizione in più sul segnale aperto, stesso SL e TP (di base spenta: accendila tu).
+Controlli di sicurezza: SL e TP solo dalla parte giusta del prezzo e mai lontanissimi (errori di battitura); entrate in
+più mai oltre lo Stop Loss, mai nella direzione opposta, al massimo il numero che scegli per segnale.
+Nuova protezione dai messaggi che non sono istruzioni: commenti e racconti («ho aggiunto un'entrata a 3633 e ho fatto…»,
+«I closed…»), domande, riepiloghi dei risultati e pubblicità non diventano mai segnali né comandi. «BE» e «CLOSE» da
+soli valgono solo come comando («SL to BE», «Close all»). Provata su ~10.000 messaggi veri: tolti 249 falsi segnali,
+116 falsi «pareggio» e 12 falsi «chiudi tutto», nessun segnale vero perso.
+Il Radar simula anche le nuove istruzioni, come la copia vera: premi «Aggiorna» per rifare le analisi.

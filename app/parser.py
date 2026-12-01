@@ -81,10 +81,23 @@ def find_symbol(t: str, aliases: dict, extra: list[str]) -> str | None:
 
 
 def parse_message(text: str, s: dict, broker_symbols: list[str] | None = None) -> dict:
-    """s = impostazioni (dict). Ritorna un dict con 'kind' e i dettagli."""
+    """s = impostazioni (dict). Ritorna un dict con 'kind' e i dettagli.
+    Con «protect_chatter» (di base acceso) i messaggi che sembrano commenti, racconti, domande, riepiloghi dei
+    risultati o pubblicità non diventano mai segnali né istruzioni."""
+    res = _parse(text, s, broker_symbols)
+    if res["kind"] not in ("none", "ignore") and s.get("protect_chatter", True):
+        why = chatter_reason(text, res)
+        if why:
+            res["guarded"] = res["kind"]
+            res["kind"] = "ignore"
+            res["info"] = f"non è un'istruzione: {why}"
+    return res
+
+
+def _parse(text: str, s: dict, broker_symbols: list[str] | None = None) -> dict:
     t = normalize(text)
     res = {"kind": "none", "side": None, "symbol": None, "order_type": "market", "entry": None, "entry2": None,
-           "sl": None, "tps": [], "percent": None, "new_sl": None, "info": ""}
+           "sl": None, "tps": [], "percent": None, "new_sl": None, "new_tp": None, "tp_n": None, "info": ""}
     if not t.strip():
         return res
     if _sw(s["kw_ignore"]) and _has(t, _sw(s["kw_ignore"])):
@@ -141,7 +154,7 @@ def parse_message(text: str, s: dict, broker_symbols: list[str] | None = None) -
     tp_p = _kw_pattern(_sw(s["kw_tp"]), digit_after=True)
     tp_spans = []
     if tp_p:
-        for m in re.finditer(rf"{tp_p}\s*(?:\d{{1,2}}(?![\d.]))?{SEP}{NUM}", work):
+        for m in re.finditer(rf"{tp_p}\s*(?:\d{{1,2}}(?![\d.]))?{SEP}(?:(?:A|AT|TO|AL)\s+)?{NUM}", work):
             if any(a <= m.start() < b for a, b in sl_spans):
                 continue
             res["tps"].append(float(m.group(1)))
@@ -181,32 +194,158 @@ def parse_message(text: str, s: dict, broker_symbols: list[str] | None = None) -
         return res
 
     # --- messaggi di gestione
+    words = len(re.findall(r"[A-ZÀ-Ü]{2,}", t))
     if _has(t, _sw(s["kw_cancel"])):
         res["kind"] = "cancel"
-    elif _has(t, _sw(s["kw_close_partial"])) or (pct and _has(t, _sw(s["kw_close_all"]))):
+    elif _kw_cmd(t, _sw(s["kw_close_partial"])) or (pct and _kw_cmd(t, _sw(s["kw_close_all"]))):
         res["kind"] = "partial"
         res["percent"] = float(pct.group(1)) if pct else None
         if "METÀ" in t or "META" in t or "HALF" in t:
             res["percent"] = res["percent"] or 50.0
-        if _has(t, _sw(s["kw_breakeven"])):
+        if _kw_cmd(t, _sw(s["kw_breakeven"])):
             res["also_breakeven"] = True
-    elif _has(t, _sw(s["kw_breakeven"])):
+    elif _kw_cmd(t, _sw(s["kw_breakeven"])):
         res["kind"] = "breakeven"
-    elif _has(t, _sw(s["kw_move_sl"])) and re.search(NUM, t):
-        mv = _kw_pattern(_sw(s["kw_move_sl"]))
-        m = re.search(rf"{mv}\s*(?:A|AT|TO)?\s*[:=@\-]?\s*{NUM}", t)
-        if m:
-            res["kind"] = "move_sl"
-            res["new_sl"] = float(m.group(1))
+    elif _add_entry(t, s.get("kw_add_entry", ""), res):
+        res["kind"] = "add_entry"
+        res["side"] = side
+    elif _move(t, s.get("kw_move_sl", ""), res, "new_sl"):
+        res["kind"] = "move_sl"
+    elif _move(t, s.get("kw_move_tp", ""), res, "new_tp"):
+        res["kind"] = "move_tp"
+    elif not side and res["sl"] is not None and not res["tps"] and words <= 6 \
+            and not re.search(r"\bHIT\b|\+|\bPIPS?\b|\bPUNTI\b", t) and (res["sl"] >= 10 or res["sl"] != int(res["sl"])):
+        res["kind"] = "move_sl"                  # «SL: 4990» da solo: il nuovo Stop Loss
+        res["new_sl"] = res["sl"]
+    elif not side and res["tps"] and res["sl"] is None and len(res["tps"]) == 1 and words <= 6 \
+            and not _has(t, _sw(s["kw_tp_hit"])) and not re.search(r"\bHIT\b|✅|\+|\bPIPS?\b|\bPUNTI\b", t) \
+            and (res["tps"][0] >= 10 or res["tps"][0] != int(res["tps"][0])):
+        res["kind"] = "move_tp"                  # «TP: 3660» / «TP2 a 3690» da solo: il nuovo Take Profit
+        res["new_tp"] = res["tps"][0]
+        n = re.search(r"\bTP\s*(\d)\b(?!\.\d)", t)
+        if n and float(n.group(1)) != res["new_tp"]:
+            res["tp_n"] = int(n.group(1))
     elif _has(t, _sw(s["kw_tp_hit"])):
         res["kind"] = "tp_hit"
-    elif _has(t, _sw(s["kw_close_all"])):
+    elif _kw_cmd(t, _sw(s["kw_close_all"])):
         res["kind"] = "close"
     elif side and res["entry"] is not None:
         res["kind"] = "signal"
         res["side"] = side
         res["info"] = "segnale senza SL e senza TP"
     return res
+
+
+# parole chiave troppo comuni per valere da sole (es. «I'll BE glad», «nothing comes CLOSE»): valgono solo
+# usate come comando
+_WEAK = {"BE", "CLOSE", "CHIUDI", "STOP"}
+_BE_CTX = re.compile(r"(?:\b(?:SL|STOP(?:\s*LOSS)?|STOPLOSS|S/L)(?:\s+(?:TO|A|IN|ON|AT|AL|SU|@))?"
+                     r"|\b(?:MOVE|MOVED|SET|PUT|BRING|SPOSTA|SPOSTATE|METTI|METTETE|PORTA|PORTATE)\s+(?:\w+\s+){0,2}?"
+                     r"(?:TO|A|IN|ON|AT|AL|SU)?)\s*$")
+_CLOSE_OBJ = re.compile(r"^\s*(?:ALL|EVERYTHING|TUTTO|TUTTE|TUTTI|IT|NOW|SUBITO|ORA|ADESSO|TRADES?|POSITIONS?|"
+                        r"TRANSACTIONS?|ORDERS?|POSIZION[EI]|OPERAZION[EI]|ORDIN[EI]|LA|LE|IL|THE|YOUR|VOSTRE|BUY|SELL)\b")
+
+
+def _kw_cmd(t: str, words) -> bool:
+    """Come _has, ma le parole troppo comuni valgono solo come comando: «SL to BE», «CLOSE ALL», «Close the…»."""
+    strong = [w for w in words if w.strip().upper() not in _WEAK]
+    if strong and _has(t, strong):
+        return True
+    for w in words:
+        w = w.strip().upper()
+        if w not in _WEAK:
+            continue
+        for m in re.finditer(_kw_pattern([w]) or r"(?!x)x", t):
+            before, after = t[:m.start()], t[m.end():]
+            if w == "BE":
+                if _BE_CTX.search(before) or re.match(r"\s*(NOW|ADESSO|ORA|SUBITO)\b", after):
+                    return True
+            elif w == "STOP":
+                continue
+            else:                                   # CLOSE / CHIUDI: all'inizio del messaggio o con un oggetto
+                if not re.search(r"[A-Z0-9]", before) or _CLOSE_OBJ.match(after):
+                    return True
+    return False
+
+
+def _move(t: str, kw: str, res: dict, key: str) -> bool:
+    """«MOVE SL TO 3640», «NUOVO TP2 A 3660», «STOP LEVEL UPDATED TO 3536»: il nuovo livello (e il TP numero)."""
+    pat = _kw_pattern(_sw(kw))
+    if not pat:
+        return False
+    m = re.search(rf"({pat})\s*(\d)?(?:\s*(?:\(|\[)[^)\]\n]{{0,12}}(?:\)|\]))?\s*(?:A|AT|TO|AL|SU|ON|@)?\s*[:=@\-]?\s*{NUM}", t)
+    if not m:
+        return False
+    res[key] = float(m.group(3))
+    idx = m.group(2) or (re.search(r"TP\s*(\d)\b", m.group(1)) or [None, None])[1]
+    if key == "new_tp" and idx:
+        res["tp_n"] = int(idx)
+    return True
+
+
+def _add_entry(t: str, kw: str, res: dict) -> bool:
+    """«ADD ENTRY AT 3633», «AGGIUNGETE UN'ENTRATA A 3633», «RE-ENTRY 3633»: il prezzo della nuova entrata."""
+    pat = _kw_pattern(_sw(kw))
+    if not pat:
+        return False
+    m = re.search(rf"({pat})(?:[^0-9\n]{{0,30}}?)(?:A|AT|@|:|SU|ON|TO|AL)?\s*{NUM}", t)
+    if not m:
+        return False
+    res["entry"] = float(m.group(2))
+    return True
+
+
+# ============================================================================ protezione dai messaggi che non sono istruzioni
+_FIRST_ACT = re.compile(
+    r"(?<![A-Za-z])(?:I|i)(?:['’](?:ve|m|d|ll))?\s+(?:\w+\s+){0,2}?(?:close[ds]?|closing|moved|added|adding|set|took|made|"
+    r"bought|sold|entered|opened|got|hit|secured|booked|kept|missed|lost|won|did|put|placed|followed|followed|caught)\b"
+    r"|(?<![A-Za-z])(?:we|We|WE)(?:['’]ve)?\s+(?:\w+\s+){0,1}?(?:closed|made|took|hit|secured|booked|caught|won|"
+    r"are\s+(?:closing|ending|finishing))\b"
+    r"|\b(?:ho|abbiamo|avevo|avevamo|hai|avete)\s+(?:\w+\s+){0,2}?(?:chiuso|spostato|aggiunto|messo|preso|fatto|comprato|"
+    r"venduto|aperto|incassato|guadagnato|perso|vinto|portato|centrato|seguito)\b", re.I)
+_SOCIAL = re.compile(
+    r"\b(?:thank|thanks|thx|grazie|bro|brother|sir|king|master|god|bless|love|loving|glad|happy|amazing|awesome|"
+    r"wonderful|vip|join|joining|subscri\w*|member\w*|iscri\w*|abbonament\w*|group|gruppo|community|deposit\w*|"
+    r"withdr\w*|iphone|family|congrat\w*|complimenti|bravo|dear|hello|welcome|report|results?|risultat\w*|weekly|"
+    r"recap|riepilogo|summary|announcement|notice|update|alert|promo\w*|discount|sconto|offer|offerta|winners?|"
+    r"success\w*|friend\w*|amic\w*|signals?\s+(?:are|is|were)|bellissim\w*|fantastic\w*|team|guys|bos+\w*|"
+    r"legend\w*|bo+m+\w*|lol|haha\w*)\b", re.I)
+_MONEY = re.compile(r"[$€£]\s*\d|\d\s*(?:[$€£]|USD\b|EUR\b|GBP\b|DOLLAR\w*|EURO\b|K\b)", re.I)
+_PIPS = re.compile(r"[+\-−]\s*\d+(?:[.,]\d+)?\s*(?:PIPS?|PUNTI|POINTS?)\b", re.I)
+
+
+def chatter_reason(text: str, r: dict) -> str | None:
+    """Perché un messaggio NON è un'istruzione (racconto, commento, domanda, risultati, pubblicità), o None."""
+    raw = text or ""
+    words = re.findall(r"[A-Za-zÀ-ÿ']{2,}", raw)
+    kind = r.get("kind")
+    structured = r.get("sl") is not None and bool(r.get("tps"))      # segnale completo: entrata, SL e TP
+    if re.search(r"https?://|t\.me/|www\.", raw, re.I) and not structured:
+        return "contiene un link (pubblicità)"
+    if _FIRST_ACT.search(raw):
+        return "racconta cosa ha fatto qualcuno («ho aggiunto…», «I closed…»)"
+    pips = _PIPS.findall(raw)
+    if kind == "signal" and pips and (not structured or len(pips) >= 2 or _SOCIAL.search(raw)):
+        return "è un riepilogo dei risultati"
+    if re.search(r"\b(?:results?|risultat\w*|report|recap|riepilogo)\b", raw, re.I) and not structured:
+        return "è un riepilogo dei risultati"
+    score = 0
+    if "?" in raw:
+        score += 2 if kind != "signal" or not structured else 1
+    social = {m.group(0).lower() for m in _SOCIAL.finditer(raw)}
+    score += min(2, len(social))
+    if _MONEY.search(raw):
+        score += 1
+    if len(words) > 35:
+        score += 1 if structured else 2
+    if re.search(r"(?<![A-Za-z])(?:I|i)(?:['’](?:ve|m|d|ll))?\s|\b(?:my|mine|mio|mia|miei|mie)\b", raw):
+        score += 1
+    limit = 3 if structured else 2
+    if kind == "signal" and r.get("sl") is None and not r.get("tps"):
+        limit = 1                               # segnale senza SL e senza TP: basta un indizio per scartarlo
+    if score >= limit:
+        return "sembra un commento o un messaggio pubblicitario"
+    return None
 
 
 def fingerprint(r: dict, cid=None, reply_id=None):
@@ -290,7 +429,11 @@ def describe(r: dict) -> str:
                 f"entrata {entry}, SL {sl}, TP {tps}{extra}")
     return {
         "breakeven": "Gestione: SL a pareggio",
-        "move_sl": f"Gestione: nuovo SL a {r.get('new_sl')}",
+        "move_sl": f"Gestione: nuovo SL a {r.get('new_sl'):g}" if r.get("new_sl") is not None else "Gestione: nuovo SL",
+        "move_tp": (f"Gestione: nuovo TP{r.get('tp_n') or ''} a {r.get('new_tp'):g}" if r.get("new_tp") is not None
+                    else "Gestione: nuovo TP"),
+        "add_entry": (f"Gestione: entrata in più a {r.get('entry'):g}" if r.get("entry") is not None
+                      else "Gestione: entrata in più"),
         "close": "Gestione: chiudere le posizioni",
         "partial": f"Gestione: chiusura parziale {r.get('percent') or ''}{'%' if r.get('percent') else ''}"
                    + (" + SL a pareggio" if r.get("also_breakeven") else ""),

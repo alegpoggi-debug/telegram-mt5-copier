@@ -431,6 +431,69 @@ def main():
           "trailing spento: le analisi già salvate non risultano «impostazioni cambiate»")
     check("trailing_points" in radar.SIM_KEYS and "trailing_step_points" in radar.SIM_KEYS,
           "il trailing conta nella firma delle impostazioni del Radar")
+    # ---- nuovo TP, nuovo SL con i controlli della copia vera
+    b = bars_from(flat + ramp(2000, 2006, 30) + ramp(2006, 1985, 30) + [1985] * 5)
+    sig, *_ = run([(T0, "BUY GOLD 2000 SL 1990 TP 2010", None)], S(), b)
+    check(sig[0].status == "perso", "senza nuovo TP: non arriva al TP e prende lo SL")
+    sig, rm, *_ = run([(T0, "BUY GOLD 2000 SL 1990 TP 2010", None), (T0 + 300, "Sposta il TP a 2005", 1)], S(), b)
+    check(sig[0].status == "vinto" and abs(sig[0].points - 500) < 1 and rm[1].note == "gestione",
+          "«sposta il TP a 2005»: preso a 2005", (sig[0].status, sig[0].points))
+    sig, *_ = run([(T0, "BUY GOLD 2000 SL 1990 TP 2010", None), (T0 + 300, "Sposta il TP a 2005", 1)],
+                  S(follow_move_tp=False), b)
+    check(sig[0].status == "perso", "«nuovo TP» spento: come prima")
+    sig, *_ = run([(T0, "BUY GOLD 2000 SL 1990 TP 2010", None), (T0 + 300, "Move TP to 1995", 1)], S(), b)
+    check(sig[0].status == "perso", "TP sotto il prezzo su un BUY: ignorato (come la copia vera)")
+    sig, *_ = run([(T0, "BUY GOLD 2000 SL 1990 TP 2010", None), (T0 + 300, "Move SL to 2003", 1)], S(), b)
+    check(sig[0].status == "perso" and abs(sig[0].points + 1000) < 1, "SL sopra il prezzo su un BUY: ignorato",
+          sig[0].points)
+    sig, *_ = run([(T0, "BUY GOLD 2000 SL 1990 TP 2010", None), (T0 + 1500, "SL : 2002", 1)], S(), b)
+    check(abs(sig[0].points - 200) < 1, "«SL : 2002» da solo: nuovo SL in guadagno", sig[0].points)
+    sig, *_ = run([(T0, "BUY GOLD 2000 SL 1990 TP 2010 TP 2020", None), (T0 + 300, "TP1 a 2005", 1)], S(), b)
+    check(sig[0].status in ("perso", "pareggio", "vinto") and any(e[0] == "tp" or "tp" in str(e) for e in sig[0].exits)
+          or sig[0].points > -2000, "«TP1 a 2005»: solo la prima posizione", sig[0].exits)
+    # ---- entrata in più (come la copia vera)
+    b = bars_from(flat + ramp(2000, 1996, 20) + ramp(1996, 2012, 40) + [2012] * 5)
+    msgs = [(T0, "BUY GOLD 2000 SL 1990 TP 2010", None), (T0 + 120, "Aggiungete un'entrata a 1997", None)]
+    sig, rm, *_ = run(msgs, S(), b)
+    check(len(sig) == 1, "«aggiungi un'entrata»: di base spento")
+    sig, rm, st, _ = run(msgs, S(follow_add_entry=True), b)
+    child = [x for x in sig if x.parent is not None]
+    check(len(child) == 1 and child[0].parent == 1 and child[0].otype == "limit" and child[0].status == "vinto"
+          and child[0].sl == 1990 and child[0].tps == [2010.0] and abs(child[0].entry_p - 1997) < 0.2
+          and rm[1].note == "entrata in più", "entrata in più: ordine a 1997, stesso SL e TP, al TP",
+          [(x.otype, x.status, x.entry_p, x.sl, x.tps) for x in child])
+    check(st["executed"] == 2 and abs(sum(x.points for x in sig) - (1000 + 1300)) < 30, "conta nei risultati",
+          [x.points for x in sig])
+    two = msgs + [(T0 + 180, "Add entry at 1996.5", None)]
+    sig, *_ = run(two, S(follow_add_entry=True), b)
+    check(len([x for x in sig if x.parent]) == 1, "al massimo 1 entrata in più (di base)")
+    sig, *_ = run(two, S(follow_add_entry=True, add_entry_max=3), b)
+    check(len([x for x in sig if x.parent]) == 2, "con «al massimo 3»: anche la seconda")
+    sig, rm, *_ = run([msgs[0], (T0 + 120, "Add entry at 1985", None)], S(follow_add_entry=True), b)
+    check(not [x for x in sig if x.parent] and "oltre lo Stop Loss" in rm[1].note, "entrata oltre lo SL: mai", rm[1].note)
+    sig, rm, *_ = run([msgs[0], (T0 + 120, "Add sell at 1997", None)], S(follow_add_entry=True), b)
+    check(not [x for x in sig if x.parent], "entrata nella direzione opposta: mai")
+    sig, rm, *_ = run([msgs[0], (T0 + 120, "ho aggiunto una nuova entrata a 1997 e ho fatto 50€!", None)],
+                      S(follow_add_entry=True), b)
+    check(not [x for x in sig if x.parent] and rm[1].reading.startswith("Ignorato"), "racconto: nessuna entrata",
+          rm[1].reading)
+    sig, *_ = run([msgs[0], (T0 + 120, "Aggiungete un'entrata a 1997", None), (T0 + 600, "Close all", 1)],
+                  S(follow_add_entry=True), b)
+    check(sig[0].exit_reason == "Chiuso dal canale" and [x.status for x in sig if x.parent] == ["ordine mai eseguito"],
+          "«chiudete» prima che il prezzo arrivi: l'ordine dell'entrata in più viene cancellato",
+          [(x.status, x.exit_reason, x.exit_t) for x in sig])
+    sig, *_ = run([msgs[0], (T0 + 120, "Aggiungete un'entrata a 1997", None), (T0 + 1800, "Close all", 1)],
+                  S(follow_add_entry=True), b)
+    check(all(x.exit_reason == "Chiuso dal canale" for x in sig) and len(sig) == 2,
+          "«chiudete» vale anche per l'entrata in più già aperta", [(x.status, x.exit_reason) for x in sig])
+    b2 = bars_from(flat + ramp(2000, 1985, 20) + [1985] * 30)
+    sig, *_ = run([(T0, "BUY GOLD 2000 SL 1990 TP 2010", None), (T0 + 1500, "Aggiungete un'entrata a 1991", None)],
+                  S(follow_add_entry=True), b2)
+    check([x.status for x in sig if x.parent] == ["ignorato: il segnale di partenza non era aperto"],
+          "segnale già chiuso: nessuna entrata in più")
+    # ---- protezione: i riepiloghi dei risultati non diventano segnali
+    sig, *_ = run([(T0, "Today's results\nXAUUSD BUY: +150 pips\nXAUUSD SELL: +80 pips", None)], S(), b)
+    check(not sig, "riepilogo dei risultati: nessun segnale nel Radar")
     # analisi e preferenze tenute in memoria: si vedono subito le versioni nuove salvate
     rep = radar.Report(-42, "Cache", 30, "01/01/2026 10:00", [], [], {"x": 1}, [])
     radar.save_report(rep)

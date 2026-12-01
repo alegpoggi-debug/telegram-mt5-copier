@@ -74,6 +74,60 @@ def main():
     check(P("TP1 HIT ✅")["kind"] == "tp_hit", "«TP1 HIT» resta un TP raggiunto")
     check(P("Move SL to entry")["kind"] == "breakeven", "«SL to entry» resta pareggio")
     check(P("SL (BE) moved")["kind"] != "signal", "«SL (BE)» non diventa un segnale")
+    # ---- istruzioni del canale: nuovo SL, nuovo TP, entrata in più
+    def kind(text, k, field=None, value=None, name=None):
+        r = P(text)
+        ok = r["kind"] == k and (field is None or r.get(field) == value)
+        check(ok, name or f"«{text}» → {k}", (r["kind"], r.get(field) if field else None, r.get("info")))
+    for text, v in (("Spostate lo SL a 3640", 3640.0), ("Move SL to 3640", 3640.0), ("SL a 3640", 3640.0),
+                    ("Sl: 4990", 4990.0), ("SL : 4213", 4213.0), ("⚠️Stop level updated to 3536.❗️❗️", 3536.0),
+                    ("Updated to SL 4725.", 4725.0), ("❗️SL:4493 UPDATED", 4493.0)):
+        kind(text, "move_sl", "new_sl", v)
+    for text, v in (("Sposta il TP a 3680", 3680.0), ("Move TP to 3680", 3680.0), ("New TP 3680", 3680.0),
+                    ("TP:5035", 5035.0)):
+        kind(text, "move_tp", "new_tp", v)
+    for text in ("TP2 a 3690", "Nuovo TP2: 3690", "TP 2: 3690"):
+        kind(text, "move_tp", "tp_n", 2)
+    for text in ("Aggiungete un'entrata a 3633", "Add entry at 3633", "Re-entry 3633", "Nuova entrata a 3633",
+                 "Add another entry 3633 SL 3620", "Aggiungi un'altra entrata a 3633"):
+        kind(text, "add_entry", "entry", 3633.0)
+    r = P("Aggiungete un'altra entrata a 3633 con SL 3620 e TP 3660")
+    check(r["kind"] == "add_entry" and r["sl"] == 3620.0 and r["tps"] == [3660.0], "entrata in più con SL e TP suoi", r)
+    for text in ("SL to BE", "Move SL to BE", "SL a pareggio", "BE now", "Breakeven"):
+        kind(text, "breakeven")
+    for text in ("Close all", "Chiudete tutto", "Close the transactions, we're going in reverse.",
+                 "Close the transaction quickly; I will send a new signal."):
+        kind(text, "close")
+    # ---- protezione: commenti, racconti, domande, risultati e pubblicità non sono istruzioni
+    not_instructions = [
+        "ho aggiunto una nuova entrata a 3633 e ho fatto 500€!",                 # l'esempio di chi copia
+        "Ho spostato lo SL a 3640 e ho chiuso in profitto 🔥",
+        "I added an entry at 3633 and made $400", "I moved my SL to 3640, thanks bro",
+        "Grazie ragazzi, ho preso TP2 +150 pips 💰", "should I move SL to 3640?", "Domani nuova entrata? 🤔",
+        "I'll be glad to join VIP", "glad to be back with u guys.", "nothing comes close to your group",
+        "hi there should i close my buy position? the othee broker hit TP. this one doesnt",
+        "Bit close early boooyeeaah  explode💥💥💥💥💥", "Thank you sir 🙏🏻\nI close with $10",
+        "WE ARE CLOSING THE WEEK WITH A GREAT PROFIT. THE WEEKLY REPORT WILL BE SHARED SHORTLY.",
+        "Today's results: XAUUSD BUY +150 pips, XAUUSD SELL +80 pips",
+        "Today's FOREX VIP channel results 20.05.2026🎯\n\nXAUUSD SELL: +50 pip\nXAUUSD SELL: +100 pip\nXAUUSD BUY: -80 pip",
+        "Join VIP now! https://t.me/xyz new entry at 3633", "Tp 1 +200 Pip ❤️", "tp 3 bro boom！",
+        "Abbiamo chiuso la settimana con +2000 pips, complimenti a tutti!", "I will buy next Month to 100% again",
+        "all done my bro recent trade on buy got me 300 profit legend",
+        "I bought 4897.1 once see go up to 4901 bring SL to entry and put tp for 4907",
+        "Boom bosssss still holding part with break even 🙈🙈", "Up at midnight need to be in work at 5:30",
+    ]
+    bad = [(t, P(t)["kind"]) for t in not_instructions if P(t)["kind"] not in ("none", "ignore", "tp_hit")]
+    check(not bad, "messaggi che non sono istruzioni: mai segnali né comandi", bad)
+    r = P("ho aggiunto una nuova entrata a 3633 e ho fatto 500€!")
+    check(r["kind"] == "ignore" and "racconta" in r["info"] and r.get("guarded") == "add_entry",
+          "l'esempio «ho aggiunto una nuova entrata…»: riconosciuto come racconto", r)
+    # protezione spenta: si torna a leggere tutto come prima
+    r = parse_message("ho aggiunto una nuova entrata a 3633 e ho fatto 500€!", dict(DEFAULTS, protect_chatter=False))
+    check(r["kind"] == "add_entry", "con la protezione spenta legge anche i racconti", r["kind"])
+    # i segnali veri restano segnali anche con emoji, ✅ e parole come VIP
+    for text in ("XAUUSD BUY NOW 4433 ✅\nSL : 4420\nTp : 4445\nTp : 4460", "VIP SIGNAL 🔥 XAUUSD SELL NOW 4170\nSl : 4180\nTp : 4165",
+                 "XAUUSD SELL NOW 4847\nSl : 4856 ( 90 pip )\nTp : 4842", "XAUUSD SIGNAL BUY 4206 🔥"):
+        check(P(text)["kind"] == "signal", f"segnale vero: «{text[:30]}…»", P(text).get("info"))
     print(f"TUTTI I {len(PASSED)} TEST DEL LETTORE DEI SEGNALI SUPERATI")
 
 

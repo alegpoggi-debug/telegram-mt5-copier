@@ -22,7 +22,14 @@ DEFAULT_KEYWORDS = {
     "kw_close_all": "CLOSE ALL, CLOSE NOW, CHIUDETE, CHIUDI, CHIUDERE TUTTO, CLOSE, EXIT NOW",
     "kw_close_partial": "CHIUDETE METÀ, CHIUDETE META, CLOSE HALF, CLOSE PARTIAL, PARZIALE, PARZIALI, TAKE PARTIAL, SECURE PROFIT",
     "kw_cancel": "CANCEL, CANCELLA, CANCELLATE, ANNULLA, DELETE, ELIMINA, ORDINE CANCELLATO",
-    "kw_move_sl": "MOVE SL, NEW SL, NUOVO SL, SPOSTA SL, SPOSTATE SL, SL A",
+    "kw_move_sl": "MOVE SL, NEW SL, NUOVO SL, SPOSTA SL, SPOSTATE SL, SL A, SPOSTA LO SL, SPOSTATE LO SL, METTI LO SL, "
+                  "METTETE LO SL, MOVE STOP, NEW STOP, NUOVO STOP, SL UPDATED TO, STOP UPDATED TO, STOP LEVEL UPDATED TO, "
+                  "SL MOVED TO, CHANGE SL, MODIFICA SL",
+    "kw_move_tp": "MOVE TP, NEW TP, NUOVO TP, SPOSTA TP, SPOSTA IL TP, SPOSTATE IL TP, METTI IL TP, METTETE IL TP, TP A, "
+                  "TP UPDATED TO, TP MOVED TO, CHANGE TP, MODIFICA TP, NEW TARGET, NUOVO TARGET",
+    "kw_add_entry": "ADD ENTRY, ADD AN ENTRY, ADD MORE, ADD BUY, ADD SELL, ADD POSITION, RE-ENTRY, RE ENTRY, REENTRY, "
+                    "SECOND ENTRY, NEW ENTRY, ANOTHER ENTRY, AGGIUNGI, AGGIUNGETE, AGGIUNGIAMO, NUOVA ENTRATA, "
+                    "SECONDA ENTRATA, ALTRA ENTRATA, ENTRATA AGGIUNTIVA, RIENTRO, RIENTRATE, RIENTRIAMO",
     "kw_tp_hit": "TP1 HIT, TP 1 HIT, TP1 PRESO, TP1 RAGGIUNTO, TP HIT, TARGET HIT, TP1 ✅, TP1✅",
     "kw_ignore": "",
 }
@@ -111,6 +118,10 @@ DEFAULTS = {
     "partial_percent": 50,
     "follow_cancel": True,
     "follow_move_sl": True,
+    "follow_move_tp": True,          # «sposta il TP a …» del canale
+    "follow_add_entry": False,       # «aggiungi un'entrata a …»: apre posizioni in più, quindi di base è spento
+    "add_entry_max": 1,              # entrate aggiunte al massimo per ogni segnale
+    "protect_chatter": True,         # commenti, racconti, domande, risultati e pubblicità non sono mai istruzioni
     "tp_hit_action": "nothing",
     "tp_hit_partial_percent": 50,
     **DEFAULT_KEYWORDS,
@@ -171,6 +182,13 @@ SCHEMA = {
         ("follow_edits", "Segui i messaggi modificati (aggiorna SL/TP o apre se diventa un segnale)", "bool", None, None),
         ("follow_breakeven", "Esegui 'SL a pareggio' del canale", "bool", None, None),
         ("follow_move_sl", "Esegui 'nuovo SL a …' del canale", "bool", None, None),
+        ("follow_move_tp", "Esegui 'nuovo TP a …' del canale", "bool", None, None),
+        ("follow_add_entry", "Esegui 'aggiungi un'entrata a …' del canale", "bool", None,
+         "Apre una posizione in più sullo stesso segnale, con lo stesso SL e gli stessi TP (se il messaggio non ne dà altri)."),
+        ("add_entry_max", "Entrate aggiunte al massimo per segnale", "int", (1, 10), None),
+        ("protect_chatter", "Protezione dai messaggi che non sono istruzioni", "bool", None,
+         "Commenti, racconti («ho aggiunto un'entrata e ho fatto…»), domande, riepiloghi dei risultati e pubblicità "
+         "non diventano mai segnali né istruzioni."),
         ("follow_close", "Esegui 'chiudete' del canale", "bool", None, None),
         ("follow_partial", "Esegui 'chiudete parziale' del canale", "bool", None, None),
         ("partial_percent", "Percentuale da chiudere nei parziali (se non indicata)", "int", (1, 99), None),
@@ -188,6 +206,8 @@ SCHEMA = {
         ("kw_tp", "Parole per Take Profit", "str", None, None),
         ("kw_breakeven", "Frasi per 'SL a pareggio'", "str", None, None),
         ("kw_move_sl", "Frasi per 'nuovo SL a …'", "str", None, None),
+        ("kw_move_tp", "Frasi per 'nuovo TP a …'", "str", None, None),
+        ("kw_add_entry", "Frasi per 'aggiungi un'entrata a …'", "str", None, None),
         ("kw_close_all", "Frasi per 'chiudete'", "str", None, None),
         ("kw_close_partial", "Frasi per 'chiudete parziale'", "str", None, None),
         ("kw_cancel", "Frasi per 'cancellate l'ordine'", "str", None, None),
@@ -202,7 +222,8 @@ CHANNEL_KEYS = ["lot_mode", "fixed_lot", "risk_percent", "risk_money", "multi_tp
                 "default_sl_points", "follow_breakeven", "be_on_tp1", "be_after_points", "be_offset_points",
                 "tp_hit_action", "tp_hit_partial_percent", "zone_wait", "zone_wait_seconds", "zone_margin_points",
                 "min_sl_distance_pips", "tp_index", "lot_split", "sl_adjust_points", "tp_adjust_points",
-                "trailing_points", "trailing_step_points", "direction_filter"]
+                "trailing_points", "trailing_step_points", "direction_filter", "follow_move_sl", "follow_move_tp",
+                "follow_add_entry", "add_entry_max", "protect_chatter"]
 
 
 def for_channel(general: dict, cid) -> dict:
@@ -213,6 +234,10 @@ def for_channel(general: dict, cid) -> dict:
     return s
 
 
+# valori di base delle versioni precedenti: chi non li ha cambiati riceve quelli nuovi
+OLD_DEFAULTS = {"kw_move_sl": "MOVE SL, NEW SL, NUOVO SL, SPOSTA SL, SPOSTATE SL, SL A"}
+
+
 class SettingsStore:
     def __init__(self, path: Path):
         self.path = path
@@ -221,6 +246,9 @@ class SettingsStore:
         if path.exists():
             try:
                 saved = json.loads(path.read_text(encoding="utf-8"))
+                for k, old_default in OLD_DEFAULTS.items():      # parole chiave di base aggiornate
+                    if saved.get(k) == old_default:
+                        saved[k] = DEFAULTS[k]
                 self.data.update({k: v for k, v in saved.items() if k in DEFAULTS})
             except (OSError, ValueError):
                 pass

@@ -189,7 +189,7 @@ _P: dict = {}
 
 
 # impostazioni che cambiano la lettura dei messaggi: l'ottimizzatore non le tocca mai
-PARSE_KEYS = ("kw_", "symbol_aliases", "allowed_symbols", "default_symbol")
+PARSE_KEYS = ("kw_", "symbol_aliases", "allowed_symbols", "default_symbol", "protect_chatter")
 
 
 def _init(payload):
