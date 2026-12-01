@@ -1,5 +1,9 @@
-3.39
-Entrata in più («aggiungi un'entrata a …»): l'ordine resta valido solo finché il segnale di partenza è aperto.
-Quando il segnale si chiude (TP, SL o «chiudete» del canale) l'ordine dell'entrata in più viene cancellato subito,
-così non si apre più tardi un'operazione «a sorpresa» su un segnale finito. Le 4 ore (o la scadenza degli ordini
-pendenti che hai scelto) restano solo come limite massimo. Anche il Radar lo simula allo stesso modo.
+3.40
+Lettura dei segnali corretta per i canali che scrivono i TP in pips («TP: 100/200PIPS», «tp:50/100pips»): prima
+venivano letti come prezzi (TP a 100!) e le operazioni restavano aperte per settimane, sia nel Radar (guadagni finti
+enormi) sia nella copia vera (operazione senza TP). Ora il TP è a 100 e 200 pips dal prezzo di entrata vero.
+Letti anche più TP con la «/» («TP: 4442/4432»). Errori di battitura del canale: SL dalla parte sbagliata o lontanissimo
+(«Sell 4388, SL 4598») non viene usato; TP dalla parte sbagliata viene tolto (MetaTrader avrebbe rifiutato l'ordine).
+«Still hold the sell, move sl to 3986» è un nuovo SL, non un segnale. «Secure half» = chiudi metà.
+Il Radar avvisa se un'analisi è stata fatta con la lettura vecchia: premi «Aggiorna» su quei canali (e rifai
+«Migliora impostazioni»).

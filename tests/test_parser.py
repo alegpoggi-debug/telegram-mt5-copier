@@ -128,6 +128,28 @@ def main():
     for text in ("XAUUSD BUY NOW 4433 ✅\nSL : 4420\nTp : 4445\nTp : 4460", "VIP SIGNAL 🔥 XAUUSD SELL NOW 4170\nSl : 4180\nTp : 4165",
                  "XAUUSD SELL NOW 4847\nSl : 4856 ( 90 pip )\nTp : 4842", "XAUUSD SIGNAL BUY 4206 🔥"):
         check(P(text)["kind"] == "signal", f"segnale vero: «{text[:30]}…»", P(text).get("info"))
+    # ---- TP in pips, più TP con «/», errori di battitura del canale (canale «XAUUSD GOLD SIGNALS»)
+    r = P("Gold Sell Now @ 4192 - 4198\n\nSl: 4202\n\nTP: 100/200PIPS")
+    check(r["kind"] == "signal" and r["tps"] == [] and r.get("tp_pips") == [100.0, 200.0] and r["sl"] == 4202.0,
+          "«TP: 100/200PIPS»: distanze in pips, non prezzi", r)
+    r = P("gold sell now @ 4639-4649\n\nsl:4652\n\ntp:50/100pips")
+    check(r.get("tp_pips") == [50.0, 100.0], "«tp:50/100pips»", r)
+    r = P("Gold Sell Now @ 4120\nSl: 4130\nTP: 50/100")
+    check(r.get("tp_pips") == [50.0, 100.0] and not r["tps"], "TP piccolissimi senza «pips»: sono pips", r)
+    r = P("Gold Sell Now @ 4452 - 4457\n\nSl: 4462\n\nTP: 4442/4432")
+    check(r["tps"] == [4442.0, 4432.0], "«TP: 4442/4432»: due TP", r["tps"])
+    r = P("Gold Sell Now @ 4388 - 4395\n\nSl: 4598")
+    check(r["sl"] is None and r.get("sl_invalid") == 4598.0 and "errore di battitura" in r["info"],
+          "SL a 210 $ dall'entrata: errore di battitura, non usato", r)
+    r = P("Gold Sell Now @ 4028 - 4035\n\nSl: 3038\n\nTP: 100/200Pips")
+    check(r["sl"] is None and "non valido" in r["info"], "SL dalla parte sbagliata: non usato", r)
+    r = P("XAUUSD SELL NOW 4820\nSl :4830\nTp :4825\nTp :4810")
+    check(r["tps"] == [4810.0] and "4825" in r["info"], "TP dalla parte sbagliata: tolto", r)
+    r = P("XAUUSD BUY NOW 45645\nSl :4556\nTp :4570")
+    check(r["sl"] is None and not r["tps"] and not r.get("tp_pips"), "entrata sbagliata (45645): niente livelli assurdi", r)
+    kind("Still hold the sell, move sl to 3986", "move_sl", "new_sl", 3986.0)
+    kind("+50Pips ! Secure half now", "partial", "percent", 50.0)
+    kind("Close and secure half, keep it nice and clean zone.", "partial", "percent", 50.0)
     print(f"TUTTI I {len(PASSED)} TEST DEL LETTORE DEI SEGNALI SUPERATI")
 
 

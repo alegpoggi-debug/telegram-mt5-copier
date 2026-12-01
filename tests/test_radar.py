@@ -497,6 +497,11 @@ def main():
                   S(follow_add_entry=True), b3)
     check(sig[0].status == "vinto" and [x.status for x in sig if x.parent] == ["ordine mai eseguito"],
           "segnale chiuso al TP: l'entrata in più non si apre più tardi «a sorpresa»", [(x.status, x.parent) for x in sig])
+    # TP in pips: distanza dal prezzo di entrata vero
+    b4 = bars_from(flat + ramp(2000, 1985, 30) + [1985] * 10)
+    sig, *_ = run([(T0, "Gold Sell Now @ 2000 - 2005\nSl: 2010\nTP: 100/200PIPS", None)], S(multi_tp_mode="first"), b4)
+    check(sig[0].status == "vinto" and abs(sig[0].points - 1000) < 30, "«TP: 100/200PIPS»: chiusa a +100 pips",
+          (sig[0].status, sig[0].points))
     # ---- protezione: i riepiloghi dei risultati non diventano segnali
     sig, *_ = run([(T0, "Today's results\nXAUUSD BUY: +150 pips\nXAUUSD SELL: +80 pips", None)], S(), b)
     check(not sig, "riepilogo dei risultati: nessun segnale nel Radar")

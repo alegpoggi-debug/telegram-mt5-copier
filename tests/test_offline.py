@@ -469,6 +469,14 @@ async def main():
     await send(980, "Aggiungete un'entrata a 1998")
     check(any("nessuna operazione aperta" in t for _l, t in ui.logs[-4:]), "entrata in più senza segnale aperto: niente")
 
+    # ---------------------------------------------------------- 18d. TP in pips e SL sbagliato
+    await reset(multi_tp_mode="split")
+    await send(990, "Gold Sell Now @ 2000 - 2005\n\nSl: 2010\n\nTP: 100/200PIPS")
+    pos = sorted(eng.my_positions(), key=lambda x: -x["tp"])
+    check([round(x["tp"], 2) for x in pos] == [1990.0, 1980.0], "«TP: 100/200PIPS»: TP a 10 e 20 dollari dal prezzo", pos)
+    await reset()
+    await send(991, "Gold Sell Now @ 2000 - 2005\n\nSl: 2210")
+    check(not eng.my_positions(), "SL con errore di battitura (210 $): non copiato")
     # ---------------------------------------------------------- 19. TP raggiunto -> azioni
     await reset(tp_hit_action="partial_be", tp_hit_partial_percent=50, fixed_lot=0.1)
     await send(110, "BUY GOLD 2000 SL 1990 TP 2010")

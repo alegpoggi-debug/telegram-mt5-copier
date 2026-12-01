@@ -1612,7 +1612,7 @@ class Assistant:
         await self._radar_list(reps, text, refresh)
 
     async def _radar_card(self, name, cid, rep, text="", buttons: bool = True):
-        from . import optimizer as O
+        from . import optimizer as O, radar as R
         st, label, lot, ccy = self._radar_stats(rep, text)
         closed = st["wins"] + st["losses"]
         ties = max(0, st["executed"] - st["open"] - closed)
@@ -1621,6 +1621,9 @@ class Assistant:
                                                                    if self._ago_text(rep.generated) else "")]
         if rep.error:
             lines.append(f"⚠️ {html.escape(rep.error)}")
+        if getattr(rep, "reader", 0) < R.READER:
+            lines.append("⚠️ Analisi fatta prima che migliorassi la lettura dei segnali: i numeri possono essere "
+                         f"sbagliati. Scrivimi «analizza {html.escape(name)} col radar» per rifarla.")
         lines.append(f"Segnali: {st['signals']} · simulati: {st['executed']} · ignorati: {st['ignored']}"
                      + (f" · senza prezzi: {st['no_data']}" if st["no_data"] else ""))
         if closed or ties:

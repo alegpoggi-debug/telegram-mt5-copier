@@ -87,6 +87,7 @@ class RSignal:
     exit_reason: str = ""        # TP, SL, Pareggio, TP + pareggio, Chiuso dal canale…
     spark: list = field(default_factory=list)   # miniatura del grafico: [[tempo, prezzo], …]
     parent: int | None = None    # entrata in più («aggiungi un'entrata a …»): il messaggio del segnale di partenza
+    tp_pips: list = field(default_factory=list)   # «TP: 100/200 PIPS»: distanze dall'entrata (1 pip = 10 punti)
 
 
 @dataclass
@@ -119,6 +120,7 @@ class Report:
     settings_sig: str = ""                           # impostazioni del Radar usate per questa analisi
     specs: dict = field(default_factory=dict)        # dati del simbolo dal broker (valore del punto, swap)
     points: dict = field(default_factory=dict)       # dimensione del punto per simbolo (da MetaTrader)
+    reader: int = 0                                   # versione della lettura dei segnali usata (vedi READER)
 
     def to_json(self) -> str:
         d = asdict(self)
@@ -139,6 +141,10 @@ def save_report(rep: Report):
     with _REPORTS_LOCK:
         _REPORTS.pop(str(p), None)
 
+
+# versione della lettura dei segnali: le analisi fatte con una lettura più vecchia vanno rifatte («Aggiorna»)
+# 2 = 3.40: TP in pips, più TP con «/», errori di battitura negli SL/TP, protezione dai messaggi non istruzioni
+READER = 2
 
 _REPORTS: dict = {}            # analisi già lette: si rileggono dal disco solo se il file cambia
 _REPORTS_LOCK = threading.Lock()
@@ -386,6 +392,8 @@ def simulate_signal(sig: RSignal, bars: list, events: list, s: dict, spread: flo
             sig.entry_t = sig.entry_p = None
             return
     tps = [] if s["reverse"] else list(sig.tps)
+    if not tps and sig.tp_pips and not s["reverse"]:
+        tps = [entry_p + side * p_ * 10 * pt for p_ in sig.tp_pips]
     mode = s["multi_tp_mode"]
     if tps:
         if mode == "first":
@@ -721,7 +729,8 @@ def analyze(messages: list[dict], s: dict, resolve, rates_for, spreads: dict | N
             if otype in ("limit", "stop") and r["entry"] is None:
                 otype = "market"
             sig = RSignal(m["id"], m["t"], sym or r["symbol"], side, otype, r["entry"], r.get("entry2"),
-                          r["sl"], list(r["tps"]), m["text"][:500], edited=bool(m.get("edited")))
+                          r["sl"], list(r["tps"]), m["text"][:500], edited=bool(m.get("edited")),
+                          tp_pips=list(r.get("tp_pips") or []))
             if not sym:
                 sig.status = "ignorato: simbolo non trovato sul broker"
             else:
@@ -1216,6 +1225,7 @@ async def scan(engine, cid: int, name: str, days: int, progress=lambda text: Non
         currency = next(iter(specs.values())).get("currency") or currency
     rep = Report(cid, name, days, generated, signals, rmsgs, stats, equity, spreads=spread_pts,
                  usd_to_acc=usd_to_acc, currency=currency if (usd_to_acc or specs) else "USD", note=note,
-                 precise=precise and bool(specs), settings_sig=settings_sig(s), specs=specs, points=points)
+                 precise=precise and bool(specs), settings_sig=settings_sig(s), specs=specs, points=points,
+                 reader=READER)
     save_report(rep)
     return rep

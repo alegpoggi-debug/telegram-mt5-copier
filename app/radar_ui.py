@@ -552,6 +552,9 @@ class RadarPanel(QWidget):
                                      "«Installa il ponte», poi «Compila» in MetaEditor")
                                   + (" · ⚠ impostazioni cambiate dopo questa analisi: premi «Aggiorna»"
                                      if stale else "")
+                                  + (" · ⚠ la lettura dei segnali è stata migliorata dopo questa analisi (per esempio TP "
+                                     "in pips ed errori di battitura del canale): premi «Aggiorna» per i risultati giusti"
+                                     if getattr(rep, "reader", 0) < radar.READER else "")
                                   + (f" · {rep.error}" if rep.error else ""))
 
     # ---------------------------------------------------------------- migliora impostazioni

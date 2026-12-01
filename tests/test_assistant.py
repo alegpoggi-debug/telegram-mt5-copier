@@ -471,7 +471,11 @@ def main():
     check(wait_until(lambda: eng.settings["notify_close"] is True), "notifiche riattivate")
     # «ripeti», «non ho capito», domande non capite
     t1, _d = reply("guadagno medio")
-    t, _d = reply("ripeti")
+    QTest.qWait(400)                      # la risposta può arrivare in più messaggi: aspetto che finisca
+    n0 = len(SENT)
+    write("ripeti")
+    check(wait_until(lambda: any(x.startswith("🔁") for x in texts(n0))), "risposta a «ripeti»", texts(n0))
+    t = next(x for x in texts(n0) if x.startswith("🔁"))
     check(t.startswith("🔁") and "Per operazione" in t, "ripete l'ultima risposta", t)
     t, d = reply("non ho capito")
     kb = d.get("reply_markup", "")

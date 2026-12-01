@@ -651,6 +651,9 @@ class Engine:
             if s["no_sl_mode"] == "default" or s["reverse"]:
                 sl_points = s["default_sl_points"]
         tp_points = 0
+        # «TP: 100/200 PIPS»: distanze dall'entrata (1 pip = 10 punti), calcolate sul prezzo vero dal ponte
+        if not tps_in and r.get("tp_pips") and not s["reverse"]:
+            tps_in = [("pts", int(round(p * 10))) for p in r["tp_pips"]]
         if not tps_in and (s["no_tp_mode"] == "default" or s["reverse"]):
             tp_points = s["default_tp_points"]
 
@@ -712,6 +715,9 @@ class Engine:
         for tp, w in zip(tps, weights):
             if w <= 0:
                 continue        # ripartizione con 0% su questo TP (es. «100»): nessun ordine da 0 lotti (verrebbe rifiutato)
+            order_tp_points = tp_points
+            if isinstance(tp, tuple):                 # TP in pips: lo calcola il ponte dal prezzo di entrata
+                order_tp_points, tp = tp[1], 0.0
             vol, risk = 0.0, 0.0
             if s["lot_mode"] == "fixed":
                 vol = s["fixed_lot"] * w if split_mode else s["fixed_lot"]
@@ -724,7 +730,7 @@ class Engine:
                 "action": "OPEN", "symbol": sym, "side": side.upper(), "otype": otype.upper(),
                 "price": r["entry"] if otype != "market" else 0, "entry_ref": r["entry"] or 0,
                 "sl": sl or 0, "tp": tp or 0, "volume": vol, "risk_money": risk, "max_lot": round(cap, 4),
-                "sl_points": sl_points, "tp_points": tp_points if not tp else 0,
+                "sl_points": sl_points, "tp_points": order_tp_points if not tp else 0,
                 "sl_adj": s["sl_adjust_points"], "tp_adj": s["tp_adjust_points"],
                 "max_dist": s["max_entry_distance_points"] if otype == "market" else 0,
                 "expiry_min": s["pending_expiry_min"] if otype != "market" else 0,

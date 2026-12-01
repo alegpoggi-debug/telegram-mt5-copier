@@ -154,10 +154,15 @@ def _parse(text: str, s: dict, broker_symbols: list[str] | None = None) -> dict:
     tp_p = _kw_pattern(_sw(s["kw_tp"]), digit_after=True)
     tp_spans = []
     if tp_p:
-        for m in re.finditer(rf"{tp_p}\s*(?:\d{{1,2}}(?![\d.]))?{SEP}(?:(?:A|AT|TO|AL)\s+)?{NUM}", work):
+        for m in re.finditer(rf"{tp_p}\s*(?:\d{{1,2}}(?![\d.]))?{SEP}(?:(?:A|AT|TO|AL)\s+)?{NUM}"
+                             rf"((?:\s*/\s*\d+(?:\.\d+)?)*)\s*(PIPS?|PUNTI|POINTS?)?(?![A-Z])", work):
             if any(a <= m.start() < b for a, b in sl_spans):
                 continue
-            res["tps"].append(float(m.group(1)))
+            vals = [float(m.group(1))] + [float(x) for x in re.findall(r"\d+(?:\.\d+)?", m.group(2) or "")]
+            if m.group(3):                       # «TP: 100/200 PIPS»: distanze dall'entrata, non prezzi
+                res["tp_pips"] = res.get("tp_pips", []) + [v if m.group(3).startswith("PIP") else v / 10 for v in vals]
+            else:                                # «TP: 4442/4432»: più TP separati da «/»
+                res["tps"] += vals
             tp_spans.append(m.span())
 
     # --- entrata
@@ -182,9 +187,17 @@ def _parse(text: str, s: dict, broker_symbols: list[str] | None = None) -> dict:
         res["entry"] = None  # era un numero dentro il nome del simbolo
 
     pct = re.search(r"(\d{1,3})\s*%", t)
+    if side:
+        _sanity(res, side)
+
+    # «Still hold the sell, move SL to 3986»: è un nuovo SL, non un segnale
+    if side and res["entry"] is None and not res["tps"] and not res.get("tp_pips") \
+            and _move(t, s.get("kw_move_sl", ""), res, "new_sl"):
+        res["kind"] = "move_sl"
+        return res
 
     # --- nuovo segnale?
-    if side and (res["sl"] is not None or res["tps"]):
+    if side and (res["sl"] is not None or res["tps"] or res.get("tp_pips")):
         res["kind"] = "signal"
         res["side"] = side
         if not symbol and s.get("default_symbol"):
@@ -232,8 +245,37 @@ def _parse(text: str, s: dict, broker_symbols: list[str] | None = None) -> dict:
     elif side and res["entry"] is not None:
         res["kind"] = "signal"
         res["side"] = side
-        res["info"] = "segnale senza SL e senza TP"
+        res["info"] = "; ".join(x for x in (res.get("info"), "segnale senza SL e senza TP") if x)
     return res
+
+
+def _sanity(res: dict, side: str):
+    """Livelli impossibili nel segnale (errori di battitura del canale):
+    - TP piccolissimi rispetto all'entrata («TP: 100/200» con entrata 4192): sono pips, non prezzi;
+    - SL dalla parte sbagliata o a più del 3% dall'entrata («Sell 4388, SL 4598»): lo SL non vale (si comporta come
+      un segnale senza SL, cioè di base viene ignorato) e lo scrive;
+    - TP dalla parte sbagliata o a più del 10%: tolti."""
+    if res["entry"] is None:
+        return
+    lo = min(res["entry"], res["entry2"] if res.get("entry2") is not None else res["entry"])
+    hi = max(res["entry"], res["entry2"] if res.get("entry2") is not None else res["entry"])
+    ref = (lo + hi) / 2
+    buy = side == "buy"
+    if res["tps"] and all(v < 0.2 * ref and v <= 1000 for v in res["tps"]):
+        res["tp_pips"] = res.get("tp_pips", []) + res["tps"]
+        res["tps"] = []
+    notes = []
+    sl = res["sl"]
+    if sl is not None and ((buy and sl >= lo) or (not buy and sl <= hi) or abs(sl - ref) / ref > 0.03):
+        notes.append(f"SL {sl:g} non valido (errore di battitura?)")
+        res["sl_invalid"] = sl
+        res["sl"] = None
+    good = [v for v in res["tps"] if ((v > hi) if buy else (v < lo)) and abs(v - ref) / ref <= 0.10]
+    if len(good) != len(res["tps"]):
+        notes.append("TP non validi tolti: " + ", ".join(f"{v:g}" for v in res["tps"] if v not in good))
+        res["tps"] = good
+    if notes:
+        res["info"] = "; ".join(notes)
 
 
 # parole chiave troppo comuni per valere da sole (es. «I'll BE glad», «nothing comes CLOSE»): valgono solo
@@ -421,7 +463,8 @@ def entry_window(buy, entry, entry2, sl, s, pt, zone=True):
 def describe(r: dict) -> str:
     k = r["kind"]
     if k == "signal":
-        tps = ", ".join(f"{x:g}" for x in r["tps"]) or "nessuno"
+        tps = ", ".join(f"{x:g}" for x in r["tps"]) or (
+            ", ".join(f"+{x:g} pips" for x in r["tp_pips"]) if r.get("tp_pips") else "nessuno")
         entry = "mercato" if r["entry"] is None else f"{r['entry']:g}" + (f"-{r['entry2']:g}" if r.get("entry2") else "")
         sl = "nessuno" if r["sl"] is None else f"{r['sl']:g}"
         extra = f" ({r['info']})" if r.get("info") else ""
