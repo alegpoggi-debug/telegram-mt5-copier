@@ -1,5 +1,11 @@
-3.41
-MetaTrader con due installazioni (quello di MetaQuotes e quello del broker): l'app ora trova da sola quello in cui il
-ponte è acceso, e se il ponte non risponde lo cerca ogni 10 secondi negli altri MetaTrader del Mac. Prima guardava
-sempre il primo trovato e restava «scollegato».
-«Installa il ponte» ora lo mette anche nel MetaTrader dei broker con nomi diversi (es. «IC Markets MetaTrader 5»).
+3.42
+Bot su Telegram:
+- Capisce meglio le domande: «come si chiama il conto», «quante operazioni ho aperte», «quanti euro ho», «sono in
+  perdita?», «e quanto vale l'oro?» dopo un resoconto e altre frasi a cui prima rispondeva con un'altra cosa.
+- Conto: oltre a saldo, patrimonio e margine ora dice a chi è intestato, il broker, la leva e il margine usato.
+- «Quanto rischio adesso?»: quanto perderesti se tutte le operazioni aperte prendessero lo stop loss.
+- Screenshot di MetaTrader: scrivi «screenshot» (o «screenshot dell'oro a 5 minuti», o premi 📸 Screenshot) e ti
+  manda la foto del grafico vero di MetaTrader. Con «🔴 In diretta» la foto si aggiorna da sola ogni 5 secondi per
+  5 minuti; «⏹ Ferma» la blocca.
+Per nome del conto, leva e screenshot va aggiornato il ponte una volta: Impostazioni → MetaTrader → «Installa il
+ponte», poi in MetaEditor apri TelegramBridge e premi «Compila». Senza aggiornarlo tutto il resto funziona come prima.

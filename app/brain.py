@@ -50,6 +50,8 @@ gennaio febbraio marzo aprile maggio giugno luglio agosto settembre ottobre nove
 media medie medio durata record proiezione stima striscia consecutive filotto confronta confronto paragona
 rispetto differenza significa spiegami definizione serve aggiornami novita successo riassunto situazione
 fascia orari giornata migliore peggiore sempre ultime ore quest
+metatrader schermo schermata schermate diretta live screen screenshot realtime intestato intestatario chiama
+rischiando rischierei perderei perdo
 """.split())
 
 COMMON = set("""
@@ -242,7 +244,7 @@ RULES = [
     ("navigation", r"\b(dove (trovo|si trova|si trovano|vedo|si vede|si vedono|si cambia|si cambiano|cambio|metto|"
                    r"si mette|aggiungo|si aggiunge|attivo|si attiva|imposto|si imposta|clicco|premo|tocco|vado)|"
                    r"in che punto|in quale (pagina|parte|schermata|menu)|in che (pagina|schermata|menu))\b", None),
-    ("howto", _Q_HOW, None),
+    ("howto", _Q_HOW, r"\bcome si chiam\w*\b"),
     ("explain", r"\b(cos e|cosa e|che cos e|che cosa e|cosa significa|che significa|cosa vuol dire|che vuol dire|"
                 r"cosa vuole dire|cosa si intende|significato|definizione|spiegami (cos|cosa|che|il|la|lo|l|un|una|"
                 r"gli|le|i)|a cosa serve|a cosa servono|a che serve|come funziona|come funzionano|cosa sono|"
@@ -272,6 +274,11 @@ RULES = [
               r"(potrebbe|potrebbero) (guadagnare|rendere|fare|vincere)|guadagnerebbe\w*|renderebbe\w*|"
               r"se copiassi|analisi del canale|sto osservando|"
               r"osservati|osservo|quanti segnali (ha|hanno) (mandato|inviato|pubblicato))\b", None),
+    ("at_risk", r"\bquanto (sto rischiando|stiamo rischiando|rischio (adesso|ora|in questo momento|in tutto|al momento|"
+                r"con le aperte|sulle aperte)|posso perdere|potrei perdere|perdo se|perderei|rischierei)\b"
+                r"|\bse (va|vanno|prende|prendono|tocca|toccano|arriva|arrivano) (allo|lo|gli|agli|al|ai) (stop|sl)\b"
+                r"|\brischio (aperto|attuale|in corso|totale)\b|\b(a|in) rischio\b"
+                r"|\b(cosa|che cosa|quanto) (ho|c e|metto) a rischio\b", None),
     ("next_signal", r"\b(prossimo segnale|prossimi segnali|prossima operazione|prossima entrata|quando arriva\w* (il |un |i |dei )?"
                     r"(prossimo |nuovo |nuovi |altro |altri )?segnal\w*|quando (mandano|manda|mandera|manderanno|"
                     r"pubblica|pubblicano)|(a che ora|quando) arrivano (di solito |solitamente )?(i )?segnali)\b",
@@ -307,7 +314,9 @@ RULES = [
      None),
     ("status", r"\b(stai andando|stai girando|stai funzionando|sei attivo|sei acceso|sei collegato|sei online|"
                r"sei vivo|sei sveglio|non si collega|non si connette|non funziona|non va|non parte|si e bloccato|"
-               r"e bloccato|disconness\w*|scollegat\w*|non e collegat\w*)\b", r"\b(canal\w*|perche)\b"),
+               r"e bloccato|disconness\w*|scollegat\w*|non e collegat\w*)\b"
+               r"|\b(come va|come sta|com e|tutto ok con|tutto bene con) (metatrader|mt5)\b",
+     r"\b(canal\w*|perche|conto|account)\b"),
     ("joke", r"\b(barzellett\w*|battut\w*|fammi ridere|scherzo|fai ridere|qualcosa di divertente)\b", None),
     ("identity", r"\b(chi sei|come ti chiami|sei un robot|sei un bot|sei (una |un )?(ai|ia|intelligenza|umano|persona|"
                  r"vero)|chi ti ha (fatto|creato|programmato)|cosa sei|tuo nome|con chi (sto parlando|parlo)|"
@@ -341,7 +350,7 @@ RULES = [
                         r"\b(lott\w*|rischio|distanza|attesa|margine|impostazion\w*|lot|massimo|minimo)\b"
                         r"|\b(lotto|rischio) (a|al) \d", None),
     ("positions", r"\b(lotti (ho )?apert\w*|lotti in totale|volume aperto|quanti lotti ho)\b", None),
-    ("settings", r"\b(notific\w*|aspetta il prezzo|attesa del prezzo|fascia di entrata|lott\w*|rischio|rischi|rischiando|rischiare|rischi per|impostazion\w*|modalita prova|in prova|conto reale|quante operazioni "
+    ("settings", r"\b(notific\w*|aspetta il prezzo|attesa del prezzo|fascia di entrata|lott\w*|rischio|rischi|rischiando|rischiare|rischi per|impostazion\w*|modalita prova|in prova|quante operazioni "
                  r"(posso|al massimo)|massimo di|distanza minima|come sei impostato|configurazion\w*|configurat\w*|"
                  r"riepilogo serale|a che ora (mi )?(mandi|invii|arriva|arrivano|manderai) (il )?(riepilogo|"
                  r"resoconto|notific\w*))\b", None),
@@ -364,15 +373,24 @@ RULES = [
                 r"vincita piu|perdita piu|peggior perdita|di sempre)\b", None),
     ("averages", r"\b(in media|media|medie|medio|mediamente|profit factor|fattore di profitto|aspettativa|expectancy|"
                  r"quanto (dura|durano)|durata)\b", None),
-    ("floating", r"\b(sto|stiamo|stanno|sono) (guadagn\w*|perd\w*|in positivo|in negativo)\b|\b(in questo momento|al momento|adesso|"
+    ("floating", r"\b(sto|stiamo|stanno|sono) (guadagn\w*|perd\w*|in positivo|in negativo|in perdita|in guadagno|"
+                 r"in profitto|in rosso|in verde)\b|\bquanto (sto|stiamo|stanno) (facendo|andando)\b|\b(profitto|guadagno|perdita) (apert[oa]|latente)\b|\b(in questo momento|al momento|adesso|"
                  r"ora|attualmente|in corso)\b.*\b(guadagn\w*|perd\w*|profitt\w*|in positivo|in negativo|verde|rosso)\b"
                  r"|\b(profitto|guadagno) (in corso|flottante|attuale)\b|\bflottante\b", None),
+    ("screen", r"\b(screenshot\w*|screen|schermat\w*|schermo|cattura (lo |dello )?schermo|in diretta|diretta|"
+               r"tempo reale|real ?time|live)\b"
+               r"|\b(vedere|mostra\w*|foto\w*|immagin\w*|grafic\w*|guarda\w*|vedi)\b.*\b(metatrader|mt5|meta trader)\b"
+               r"|\b(metatrader|mt5)\b.*\b(foto\w*|immagin\w*|vedere|mostra\w*|grafic\w*)\b",
+     r"\b(ultim[ao]|precedente|successiva|quell[ao]|operazione|trade|posizione|conto|saldo|collegat\w*|"
+     r"scollegat\w*|install\w*|come (si|faccio|posso)|dove)\b|\d{4,}"),
     ("chart", r"\b(foto|fotografia|grafico|grafici|graficamente|immagine|immagini|screenshot|screen|chart|candele)\b"
               r"|\b(ultim[ao]|quell[ao]|precedente|prossima|successiva) (operazione|trade|posizione)\b"
               r"|^(la |l )?(precedente|successiva|prossima|un altra|altra)$|\b(com e|come e) andata l ultima\b"
               r"|\b(vedere|mostra\w*|vedi|guarda)\b.*#?\b\d{4,}\b|\b(vedere|mostra\w*|vedi) (l |la )?ultima\b", None),
     ("account", r"\b(saldo|conto|equity|margine|capitale|soldi|patrimonio|portafoglio|quanto ho|broker|leva|leverage|"
-                r"server|numero di conto|numero del conto|login|intestat\w*)\b",
+                r"server|numero di conto|numero del conto|login|intestat\w*|account)\b"
+                r"|\bquant[io] (euro|dollari) (ho|ci sono|c e)\b|\bho sopra\b|\b(demo|reale) o (demo|reale)\b"
+                r"|\bsono (su|in|sul|nel) (un )?(demo|reale)\b",
      r"\b(ho|abbiamo) (guadagnato|perso|fatto|vinto)\b"),
     ("history", r"\b(storico|storia|ultime operazioni|ultimi trade|chiuse|chiusi|chiusa|chiuso|operazioni passate|"
                 r"concluse|conclusi|terminate|terminati|completate)\b",
@@ -382,7 +400,7 @@ RULES = [
                   r"stop loss|take profit|sl|tp|quanto manca|a che punto|in ballo|in piedi|(sta|stanno) girando|"
                   r"dove (sono|e|sta|stanno) (gli |lo |il |i )?(stop|sl|tp|take|target)|(che|quali) (operazioni|trade|"
                   r"posizioni) (stanno|sono|ci sono|ho))\b",
-     r"\b(quant[ei]|quanti)\b(?!.*\blotti\b).*\b(ho|hai|ha|abbiamo) apert\w*"),
+     r"\b(quant[ei]|quanti)\b(?!.*\blotti\b).*\b(ho|hai|ha|abbiamo) aperto\b"),
     ("report", r"\b(resocont\w*|riepilog\w*|report|bilancio|rendiconto|sommario|risultat\w*|guadagn\w*|profitt\w*|"
                r"pers[oaie]|perdit\w*|vint[oaie]|vincit\w*|percentual\w*|win ?rate|andando|andata|andato|andate|"
                r"quanto|quante|quanti|statistic\w*|oggi|ieri|settiman\w*|mese|anno|giorni|ho fatto|abbiamo fatto|"
@@ -431,7 +449,7 @@ CHAT = {"greet", "thanks", "ack", "yes", "no", "praise", "insult", "goodnight", 
 # richieste che possono continuare con «e ieri?», «e l'oro?», «e il canale X?»
 FOLLOW_UP = {"report", "positions", "chart", "history", "drawdown", "channels_rank", "price", "spread", "account",
              "compare", "best_time", "averages", "projection", "streak", "records", "channel_info", "radar", "optimizer",
-             "settings", "next_signal"}
+             "settings", "next_signal", "screen", "at_risk"}
 # cosa proporre quando non è sicuro («Intendevi…?»)
 LABELS = {
     "report": "📊 Un resoconto", "positions": "📂 Le operazioni aperte", "chart": "📈 Il grafico di un'operazione",
@@ -448,6 +466,7 @@ LABELS = {
     "joke": "😄 Una battuta", "channel_info": "📡 Un canale", "radar": "📡 I risultati del Radar",
     "optimizer": "🔧 Le impostazioni consigliate", "improve": "⚡ Analizzare e migliorare un canale",
     "combo": "🧩 I canali che funzionano meglio insieme",
+    "screen": "📸 Uno screenshot di MetaTrader", "at_risk": "🛡 Quanto rischi con le aperte",
     "navigation": "🧭 Dove trovare qualcosa nell'app",
     "change_settings": "⚙️ Cambiare un'impostazione", "safety": "🛡 La sicurezza", "next_signal": "⏳ Il prossimo segnale",
     "missed": "📝 Le domande che non ho capito", "notify_control": "🔔 Cambiare le notifiche",
@@ -475,6 +494,36 @@ def is_follow_up(text: str) -> bool:
     return bool(re.match(r"^(e|ed|invece|mentre|anche|pure|e invece|e per|e con|e su|e nel|e nella|e del|e della|"
                          r"e quello|e quella|e il|e la|e lo|e l|e i|e le|e gli|e a|e di|e da)\b", t)) \
         and len(t.split()) <= 8
+
+
+def timeframe(text: str) -> str:
+    """Il periodo delle candele nominato («a 5 minuti», «m15», «orario», «giornaliero»…), o ""."""
+    t = clean(text)
+    for tf, pat in (("M15", r"\b(15|quindici) minut\w*|\bquarto d ora\b|\bm15\b"),
+                    ("M30", r"\b(30|trenta) minut\w*|\bmezz ?ora\b|\bm30\b"),
+                    ("M5", r"\b(5|cinque) minut\w*|\bm5\b"),
+                    ("M1", r"\b(1|un|uno) minut\w*|\bm1\b"),
+                    ("H4", r"\b(4|quattro) ore\b|\bh4\b"),
+                    ("H1", r"\b(1|un|una) ora\b|\bh1\b|\b(grafico|candele) orari[oe]\b|\borario\b(?! (migliore|peggiore))"),
+                    ("D1", r"\bgiornalier\w*|\bdaily\b|\bd1\b|\b(1|un) giorno\b")):
+        if re.search(pat, t):
+            return tf
+    return ""
+
+
+def core_intent(text: str, channels=()) -> str:
+    """Cosa chiede la frase senza periodi, strumenti e nomi di canali («e quanto vale l'oro?» → price,
+    «e l'oro?» → unknown): serve a capire se è una domanda nuova o il seguito di quella di prima."""
+    t = " " + clean(text) + " "
+    t = re.sub(_PERIOD_WORDS, " ", t)
+    for names in INSTRUMENTS.values():
+        for n in names:
+            t = t.replace(f" {n} ", " ")
+    for name in find_channels(text, channels):
+        for w in norm(name).split():
+            t = re.sub(rf"\b{re.escape(w)}\b", " ", t)
+    t = re.sub(r"\s+", " ", t).strip()
+    return understand(t) if t else "unknown"
 
 
 _PERIOD_WORDS = (r"\b(oggi|ieri|settiman\w*|mese|mesi|anno|giorn\w*|lunedi|martedi|mercoledi|giovedi|venerdi|sabato|"

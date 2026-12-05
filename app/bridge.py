@@ -90,6 +90,27 @@ class Bridge:
         except OSError:
             return []
 
+    async def screenshot(self, symbol: str = "", tf: str = "", w: int = 1280, h: int = 720) -> tuple:
+        """Foto del grafico in MetaTrader (ponte 2.10). Ritorna (png, simbolo, secondi per candela, errore)."""
+        res = await self.send({"action": "SHOT", "symbol": symbol, "tf": tf, "w": w, "h": h}, timeout=25)
+        msg = res.get("msg", "")
+        if res.get("ok") != "1":
+            return None, symbol, 0, msg or "errore sconosciuto"
+        name, _s, rest = msg.partition(";")
+        sym, _s, secs = rest.partition(";")
+        f = self.dir / name
+        try:
+            png = f.read_bytes()
+        except OSError as e:
+            return None, symbol, 0, f"screenshot non leggibile ({e})"
+        finally:
+            f.unlink(missing_ok=True)
+        try:
+            secs = int(secs)
+        except ValueError:
+            secs = 0
+        return png, sym or symbol, secs, None
+
     # ---------- comandi ----------
     async def send(self, cmd: dict, timeout: float = 15.0) -> dict:
         cid = uuid.uuid4().hex[:12]
@@ -133,7 +154,7 @@ def _parse_kv(text: str) -> dict:
 
 
 def parse_state(text: str) -> dict:
-    st = {"account": None, "positions": [], "orders": [], "time": None, "symbols": {}}
+    st = {"account": None, "positions": [], "orders": [], "time": None, "symbols": {}, "ea_version": 200}
     for line in text.splitlines():
         parts = line.strip().split("|")
         if not parts or not parts[0]:
@@ -150,6 +171,10 @@ def parse_state(text: str) -> dict:
                     "free_margin": float(parts[6]),
                     "server": parts[7],
                 }
+                if len(parts) >= 14:                     # ponte 2.10: nome, broker, leva, margine, profitto
+                    st["account"].update({"name": parts[8], "company": parts[9], "leverage": int(parts[10]),
+                                          "margin": float(parts[11]), "margin_level": float(parts[12]),
+                                          "profit": float(parts[13])})
             elif kind == "pos" and len(parts) >= 12:
                 st["positions"].append({
                     "ticket": int(parts[1]),
@@ -181,6 +206,8 @@ def parse_state(text: str) -> dict:
                                            "bid": float(parts[4]), "ask": float(parts[5])}
             elif kind == "time" and len(parts) >= 2:
                 st["time"] = parts[1]
+            elif kind == "ver" and len(parts) >= 2:
+                st["ea_version"] = int(parts[1])
         except (ValueError, IndexError):
             continue
     return st

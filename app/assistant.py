@@ -21,13 +21,14 @@ import math
 import random
 import re
 import time
+import urllib.error
 import urllib.request
 import uuid
 
 from . import knowledge
 from .brain import (ACTIONS, CHAT, DANGER, FOLLOW_UP, LABELS, NICE, Semantic, analyze, bounds, clean, find_channels,
-                    half_requested, is_follow_up, match_symbols, mentions_period, norm, period, period_words, route,
-                    sides_named, split_multi, symbol_names, tickets_in, understand)
+                    core_intent, half_requested, is_follow_up, match_symbols, mentions_period, norm, period, period_words,
+                    route, sides_named, split_multi, symbol_names, tickets_in, timeframe, understand)
 from .brain_examples import pairs as _example_pairs
 from .config import DATA_DIR
 from .notifier import API, money, num, price
@@ -41,7 +42,7 @@ MEMORY = DATA_DIR / "assistente.json"   # frasi che l'assistente ha imparato da 
 MENU = {"keyboard": [["📊 Oggi", "📅 Settimana", "🗓 Mese"],
                      ["📂 Aperte", "📈 Ultima operazione", "💰 Conto"],
                      ["🥇 Prezzo oro", "📡 Ultimo segnale", "🏆 Canale migliore"],
-                     ["⏸ Pausa", "▶️ Riprendi", "❓ Aiuto"]],
+                     ["⏸ Pausa", "▶️ Riprendi", "📸 Screenshot", "❓ Aiuto"]],
         "resize_keyboard": True, "is_persistent": True}
 
 HELP = ("Scrivimi come scriveresti a una persona, anche con errori o abbreviazioni, e anche più domande insieme 🙂 "
@@ -54,9 +55,12 @@ HELP = ("Scrivimi come scriveresti a una persona, anche con errori o abbreviazio
         "📂 <b>Operazioni</b>: «cosa ho aperto?», «sto guadagnando?», «quanto manca al TP?», "
         "«ultime chiuse», «perché si è chiusa?»\n"
         "📈 <b>Grafici</b>: «fammi vedere l'ultima operazione», «foto dell'oro», poi «la precedente»\n"
+        "📸 <b>MetaTrader dal vivo</b>: «screenshot», «screenshot dell'oro a 5 minuti»; con «🔴 In diretta» la foto si "
+        "aggiorna da sola ogni 5 secondi\n"
         "📡 <b>Canali e segnali</b>: «quale canale rende di più?», «ultimo segnale», «perché non ha copiato?», "
         "«aggiornami»\n"
-        "💰 <b>Conto e mercato</b>: «quanto ho sul conto?», «prezzo dell'oro», «il mercato è aperto?»\n"
+        "💰 <b>Conto e mercato</b>: «quanto ho sul conto?», «come si chiama il conto?», «quanto rischio adesso?», "
+        "«prezzo dell'oro», «il mercato è aperto?»\n"
         "📡 <b>Radar</b>: «cosa dice il radar?», «quanto potrebbe guadagnare Segnali Pro?», «analizza Segnali Pro col "
         "radar», «impostazioni consigliate»\n"
         "🧩 <b>Canali insieme</b>: «quali canali funzionano meglio insieme?»\n"
@@ -103,6 +107,30 @@ def _post_photo(token: str, chat_id: str, png: bytes, caption: str, markup: dict
         return json.loads(r.read().decode())
 
 
+def _post_media(token: str, chat_id: str, message_id: int, png: bytes, caption: str, markup: dict | None = None,
+                timeout: float = 40) -> dict:
+    """Sostituisce la foto di un messaggio già mandato (per lo screenshot in diretta)."""
+    b = uuid.uuid4().hex
+    media = {"type": "photo", "media": "attach://photo", "caption": caption, "parse_mode": "HTML"}
+    fields = {"chat_id": chat_id, "message_id": str(message_id), "media": json.dumps(media)}
+    if markup:
+        fields["reply_markup"] = json.dumps(markup)
+    parts = [f'--{b}\r\nContent-Disposition: form-data; name="{k}"\r\n\r\n{v}\r\n'.encode() for k, v in fields.items()]
+    parts.append(f'--{b}\r\nContent-Disposition: form-data; name="photo"; filename="metatrader.png"\r\n'
+                 f'Content-Type: image/png\r\n\r\n'.encode() + png + b"\r\n")
+    parts.append(f"--{b}--\r\n".encode())
+    req = urllib.request.Request(f"{API}/bot{token}/editMessageMedia", data=b"".join(parts),
+                                 headers={"Content-Type": f"multipart/form-data; boundary={b}"})
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as r:
+            return json.loads(r.read().decode())
+    except urllib.error.HTTPError as e:            # Telegram risponde 400/429 con una spiegazione
+        try:
+            return json.loads(e.read().decode())
+        except ValueError:
+            return {"ok": False, "description": str(e)}
+
+
 def _has(t: str, pattern: str) -> bool:
     return re.search(pattern, t) is not None
 
@@ -144,6 +172,10 @@ class Assistant:
         self.engine = engine
         self.renderer = None            # disegna il grafico come immagine (lo collega la finestra dell'app)
         self.post_photo = _post_photo   # sostituibile nei test
+        self.post_media = _post_media
+        self.shot = {}                  # ultimo screenshot di MetaTrader: simbolo, periodo, messaggio
+        self.live = None                # screenshot in diretta in corso (asyncio.Task)
+        self.LIVE_EVERY, self.LIVE_FOR = 5, 300     # ogni 5 secondi per 5 minuti
         self.pending: dict[str, dict] = {}
         self.ctx: dict = {}             # di cosa si stava parlando
         self.offset = None
@@ -418,14 +450,20 @@ class Assistant:
                 await self._answer(intent, piece, ctx)
             return
         nav = _has(clean(text), r"\b(precedente|prima|un altra|altra|successiva|prossima|dopo)\b")
-        entity = mentions_period(text) or symbol_names(text) or find_channels(text, names)
-        if ctx.get("intent") in FOLLOW_UP and first not in ACTIONS and (
+        entity = mentions_period(text) or symbol_names(text) or find_channels(text, names) or (
+            ctx.get("intent") == "screen" and timeframe(text))
+        # «e quanto vale l'oro?» dopo un resoconto è una domanda nuova (il prezzo), «e l'oro?» invece continua
+        own = core_intent(text, names) if ctx.get("intent") in FOLLOW_UP else "unknown"
+        new_question = own not in ("unknown", ctx.get("intent")) and not (
+            own == "report" and ctx.get("intent") not in self.NOT_REPORT)
+        if ctx.get("intent") in FOLLOW_UP and first not in ACTIONS and not new_question and (
                 is_follow_up(text) or first == "unknown"
                 or (ctx["intent"] == "chart" and nav and first in ("chart", "unknown"))) \
                 and (entity or (ctx["intent"] == "chart" and nav)):
             intent = ctx["intent"]                        # «e ieri?», «e l'oro?», «e Segnali Pro?», «la precedente»
-            if intent == "history" and mentions_period(text):
-                intent = "report"                         # dopo lo storico, «e ieri?» = com'è andata ieri
+            if intent in ("history", "price", "spread", "account", "positions", "screen", "at_risk", "floating") \
+                    and mentions_period(text) and not (ctx["intent"] == "screen" and timeframe(text)):
+                intent = "report"                         # dopo lo storico o il prezzo, «e ieri?» = com'è andata ieri
             await self._answer(intent, self._merge(text, ctx), ctx)
             return
         a = analyze(text, names, self.semantic)
@@ -436,6 +474,10 @@ class Assistant:
                 await self.ask_meaning(text, a["suggest"])
                 return
         await self._answer(intent, text, ctx)
+
+    # dopo queste domande, «e quanto ho guadagnato …?» è un resoconto nuovo, non il seguito
+    NOT_REPORT = {"price", "spread", "account", "positions", "screen", "at_risk", "chart", "settings", "next_signal",
+                  "floating"}
 
     async def _answer(self, intent: str, text: str, ctx: dict | None = None):
         """Risponde a una richiesta e ricorda di cosa si sta parlando (per «e ieri?», «e l'oro?»…)."""
@@ -687,6 +729,12 @@ class Assistant:
             lines.append("\n" + _pick("Tutto a posto 👌", "Tutto regolare, sto lavorando 💪", "Va tutto bene ✅"))
         await self.say("\n".join(lines))
 
+    BRIDGE_UPDATE = ("aggiorna il ponte una volta: nell'app Impostazioni → MetaTrader → «Installa il ponte», poi in "
+                     "MetaEditor apri TelegramBridge e premi «Compila» (il ponte sul grafico si riavvia da solo).")
+
+    def _ea_version(self) -> int:
+        return int((self.engine.state or {}).get("ea_version") or 200)
+
     async def do_account(self, _text=""):
         why = self._mt5()
         if why:
@@ -697,18 +745,33 @@ class Assistant:
         ccy = acc.get("currency", "EUR")
         kind = {0: "Demo", 1: "Gara", 2: "Reale"}.get(acc.get("trade_mode"), "")
         floating = sum(float(p.get("profit") or 0) for p in st["positions"])
-        lines = [f"💰 <b>Conto {kind} {html.escape(str(acc.get('login', '')))}</b>",
-                 f"Patrimonio (equity): <b>{num(acc.get('equity', 0))} {ccy}</b>",
-                 f"Saldo: {num(acc.get('balance', 0))} {ccy}",
-                 f"Margine libero: {num(acc.get('free_margin', 0))} {ccy}"]
+        lines = [f"💰 <b>Conto {kind} {html.escape(str(acc.get('login', '')))}</b>"]
+        if acc.get("name"):
+            lines.append(f"Intestato a: <b>{html.escape(acc['name'])}</b>")
+        if acc.get("company"):
+            lines.append(f"Broker: {html.escape(acc['company'])}"
+                         + (f" (server {html.escape(str(acc['server']))})" if acc.get("server") else ""))
+        elif acc.get("server"):
+            lines.append(f"Server del broker: {html.escape(str(acc['server']))}")
+        lines += [f"Patrimonio (equity): <b>{num(acc.get('equity', 0))} {ccy}</b>",
+                  f"Saldo: {num(acc.get('balance', 0))} {ccy}"]
+        if acc.get("leverage"):
+            lines.append(f"Leva: 1:{acc['leverage']}")
+        if "margin" in acc:
+            ml = acc.get("margin_level") or 0
+            lines.append(f"Margine usato: {num(acc['margin'])} {ccy} · libero {num(acc.get('free_margin', 0))} {ccy}"
+                         + (f" · livello {num(ml, 0)}%" if acc["margin"] > 0 and ml > 0 else ""))
+        else:
+            lines.append(f"Margine libero: {num(acc.get('free_margin', 0))} {ccy}")
         if st["today_pl"] is not None:
             lines.append(f"Oggi: <b>{money(st['today_pl'], ccy)}</b>")
         lines.append(f"Operazioni aperte: {len(st['positions'])}"
                      + (f" · in corso {money(floating, ccy)}" if st["positions"] else ""))
-        if acc.get("server"):
-            lines.append(f"Server del broker: {html.escape(str(acc['server']))}")
-        if _has(clean(_text), r"\b(leva|leverage)\b"):
-            lines.append("La leva non mi arriva da MetaTrader: la vedi nell'app MetaTrader, nelle informazioni del conto.")
+        if st.get("dry_run"):
+            lines.append("🧪 Il programma è in modalità prova: legge i segnali ma non apre ordini su questo conto.")
+        if self._ea_version() < 210:
+            lines.append("\n<i>Per vedere anche a chi è intestato il conto, il broker e la leva "
+                         + self.BRIDGE_UPDATE + "</i>")
         await self.say("\n".join(lines))
 
     async def do_settings(self, text):
@@ -2334,6 +2397,225 @@ class Assistant:
             log.warning("invio foto: %s", e)
             await self.say("Non sono riuscito a mandare la foto del grafico, riprova tra poco.")
 
+    # ------------------------------------------------------------ screenshot di MetaTrader (anche in diretta)
+    TF_NAMES = {60: "M1", 300: "M5", 900: "M15", 1800: "M30", 3600: "H1", 14400: "H4", 86400: "D1"}
+
+    def _screen_symbol(self, text: str):
+        """Il simbolo da fotografare: quello nominato, altrimenti quello dell'ultima operazione aperta, altrimenti
+        il grafico dove c'è il ponte (""). None = nominato ma il broker non ce l'ha."""
+        eng = self.engine
+        pos, orders = eng.my_positions(), eng.my_orders()
+        named = symbol_names(text)
+        if named:
+            mine = match_symbols(text, {p["symbol"] for p in pos} | {o["symbol"] for o in orders})
+            if mine:
+                return sorted(mine, key=len)[0]
+            return eng.resolve_symbol(named[0])
+        if pos:
+            return max(pos, key=lambda p: p["ticket"])["symbol"]
+        return ""
+
+    def _screen_caption(self, sym: str, secs: int, live_until: float | None = None) -> str:
+        st = self.engine.status_snapshot()
+        acc = st["account"] or {}
+        ccy = acc.get("currency", "EUR")
+        lines = [f"📸 <b>MetaTrader</b> · {html.escape(sym or '')} {self.TF_NAMES.get(secs, '')} · "
+                 f"{dt.datetime.now():%H:%M:%S}"]
+        bits = [f"patrimonio {num(acc.get('equity', 0))} {ccy}"]
+        if st["positions"]:
+            fl = sum(float(p.get("profit") or 0) for p in st["positions"])
+            bits.append(f"in corso <b>{money(fl, ccy)}</b> ({_plural(len(st['positions']), 'aperta', 'aperte')})")
+        else:
+            bits.append("nessuna operazione aperta")
+        lines.append("💰 " + " · ".join(bits))
+        if live_until:
+            lines.append(f"🔴 <b>In diretta</b>: si aggiorna ogni {self.LIVE_EVERY} secondi fino alle "
+                         f"{dt.datetime.fromtimestamp(live_until):%H:%M}")
+        return "\n".join(lines)
+
+    def _screen_markup(self, live: bool) -> dict:
+        if live:
+            return {"inline_keyboard": [[{"text": "⏹ Ferma la diretta", "callback_data": "s:stop"}]]}
+        return {"inline_keyboard": [[{"text": "🔄 Aggiorna", "callback_data": "s:r"},
+                                     {"text": "🔴 In diretta", "callback_data": "s:live"}],
+                                    [{"text": tf, "callback_data": f"s:tf:{tf}"} for tf in ("M1", "M5", "M15", "H1", "H4")]]}
+
+    async def do_screen(self, text):
+        why = self._mt5()
+        if why:
+            await self.say(why)
+            return
+        if self._ea_version() < 210:
+            await self.say("📸 Per mandarti gli screenshot di MetaTrader " + self.BRIDGE_UPDATE
+                           + ("\nIntanto ti mando il grafico disegnato dal programma 👇" if self.renderer else ""))
+            if self.renderer is not None:
+                await self.send_chart(None, text)
+            return
+        sym = self._screen_symbol(text)
+        if sym is None:
+            await self.say(f"Non trovo {html.escape(', '.join(symbol_names(text)))} tra i simboli del tuo broker.")
+            return
+        tf = timeframe(text)
+        if not tf and not symbol_names(text) and self.shot.get("symbol") == sym:
+            tf = self.shot.get("tf", "")                  # «e a 5 minuti?» / «aggiorna»: stesso grafico
+        self.shot = {"symbol": sym, "tf": tf, "message_id": None}
+        await self.typing("upload_photo")
+        await self.send_screen()
+
+    async def send_screen(self, message_id=None, live_until: float | None = None) -> bool:
+        """Fa lo screenshot e lo manda (o, con message_id, sostituisce quello del messaggio). True se riuscito."""
+        eng = self.engine
+        if eng.bridge is None or not eng.mt5_connected():
+            if message_id is None:
+                await self.say(self._mt5() or "MetaTrader non è collegato.")
+            return False
+        from .bridge import BridgeError
+        try:
+            png, sym, secs, err = await eng.bridge.screenshot(self.shot.get("symbol", ""), self.shot.get("tf", ""))
+        except BridgeError as e:
+            png, sym, secs, err = None, "", 0, str(e)
+        if err or not png:
+            if message_id is None:
+                old = "sconosciuta" in (err or "")
+                await self.say("📸 " + ("Per gli screenshot " + self.BRIDGE_UPDATE if old else
+                                       f"Screenshot non riuscito: {html.escape(err or 'immagine vuota')}"))
+            return False
+        caption = self._screen_caption(sym, secs, live_until)[:1000]
+        markup = self._screen_markup(bool(live_until))
+        st = eng.settings.get()
+        try:
+            if message_id is None:
+                res = await asyncio.to_thread(self.post_photo, st["notify_bot_token"], st["notify_chat_id"], png,
+                                              caption, markup)
+                if res.get("ok"):
+                    self.shot["message_id"] = (res.get("result") or {}).get("message_id")
+            else:
+                res = await asyncio.to_thread(self.post_media, st["notify_bot_token"], st["notify_chat_id"],
+                                              message_id, png, caption, markup)
+                wait = ((res.get("parameters") or {}).get("retry_after"))
+                if not res.get("ok") and wait:            # troppe modifiche: Telegram chiede di aspettare
+                    await asyncio.sleep(min(30, float(wait)))
+                    return True
+            if not res.get("ok"):
+                raise RuntimeError(res.get("description", "errore"))
+        except Exception as e:      # noqa: BLE001
+            log.warning("invio screenshot: %s", e)
+            if message_id is None:
+                await self.say("Non sono riuscito a mandare lo screenshot, riprova tra poco.")
+            return False
+        return True
+
+    async def start_live(self, message_id):
+        await self.stop_live(None)
+        until = time.time() + self.LIVE_FOR
+        if not await self.send_screen(message_id, until):
+            return
+        self.live = asyncio.ensure_future(self._live_loop(message_id, until))
+
+    async def _live_loop(self, message_id, until: float):
+        while time.time() + self.LIVE_EVERY < until:
+            await asyncio.sleep(self.LIVE_EVERY)
+            if not await self.send_screen(message_id, until):
+                break
+        self.live = None
+        await self.send_screen(message_id)               # ultima foto, con i pulsanti normali
+
+    async def stop_live(self, message_id):
+        task, self.live = self.live, None
+        if task is not None and not task.done():
+            task.cancel()
+            await asyncio.gather(task, return_exceptions=True)
+        if message_id is not None:
+            await self.send_screen(message_id)
+
+    async def on_screen_button(self, arg: str, message_id):
+        if not self.shot:
+            self.shot = {"symbol": self._screen_symbol(""), "tf": ""}
+        if arg == "live":
+            await self.start_live(message_id)
+        elif arg == "stop":
+            await self.stop_live(message_id)
+        elif arg.startswith("tf:"):
+            await self.stop_live(None)
+            self.shot["tf"] = arg[3:]
+            await self.send_screen(message_id)
+        else:
+            await self.stop_live(None)
+            await self.send_screen(message_id)
+
+    # ------------------------------------------------------------ quanto rischio con le aperte
+    async def _value_per_price(self, sym: str):
+        """Quanto vale (nella valuta del conto) un movimento di 1,0 del prezzo con 1 lotto."""
+        from .chart import fetch
+        try:
+            text, err, _now = await fetch(self.engine.bridge, {"action": "SPEC", "symbol": sym})
+        except Exception as e:      # noqa: BLE001
+            text, err = None, str(e)
+        if err:
+            return None
+        kv = dict(line.split("=", 1) for line in (text or "").splitlines() if "=" in line)
+        try:
+            tv, ts = float(kv["tick_value"]), float(kv["tick_size"])
+            return tv / ts if ts > 0 and tv > 0 else None
+        except (KeyError, ValueError):
+            return None
+
+    async def do_at_risk(self, text):
+        why = self._mt5()
+        if why:
+            await self.say(why)
+            return
+        eng = self.engine
+        pos = eng.my_positions()
+        syms = match_symbols(text or "", {p["symbol"] for p in pos})
+        if syms:
+            pos = [p for p in pos if p["symbol"] in syms]
+        if not pos:
+            n = len(eng.my_orders())
+            await self.say("😌 Nessuna operazione aperta: in questo momento non rischi niente."
+                           + (f"\nCi sono però {_plural(n, 'ordine in attesa', 'ordini in attesa')}: se si aprono, "
+                              "il rischio dipende dal loro stop loss." if n else ""))
+            return
+        st = eng.status_snapshot()
+        ccy = (st["account"] or {}).get("currency", "EUR")
+        bal = float((st["account"] or {}).get("balance") or 0)
+        per: dict = {}
+        total, naked, lines = 0.0, 0, []
+        for p in sorted(pos, key=lambda x: x["ticket"]):
+            d = 1 if p["side"] == "buy" else -1
+            head = f"{'🟢' if d > 0 else '🔴'} {p['side'].upper()} {html.escape(p['symbol'])} {num(p['volume'])}"
+            if not p.get("sl"):
+                naked += 1
+                lines.append(f"{head} · ⚠️ senza stop loss: la perdita non ha un limite")
+                continue
+            if p["symbol"] not in per:
+                v = await self._value_per_price(p["symbol"])
+                if not v:                                 # ponte vecchio: lo ricavo dal profitto in corso
+                    move = (float(p.get("price_current") or 0) - p["price_open"]) * d * p["volume"]
+                    v = float(p.get("profit") or 0) / move if abs(move) > 1e-9 else None
+                per[p["symbol"]] = v
+            v = per[p["symbol"]]
+            if not v:
+                lines.append(f"{head} · SL {price(p['sl'])} · non riesco a calcolare quanto vale")
+                continue
+            at_sl = (p["sl"] - p["price_open"]) * d * p["volume"] * v
+            total += at_sl
+            lines.append(f"{head} · SL {price(p['sl'])} → <b>{money(at_sl, ccy)}</b>"
+                         + (" 🔒 (stop già in guadagno)" if at_sl >= 0 else ""))
+        if total < 0:
+            pct = f" ({num(-total / bal * 100, 1)}% del saldo)" if bal > 0 else ""
+            out = [f"🛡 <b>Se prendessero tutti lo stop loss: {money(total, ccy)}</b>{pct}"]
+        else:
+            out = [f"🔒 <b>Anche se prendessero tutti lo stop loss chiuderesti a {money(total, ccy)}</b>"]
+        if naked:
+            out.append(f"⚠️ {_plural(naked, 'operazione è', 'operazioni sono')} senza stop loss: lì il rischio non ha "
+                       "un limite.")
+        out.append("")
+        out += lines
+        out.append("\n<i>Calcolato dai prezzi di entrata e dagli stop attuali; non contano commissioni, swap e "
+                   "eventuali scivolamenti del prezzo.</i>")
+        await self.say("\n".join(out))
+
     # ------------------------------------------------------------ azioni (sempre con conferma)
     def _choose(self, text: str) -> list[int] | None:
         """Posizioni nominate: ticket, simbolo, «tutto» (None = tutte). [] = non chiaro."""
@@ -2482,6 +2764,9 @@ class Assistant:
                     await self._optimizer_card(name, cid, data)
                 else:
                     await self.do_optimizer(name)
+            return
+        if kind == "s":
+            await self.on_screen_button(arg, message_id)
             return
         if kind == "g":
             if arg == "prev":

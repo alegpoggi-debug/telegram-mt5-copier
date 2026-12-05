@@ -206,6 +206,12 @@ class Engine:
                 self.state = self.bridge.read_state() if self.bridge else None
                 if self.mt5_connected():
                     self._track_day()
+                    if (self.state or {}).get("ea_version", 210) < 210 and not getattr(self, "_old_ea_told", False):
+                        self._old_ea_told = True          # una volta sola: il ponte funziona, mancano solo le novità
+                        self.ui.on_log("Il ponte in MetaTrader è di una versione precedente: funziona, ma per vedere "
+                                       "su Telegram il nome del conto, la leva e gli screenshot di MetaTrader "
+                                       "reinstallalo (Impostazioni → MetaTrader → «Installa il ponte», poi «Compila» "
+                                       "in MetaEditor).", "info")
                     await self._auto_manage()
                     try:
                         await self.notifier.tick()       # notifiche: chiusure e riepilogo serale

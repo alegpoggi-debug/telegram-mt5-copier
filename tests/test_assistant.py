@@ -3,6 +3,7 @@ QT_QPA_PLATFORM=offscreen python -m tests.test_assistant
 """
 import collections
 import datetime as dt
+import json
 import math
 import os
 import sys
@@ -61,10 +62,12 @@ class FakeEA(threading.Thread):
         self.dir.mkdir(parents=True, exist_ok=True)
         self.positions, self.deals, self.received = {}, [], []
         self.lock = threading.Lock()
+        self.ver = 200                  # 210 = ponte nuovo (nome del conto, leva, screenshot)
 
     def state(self):
-        lines = ["account|555|0|10000.00|10123.40|EUR|9000.00|Demo-Server", "time|x",
-                 "sym|XAUUSD|0.01|2|1|0|0"]
+        lines = ["account|555|0|10000.00|10123.40|EUR|9000.00|Demo-Server" + (
+            "|Mario Rossi|IC Markets Ltd|500|250.00|4049.36|8.20" if self.ver >= 210 else ""), "time|x",
+            "sym|XAUUSD|0.01|2|1|0|0"] + (["ver|210"] if self.ver >= 210 else [])
         with self.lock:
             for t, p in self.positions.items():
                 lines.append(f"pos|{t}|{p['symbol']}|{0 if p['side'] == 'buy' else 1}|{p['volume']}|{p['price']}|"
@@ -104,6 +107,15 @@ class FakeEA(threading.Thread):
             lines = [f"deal|{'|'.join(map(str, d))}" for d in self.deals]
             (self.dir / f"data_{cid}.txt").write_text("\r\n".join(lines) + "\r\n")
             return {"ok": 1, "msg": f"data_{cid}.txt", "price": NOW}
+        if a == "SHOT":
+            if self.ver < 210:
+                return {"ok": 0, "msg": "azione sconosciuta: SHOT"}
+            (self.dir / f"data_{cid}.png").write_bytes(b"\x89PNG-finto-" + cid.encode())
+            return {"ok": 1, "msg": f"data_{cid}.png;{kv.get('symbol') or 'EURUSD'};"
+                                    f"{ {'M1': 60, 'M5': 300, 'H1': 3600}.get(kv.get('tf'), 900)}", "price": NOW}
+        if a == "SPEC":
+            (self.dir / f"data_{cid}.txt").write_text("tick_value=1.0\r\ntick_size=0.01\r\npoint=0.01\r\n")
+            return {"ok": 1, "msg": f"data_{cid}.txt", "price": NOW}
         if a == "QUOTE":
             if not kv.get("symbol", "").startswith("XAU"):
                 return {"ok": 0, "msg": "simbolo sconosciuto"}
@@ -133,7 +145,7 @@ class UI:
 
 
 INBOX = collections.deque()       # messaggi "scritti dall'utente" che il bot finto restituisce
-SENT, PHOTOS = [], []
+SENT, PHOTOS, MEDIA = [], [], []
 UID = [100]
 
 
@@ -152,6 +164,11 @@ def fake_post(token, method, data, timeout=15):
 
 def fake_photo(token, chat_id, png, caption, markup=None, timeout=40):
     PHOTOS.append((png, caption, markup))
+    return {"ok": True, "result": {"message_id": 900 + len(PHOTOS)}}
+
+
+def fake_media(token, chat_id, message_id, png, caption, markup=None, timeout=40):
+    MEDIA.append((message_id, png, caption, markup))
     return {"ok": True}
 
 
@@ -270,6 +287,7 @@ def main():
                          "tested": 1234, "weeks": 13}, {"saved_at": "28/11/2026 10:00", "lot": 0.1})
     eng.notifier.post = fake_post
     eng.assistant.post_photo = fake_photo
+    eng.assistant.post_media = fake_media
     photos = ChartPhotos()
     eng.assistant.renderer = photos
     eng.start()
@@ -301,6 +319,62 @@ def main():
           and "c:5002" in kb and "b:all" in kb and "c:all" in kb, "elenco delle aperte con i pulsanti", t)
     t, d = reply("ultime operazioni chiuse")
     check("Ultime operazioni chiuse" in t and "(SL)" in t and "(TP)" in t and "EURUSD" not in t, "storico", t)
+
+    # ------------------------------------------------ 4a) conto, screenshot di MetaTrader, quanto rischio
+    t, _d = reply("come si chiama il conto?")
+    check("Conto Demo 555" in t and "aggiorna il ponte" in t and "Intestato" not in t,
+          "ponte vecchio: il conto c'è, e spiega come vedere anche nome e leva", t)
+    np_ = len(PHOTOS)
+    t, _d = reply("mandami uno screenshot")
+    check("aggiorna il ponte" in t and not any(c["action"] == "SHOT" for c in ea.received),
+          "ponte vecchio: niente screenshot, spiega come aggiornarlo", t)
+    check(wait_until(lambda: len(PHOTOS) > np_), "… e intanto manda il grafico disegnato dal programma")
+    t, _d = reply("quanto rischio adesso?")
+    check("−61,50 €" in t and "Se prendessero tutti lo stop loss" in t, "quanto rischio: ricavato dal profitto", t)
+    ea.ver = 210
+    check(wait_until(lambda: (eng.state or {}).get("ea_version") == 210), "ponte nuovo letto")
+    t, _d = reply("come si chiama il conto?")
+    check("Intestato a: <b>Mario Rossi</b>" in t and "IC Markets Ltd" in t and "Leva: 1:500" in t
+          and "Demo-Server" in t and "250,00" in t and "aggiorna il ponte" not in t, "nome, broker e leva del conto", t)
+    t, _d = reply("quanti soldi ho sopra")
+    check("10.123,40 EUR" in t, "«quanti soldi ho sopra» = il conto", t)
+    np_ = len(PHOTOS)
+    write("screenshot dell'oro a 5 minuti")
+    check(wait_until(lambda: len(PHOTOS) > np_), "screenshot mandato")
+    png, cap, mk = PHOTOS[-1]
+    shot = [c for c in ea.received if c["action"] == "SHOT"][-1]
+    check(png.startswith(b"\x89PNG") and "📸" in cap and "XAUUSD M5" in cap and "+8,20 €" in cap
+          and "s:live" in json.dumps(mk) and "s:r" in json.dumps(mk), "foto di MetaTrader con conto e pulsanti", cap)
+    check(shot["symbol"] == "XAUUSD" and shot["tf"] == "M5", "chiede al ponte il grafico giusto", shot)
+    np_ = len(PHOTOS)
+    write("mi fai vedere metatrader")
+    check(wait_until(lambda: len(PHOTOS) > np_), "«mi fai vedere metatrader» = screenshot")
+    eng.assistant.LIVE_EVERY, eng.assistant.LIVE_FOR = 0.3, 30
+    nm = len(MEDIA)
+    press("s:live", message_id=901)
+    check(wait_until(lambda: len(MEDIA) >= nm + 3), "in diretta: la foto si aggiorna da sola")
+    check(all(m[0] == 901 and "In diretta" in m[2] and "s:stop" in json.dumps(m[3]) for m in MEDIA[nm:nm + 3]),
+          "in diretta: stesso messaggio, con «Ferma»", MEDIA[nm][2])
+    press("s:stop", message_id=901)
+    check(wait_until(lambda: "s:live" in json.dumps(MEDIA[-1][3])), "«Ferma»: torna ai pulsanti normali")
+    QTest.qWait(800)
+    nm = len(MEDIA)
+    QTest.qWait(800)
+    check(len(MEDIA) == nm, "dopo «Ferma» non si aggiorna più")
+    eng.assistant.LIVE_FOR = 1.0
+    press("s:live", message_id=901)
+    check(wait_until(lambda: len(MEDIA) > nm + 1 and "s:live" in json.dumps(MEDIA[-1][3]) and eng.assistant.live is None),
+          "la diretta finisce da sola dopo il tempo stabilito")
+    nm = len(MEDIA)
+    press("s:tf:H1", message_id=901)
+    check(wait_until(lambda: len(MEDIA) > nm) and " H1 " in MEDIA[-1][2], "pulsante del periodo: H1", MEDIA[-1][2])
+    t, _d = reply("quanto rischio adesso?")
+    check("−61,50 €" in t and "0,6% del saldo" in t, "quanto rischio: dal valore del contratto", t)
+    t, _d = reply("com'è andata oggi?")
+    t, _d = reply("e quanto vale l'oro?")
+    check("2.000,10" in t, "«e quanto vale l'oro?» dopo il resoconto: il prezzo, non il resoconto", t)
+    ea.ver = 200
+    check(wait_until(lambda: (eng.state or {}).get("ea_version") == 200), "di nuovo il ponte vecchio")
 
     # ------------------------------------------------ 4b) domande di ogni tipo e discorso che continua
     eng.journal.append({"t": time.time() - 600, "channel": "Segnali Pro", "text": "BUY GOLD 1999 SL 1990 TP 2010",

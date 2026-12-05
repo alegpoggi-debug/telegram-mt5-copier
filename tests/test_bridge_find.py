@@ -76,6 +76,19 @@ def main():
     eng.bridge = Bridge(old_common)
     eng._follow_bridge()
     check(eng.bridge.dir == old_common / "TGBridge", "nessun ponte acceso: resta dov'era")
+    # stato del ponte: quello nuovo (2.10) aggiunge nome, broker, leva, margine; quello vecchio funziona come prima
+    from app.bridge import parse_state
+    old_st = parse_state("account|7|2|100.00|101.50|EUR|90.00|ICMarkets-Live\r\n")
+    check(old_st["account"]["equity"] == 101.5 and "name" not in old_st["account"] and old_st["ea_version"] == 200,
+          "ponte vecchio: conto letto come prima", old_st)
+    new_st = parse_state("account|7|2|100.00|101.50|EUR|90.00|ICMarkets-Live|Mario Rossi|IC Markets Ltd|500|"
+                         "11.50|882.61|1.50\r\nver|210\r\n")
+    a = new_st["account"]
+    check(a["name"] == "Mario Rossi" and a["company"] == "IC Markets Ltd" and a["leverage"] == 500
+          and a["margin"] == 11.5 and a["profit"] == 1.5 and new_st["ea_version"] == 210, "ponte nuovo: nome, leva…", a)
+    src = (Path(__file__).resolve().parent.parent / "mt5/TelegramBridge.mq5").read_text()
+    check('"SHOT"' in src and "ChartScreenShot" in src and "ACCOUNT_NAME" in src and "ver|210" in src
+          and src.count("{") == src.count("}") and src.count("(") == src.count(")"), "il ponte sa fare gli screenshot")
     print(f"TUTTI I {len(PASSED)} TEST DELLA RICERCA DI METATRADER SUPERATI")
 
 

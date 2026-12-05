@@ -6,7 +6,7 @@
 //| state.txt (conto, posizioni, ordini) e ogni minuto symbols.txt.  |
 //+------------------------------------------------------------------+
 #property copyright "Telegram MT5 Agent"
-#property version   "2.00"
+#property version   "2.10"
 
 #include <Trade\Trade.mqh>
 
@@ -17,6 +17,8 @@ string DIR = "TGBridge\\";
 string g_cmdId = "";   // id del comando in corso (per i file di dati del grafico)
 int    g_stateTicks = 0;
 int    g_symbolTicks = 0;
+long   g_shotChart = -1;   // grafico aperto dal ponte per gli screenshot (si chiude dopo 1 minuto senza usarlo)
+uint   g_shotUsed = 0;
 
 //+------------------------------------------------------------------+
 int OnInit()
@@ -37,6 +39,8 @@ int OnInit()
 void OnDeinit(const int reason)
   {
    EventKillTimer();
+   if(g_shotChart > 0)
+      ChartClose(g_shotChart);
   }
 
 //+------------------------------------------------------------------+
@@ -54,6 +58,11 @@ void OnTimer()
      {
       g_symbolTicks = 0;
       WriteSymbols();
+     }
+   if(g_shotChart > 0 && GetTickCount() - g_shotUsed > 60000)
+     {
+      ChartClose(g_shotChart);
+      g_shotChart = -1;
      }
   }
 
@@ -195,6 +204,8 @@ void HandleCommand(const string fileName)
       DoRatesX();
    else if(action == "SPEC")
       DoSpec();
+   else if(action == "SHOT")
+      DoShot();
    else if(action == "PING")
      {
       r_ok = true;
@@ -524,7 +535,14 @@ void WriteState()
                    DoubleToString(AccountInfoDouble(ACCOUNT_EQUITY), 2) + "|" +
                    AccountInfoString(ACCOUNT_CURRENCY) + "|" +
                    DoubleToString(AccountInfoDouble(ACCOUNT_MARGIN_FREE), 2) + "|" +
-                   Clean(AccountInfoString(ACCOUNT_SERVER)) + "\n");
+                   Clean(AccountInfoString(ACCOUNT_SERVER)) + "|" +
+                   Clean(AccountInfoString(ACCOUNT_NAME)) + "|" +
+                   Clean(AccountInfoString(ACCOUNT_COMPANY)) + "|" +
+                   IntegerToString(AccountInfoInteger(ACCOUNT_LEVERAGE)) + "|" +
+                   DoubleToString(AccountInfoDouble(ACCOUNT_MARGIN), 2) + "|" +
+                   DoubleToString(AccountInfoDouble(ACCOUNT_MARGIN_LEVEL), 2) + "|" +
+                   DoubleToString(AccountInfoDouble(ACCOUNT_PROFIT), 2) + "\n");
+   FileWriteString(fh, "ver|210\n");
    FileWriteString(fh, "time|" + TimeToString(TimeLocal(), TIME_DATE | TIME_SECONDS) + "\n");
 
    string syms[];
@@ -786,5 +804,100 @@ void DoSpec()
    FileClose(fh);
    r_ok = true;
    r_msg = fname;
+  }
+//+------------------------------------------------------------------+
+
+//+------------------------------------------------------------------+
+//| SCREENSHOT del grafico (SHOT): symbol (vuoto = grafico del ponte), |
+//| tf facoltativo, w/h. Usa un grafico già aperto di quel simbolo;   |
+//| se non c'è ne apre uno, che resta aperto finché serve (diretta)   |
+//| e si chiude da solo dopo un minuto senza screenshot.              |
+//| L'immagine va in data_<id>.png (cartella comune), nome in msg.    |
+//+------------------------------------------------------------------+
+long FindChart(const string sym, const ENUM_TIMEFRAMES tf, const bool anyTf)
+  {
+   long id = ChartFirst();
+   while(id >= 0)
+     {
+      if(ChartSymbol(id) == sym && (anyTf || ChartPeriod(id) == tf))
+         return(id);
+      id = ChartNext(id);
+     }
+   return(-1);
+  }
+
+void DoShot()
+  {
+   string sym = Get("symbol");
+   string tfs = Get("tf");
+   int w = (int)GetL("w", 1280);
+   int h = (int)GetL("h", 720);
+   r_price = (double)TimeCurrent();
+   long chart = ChartID();
+   if(sym != "" && !(ChartSymbol(chart) == sym && (tfs == "" || ChartPeriod(chart) == TfFromString(tfs))))
+     {
+      if(!SymbolSelect(sym, true))
+        {
+         r_msg = "simbolo non disponibile: " + sym;
+         return;
+        }
+      chart = FindChart(sym, TfFromString(tfs), tfs == "");
+      if(chart < 0)
+        {
+         chart = ChartOpen(sym, tfs == "" ? PERIOD_M15 : TfFromString(tfs));
+         if(chart <= 0)
+           {
+            r_msg = "impossibile aprire il grafico di " + sym;
+            return;
+           }
+         if(g_shotChart > 0)
+            ChartClose(g_shotChart);
+         g_shotChart = chart;
+         ChartSetInteger(chart, CHART_SHOW_TRADE_LEVELS, true);
+         ChartSetInteger(chart, CHART_AUTOSCROLL, true);
+         for(int k = 0; k < 10; k++)
+           {
+            ChartRedraw(chart);
+            Sleep(150);
+            if(Bars(sym, ChartPeriod(chart)) > 50)
+               break;
+           }
+         Sleep(250);
+        }
+     }
+   ChartRedraw(chart);
+   string local = "tgshot_" + g_cmdId + ".png";
+   string label = ChartSymbol(chart) + ";" + IntegerToString(PeriodSeconds(ChartPeriod(chart)));
+   bool ok = ChartScreenShot(chart, local, w, h, ALIGN_RIGHT);
+   if(chart == g_shotChart)
+      g_shotUsed = GetTickCount();
+   if(!ok)
+     {
+      r_msg = "screenshot non riuscito (" + IntegerToString(GetLastError()) + ")";
+      return;
+     }
+   int fin = FileOpen(local, FILE_READ | FILE_BIN);
+   if(fin == INVALID_HANDLE)
+     {
+      r_msg = "screenshot non trovato";
+      return;
+     }
+   uchar buf[];
+   int size = (int)FileSize(fin);
+   int n = (int)FileReadArray(fin, buf, 0, size);
+   FileClose(fin);
+   FileDelete(local);
+   string fname = "data_" + g_cmdId + ".png";
+   int fout = FileOpen(DIR + fname, FILE_WRITE | FILE_BIN | FILE_COMMON);
+   if(fout == INVALID_HANDLE)
+     {
+      r_msg = "impossibile scrivere lo screenshot";
+      return;
+     }
+   FileWriteArray(fout, buf, 0, n);
+   FileClose(fout);
+   r_ok = true;
+   r_msg = fname + ";" + label;
+   r_volume = n;
   }
 //+------------------------------------------------------------------+

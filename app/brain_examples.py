@@ -22,6 +22,7 @@ com'è andata a novembre?|resoconto di ottobre|quanto ho fatto il 15/11|risultat
 resoconto dal 1 al 10 novembre|quanto ho fatto nelle ultime 3 ore|risultati di martedì|bilancio dell'anno
 come siamo andati oggi|che risultati abbiamo fatto|bilancio di oggi|giornata positiva?""",
 "positions": """operazioni aperte|posizioni aperte|cosa ho aperto?|cosa c'è aperto|che operazioni ci sono aperte
+quante operazioni ho aperte|quante operazioni ci sono aperte|quanti trade ho aperti
 ci sono operazioni aperte?|quante operazioni aperte ho|mostrami le posizioni|le aperte|aperte|📂 Aperte
 come vanno le operazioni aperte|come vanno le posizioni|operazioni in corso|trade in corso|ordini pendenti
 dove è lo stop loss|a quanto è lo stop loss dell'oro|quanto manca al tp|quanto manca al take profit|dov'è il tp
@@ -29,11 +30,20 @@ fammi vedre le operazoni aperte|posizzioni aperte|operazini aperte
 che posizioni ho|dimmi le operazioni in corso|cosa sta girando adesso|cosa c'è in ballo|ho qualcosa di aperto?
 quanti lotti ho aperti in totale""",
 "chart": """fammi vedere l'ultima operazione|mandami la foto dell'ultima operazione|foto|grafico|il grafico
-grafico dell'oro|foto dell'oro|mostrami il grafico|screenshot|mandami uno screen|immagine dell'ultima operazione
+grafico dell'oro|foto dell'oro|mostrami il grafico|immagine dell'ultima operazione
 📈 Ultima operazione|ultima operazione|quella operazione|fammi vedere il grafico della 123456|mostrami la 123456
 la precedente|precedente|un'altra|la successiva|grafco dell'oro|fotto dell'ultima
 voglio vedere il grafico|mandami una foto|fammi vedere le candele""",
+"screen": """screenshot|mandami uno screen|fammi uno screenshot|screenshot di metatrader|fammi vedere metatrader
+mandami la foto di metatrader|foto dello schermo|schermata di metatrader|cattura schermo|screen dell'oro
+grafico in tempo reale|grafico dell'oro in diretta|metatrader in diretta|voglio vedere in diretta|live
+fammi vedere cosa succede su metatrader|mostrami metatrader|screenshot del grafico|screenshoot|scrennshot""",
+"at_risk": """quanto sto rischiando|quanto rischio adesso|quanto posso perdere|quanto perdo se va allo stop
+quanto perderei se prendono tutti gli stop|quanto ho a rischio|soldi a rischio|rischio aperto|rischio totale
+se toccano gli stop quanto perdo|quanto potrei perdere con le aperte""",
 "account": """quanto ho sul conto?|saldo|il saldo|conto|💰 Conto|qual è il mio saldo|quanti soldi ho
+come si chiama il conto|come si chiama il mio conto|nome del conto|a chi è intestato il conto|quanti euro ho
+quanti soldi ho sopra|su che conto sei collegato|è un conto reale o demo|sono sul conto reale?|che conto sto usando
 quanto ho nel conto|equity|margine libero|quanto capitale ho|il mio conto|patrimonio|sldo|contto
 quanto vale il mio conto|quanto c'è sul conto
 con che broker sono?|che leva ho?|qual è il mio numero di conto|su che server sono""",
