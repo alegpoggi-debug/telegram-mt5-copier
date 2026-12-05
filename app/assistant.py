@@ -13,6 +13,7 @@ Nessun servizio esterno oltre a Telegram e nessun costo: tutto gira nel programm
 from __future__ import annotations
 
 import asyncio
+import collections
 import datetime as dt
 import html
 import json
@@ -46,7 +47,7 @@ MENU = {"keyboard": [["📊 Oggi", "📅 Settimana", "🗓 Mese"],
         "resize_keyboard": True, "is_persistent": True}
 
 HELP = ("Scrivimi come scriveresti a una persona, anche con errori o abbreviazioni, e anche più domande insieme 🙂 "
-        "Per esempio:\n\n"
+        "Puoi anche mandarmi un <b>vocale</b> 🎙: lo ascolto sul Mac e ti rispondo. Per esempio:\n\n"
         "📊 <b>Risultati</b>: «com'è andata oggi?», «e ieri?», «resoconto di novembre», «quanto ho fatto il 15/11?», "
         "«quanto ho fatto con l'oro questa settimana?», «come va Segnali Pro?»\n"
         "🔎 <b>Analisi</b>: «oggi rispetto a ieri», «meglio le buy o le sell?», «a che ora guadagno di più?», "
@@ -64,6 +65,10 @@ HELP = ("Scrivimi come scriveresti a una persona, anche con errori o abbreviazio
         "📡 <b>Radar</b>: «cosa dice il radar?», «quanto potrebbe guadagnare Segnali Pro?», «analizza Segnali Pro col "
         "radar», «impostazioni consigliate»\n"
         "🧩 <b>Canali insieme</b>: «quali canali funzionano meglio insieme?»\n"
+        "🔎 <b>Canali nuovi</b>: «cerca canali nuovi»: ne trovo di nuovi, li provo col Radar e ti propongo solo "
+        "quelli buoni\n"
+        "🕵️ <b>Onestà</b>: «quali canali sono onesti?», «Segnali Pro cancella i segnali persi?»\n"
+        "🎬 <b>Video</b>: «mandami il video della giornata»\n"
         "⚡ <b>Migliora</b>: «migliora le impostazioni di Segnali Pro»: lo guardo col Radar, cerco le impostazioni "
         "migliori e, se vuoi, le applico (anche per un canale nuovo)\n"
         "📖 <b>Spiegazioni</b>: «cos'è lo spread?», «cosa vuol dire pareggio?», «come funziona il Radar?»\n"
@@ -173,6 +178,10 @@ class Assistant:
         self.renderer = None            # disegna il grafico come immagine (lo collega la finestra dell'app)
         self.post_photo = _post_photo   # sostituibile nei test
         self.post_media = _post_media
+        self.fetch_file = None          # scarica un file di Telegram (sostituibile nei test)
+        from . import voice
+        self.transcribe = voice.transcribe  # vocale → testo (sostituibile nei test)
+        self._voice_lock = None         # creato nel ciclo del programma (Python 3.9 lo vuole lì)
         self.shot = {}                  # ultimo screenshot di MetaTrader: simbolo, periodo, messaggio
         self.live = None                # screenshot in diretta in corso (asyncio.Task)
         self.LIVE_EVERY, self.LIVE_FOR = 5, 300     # ogni 5 secondi per 5 minuti
@@ -296,10 +305,77 @@ class Assistant:
         if m.get("date") and m["date"] < self.started - 120:
             return                  # messaggi vecchi (scritti mentre il programma era chiuso)
         text = m.get("text") or m.get("caption") or ""
-        if not text and (m.get("sticker") or m.get("photo") or m.get("voice")):
-            await self.say(_pick("Bello! 😄 Però io capisco solo i messaggi scritti.",
-                                 "Purtroppo sticker, foto e vocali non li capisco: scrivimi pure 🙂"))
+        audio = m.get("voice") or m.get("audio") or m.get("video_note")
+        if not text and audio:
+            # trascrivere può richiedere un po' (la prima volta anche minuti): non blocco gli altri messaggi
+            self._voice_tasks = [t for t in getattr(self, "_voice_tasks", []) if not t.done()]
+            self._voice_tasks.append(asyncio.ensure_future(self.on_voice(audio)))
             return
+        if not text and (m.get("sticker") or m.get("photo")):
+            await self.say(_pick("Bello! 😄 Però sticker e foto non li capisco: scrivimi o mandami un vocale 🙂",
+                                 "Purtroppo sticker e foto non li capisco: scrivimi pure, o mandami un vocale 🎙"))
+            return
+        await self.on_text(text)
+
+    # ------------------------------------------------------------ messaggi vocali
+    async def _download(self, file_id: str) -> bytes | None:
+        s = self.engine.settings.get()
+        res = await self._api("getFile", {"file_id": file_id})
+        path = (res.get("result") or {}).get("file_path")
+        if not path:
+            return None
+        url = f"{API}/file/bot{s['notify_bot_token']}/{path}"
+
+        def get():
+            with urllib.request.urlopen(url, timeout=60) as r:
+                return r.read()
+        try:
+            return await asyncio.to_thread(self.fetch_file, url) if self.fetch_file else await asyncio.to_thread(get)
+        except Exception as e:      # noqa: BLE001
+            log.warning("vocale: download non riuscito: %s", e)
+            return None
+
+    async def on_voice(self, audio: dict):
+        """Vocale → testo (sul Mac) → risposta come se l'avessi scritto. Le azioni chiedono sempre conferma."""
+        from . import voice
+        try:
+            if int(audio.get("duration") or 0) > 120:
+                await self.say("🎙 Il vocale è un po' lungo per me: mandamene uno più corto (massimo 2 minuti) 🙂")
+                return
+            if self._voice_lock is None:
+                self._voice_lock = asyncio.Lock()
+            async with self._voice_lock:
+                if not voice.installed():
+                    await self.say("🎙 È il primo vocale che mi mandi: preparo l'ascolto dei vocali sul Mac (una volta "
+                                   "sola, qualche minuto). Ti rispondo appena è pronto.")
+                    err = await asyncio.to_thread(voice.install)
+                    if err:
+                        log.warning("vocali: installazione non riuscita: %s", err)
+                        await self.say("😕 Non sono riuscito a preparare l'ascolto dei vocali (serve internet la prima "
+                                       "volta). Riprova più tardi; intanto scrivimi pure.")
+                        return
+                elif not voice.model_ready():
+                    await self.say("🎙 Preparo l'ascolto dei vocali (la prima volta scarico il modello, qualche "
+                                   "minuto). Ti rispondo appena è pronto.")
+                await self.typing()
+                data = await self._download(audio.get("file_id", ""))
+                if not data:
+                    await self.say("😕 Non sono riuscito a scaricare il vocale da Telegram, riprova.")
+                    return
+                tmp = DATA_DIR / f"vocale_{uuid.uuid4().hex[:8]}.ogg"
+                try:
+                    tmp.write_bytes(data)
+                    text = await asyncio.to_thread(self.transcribe, tmp)
+                finally:
+                    tmp.unlink(missing_ok=True)
+        except Exception as e:      # noqa: BLE001
+            log.warning("vocale: %s", e)
+            await self.say("😕 Non sono riuscito a capire il vocale, riprova o scrivimelo.")
+            return
+        if not text:
+            await self.say("🎙 Non ho sentito niente: riprova parlando un po' più vicino al telefono.")
+            return
+        await self.say(f"🎙 <i>«{html.escape(text)}»</i>")
         await self.on_text(text)
 
     # ------------------------------------------------------------ invio
@@ -1674,6 +1750,98 @@ class Assistant:
             return
         await self._radar_list(reps, text, refresh)
 
+    # ------------------------------------------------------------ onestà dei canali e cacciatore
+    async def do_honesty(self, text):
+        """«Segnali Pro è onesto?», «quali canali cancellano i segnali?»: voto del Radar + casi visti dal vivo."""
+        from . import radar as R
+        eng = self.engine
+        sel, named = self._radar_channels(text)
+        if not named:
+            ids = {cid for _n, cid in sel}
+            sel += [(n, cid) for cid, n in eng.channels.items() if cid not in ids]
+        if not sel:
+            await self.say("🕵️ Non seguo ancora nessun canale: aggiungine uno in Impostazioni → Telegram.")
+            return
+        lines = ["🕵️ <b>Onestà dei canali</b>" if len(sel) > 1 else f"🕵️ <b>Onestà · {html.escape(sel[0][0])}</b>"]
+        hon_w = getattr(eng, "honesty", None)
+        for name, cid in sel[:12]:
+            rep = R.load_report(int(cid))
+            h = ((rep.stats if rep else {}) or {}).get("honesty") or {}
+            live = hon_w.recent(int(cid), 30) if hon_w else []
+            if "score" in h:
+                icon = "🟢" if h["score"] >= 85 else ("🟡" if h["score"] >= 60 else "🔴")
+                row = f"{icon} <b>{html.escape(name)}</b>: {h['score']}/100 · {html.escape(h['verdict'])}"
+                if len(sel) == 1:
+                    row += "\n" + "\n".join(f"• {html.escape(n)}" for n in h.get("notes", []))
+                elif h["score"] < 85 and h.get("notes"):
+                    row += f" — {html.escape(h['notes'][0])}"
+            else:
+                row = f"⚪️ <b>{html.escape(name)}</b>: nessun voto (serve un'analisi del Radar recente)"
+            if live:
+                kinds = collections.Counter(e["kind"] for e in live)
+                parts = [f"{n} {w}" for k, w in (("deleted", "cancellati"), ("edited", "modificati dopo lo SL"),
+                                                  ("fake_tp", "TP falsi")) if (n := kinds.get(k))]
+                row += f"\n   Dal vivo (30 giorni): {', '.join(parts)}"
+            lines.append(row)
+        lines.append("<i>Controllo i segnali cancellati o corretti dopo lo SL e i «TP preso» confrontandoli con i "
+                     "prezzi veri di MetaTrader.</i>")
+        await self.say("\n".join(lines))
+
+    async def do_video(self, _text):
+        """«Mandami il video della giornata»: lo prepara in sottofondo (qualche secondo) e lo manda."""
+        if self._mt5():
+            await self.say(self._mt5())
+            return
+        if getattr(self, "video_task", None) is not None and not self.video_task.done():
+            await self.say("🎬 Lo sto già preparando: arriva tra poco.")
+            return
+        from . import video as V
+        await self.say("🎬 Preparo il video della tua giornata: arriva tra qualche secondo"
+                       + ("" if V.installed() else
+                          " (la prima volta installo il componente video, ci vuole un minuto)") + "…")
+        self.video_task = asyncio.create_task(self.engine.notifier.video_summary(force=True))
+
+    async def do_hunt(self, _text):
+        """«Cerca canali nuovi»: il cacciatore gira in sottofondo e ti scrive cosa ha trovato."""
+        eng = self.engine
+        hunter = getattr(eng, "hunter", None)
+        if hunter is None:
+            return
+        if hunter.running:
+            await self.say("⏳ Sto già cercando canali nuovi: ti scrivo appena ho finito.")
+            return
+        if self._mt5() or not getattr(eng, "tg_authorized", False):
+            await self.say("⚠️ Per cercare e provare canali nuovi servono Telegram collegato nell'app e MetaTrader "
+                           "aperto con TelegramBridge (il Radar usa i suoi prezzi passati).")
+            return
+        intro = ("🔎 <b>Cacciatore di canali</b>\nCerco canali nuovi simili ai tuoi, quelli che i tuoi canali nominano "
+                 "e con la ricerca di Telegram (ogni volta parole diverse). Provo i migliori col Radar e ti propongo "
+                 "solo quelli che avrebbero guadagnato. <i>Ci vuole qualche minuto: intanto puoi scrivermi altro.</i>")
+        msg = await self.say(intro)
+        mid = (msg.get("result") or {}).get("message_id") if isinstance(msg, dict) else None
+        last = [0.0]
+
+        async def status(text):
+            if mid is not None and time.time() - last[0] >= 8:
+                last[0] = time.time()
+                await self.edit(mid, f"{intro}\n\n⏳ {html.escape(text)}")
+        loop = asyncio.get_running_loop()
+        self.hunt_task = asyncio.create_task(eng.hunt(lambda x: loop.create_task(status(x)), chat=True))
+
+    async def on_hunt_button(self, arg: str, message_id):
+        what, _, cid = arg.partition(":")
+        hunter = getattr(self.engine, "hunter", None)
+        if hunter is None or not cid.lstrip("-").isdigit():
+            return
+        if what == "a":
+            name = await hunter.add_to_radar(int(cid))
+            self.engine.ui.on_log(f"Da Telegram: «{name}» aggiunto al Radar (cacciatore)", "info")
+            await self.say(f"📡 Fatto: mi sono iscritto a <b>{html.escape(name)}</b> e l'ho messo nel Radar (osserva "
+                           "soltanto, non copia). Per copiarlo accendi «Copia» accanto al canale nell'app.")
+        else:
+            name = hunter.reject(int(cid))
+            await self.say(f"👌 Ok, non ti propongo più <b>{html.escape(name)}</b>.")
+
     async def _radar_card(self, name, cid, rep, text="", buttons: bool = True):
         from . import optimizer as O, radar as R
         st, label, lot, ccy = self._radar_stats(rep, text)
@@ -1698,6 +1866,15 @@ class Assistant:
         lines.append(f"Calo massimo: {dd} · serie peggiore: {_plural(st['worst_streak'], 'perso', 'persi')} di fila")
         if st["duplicates"] or st["edited"]:
             lines.append(f"Doppioni: {st['duplicates']} · messaggi modificati dal canale: {st['edited']}")
+        hon = (rep.stats or {}).get("honesty") or {}
+        if "score" in hon:
+            icon = "🟢" if hon["score"] >= 85 else ("🟡" if hon["score"] >= 60 else "🔴")
+            lines.append(f"🕵️ Onestà: <b>{hon['score']}/100</b> {icon} {html.escape(hon['verdict'])}"
+                         + (f" — {html.escape(hon['notes'][0])}" if hon["score"] < 85 and hon.get("notes") else ""))
+        live = self.engine.honesty.recent(cid, 30) if getattr(self.engine, "honesty", None) else []
+        if live:
+            lines.append(f"🕵️ Dal vivo: {_plural(len(live), 'caso sospetto', 'casi sospetti')} negli ultimi 30 giorni "
+                         "(segnali cancellati o corretti dopo lo SL, TP falsi)")
         if not mentions_period(text) and rep.days:
             lines.append(f"Circa {num(st['signals'] / max(1, rep.days), 1)} segnali al giorno")
         data = O.load_result(cid)
@@ -2725,11 +2902,54 @@ class Assistant:
         await self.ask("pause", None, "Metto in <b>pausa</b> la copia dei segnali? I nuovi segnali verranno ignorati; "
                                       "le operazioni già aperte continuano a essere gestite.")
 
+    def _paused_channels(self) -> list[tuple[int, str]]:
+        s = self.engine.settings.get()
+        out = []
+        for k in (s.get("paused_channels") or {}):
+            try:
+                cid = int(k)
+            except ValueError:
+                continue
+            out.append((cid, self.engine.channels.get(cid) or next(
+                (c.get("name") for c in s.get("tg_channels", []) if c.get("id") == cid), None) or k))
+        return out
+
     async def do_resume(self, _text):
+        paused = self._paused_channels()
+        kb = {"inline_keyboard": [[{"text": f"▶️ {n}"[:60], "callback_data": f"q:r:{cid}"}] for cid, n in paused[:8]]} \
+            if paused else None
         if not self.engine.settings["paused"]:
+            if paused:
+                await self.say("La copia dei segnali è attiva ▶️, ma questi canali sono in pausa: tocca quello da "
+                               "riprendere.", kb)
+                return
             await self.say("La copia dei segnali è già attiva ▶️")
             return
         await self.ask("resume", None, "Riprendo la copia dei segnali?")
+        if paused:
+            await self.say("Questi canali restano in pausa anche dopo: tocca quello da riprendere.", kb)
+
+    async def on_streak_button(self, arg: str, message_id):
+        """Pulsanti dell'avviso «3 SL di fila»: smetti di copiare il canale, continua, riprendi."""
+        from . import streak as ST
+        what, _, cid = arg.partition(":")
+        if not cid.lstrip("-").isdigit():
+            return
+        cid_i = int(cid)
+        name = dict(self._paused_channels()).get(cid_i) or self.engine.channels.get(cid_i) or cid
+        nm = html.escape(str(name))
+        if what == "p":
+            ST.pause_channel(self.engine, cid_i, "3 SL di fila")
+            self.engine.ui.on_log(f"Da Telegram: copia del canale «{name}» in pausa", "warn")
+            await self.say(f"⏸ Fatto: non apro più segnali nuovi di <b>{nm}</b>. Le operazioni già aperte continuano "
+                           "a essere gestite (pareggio, chiusure…). Il Radar lo osserva lo stesso.",
+                           {"inline_keyboard": [[{"text": "▶️ Riprendi a copiarlo", "callback_data": f"q:r:{cid_i}"}]]})
+        elif what == "r":
+            ST.resume_channel(self.engine, cid_i)
+            self.engine.ui.on_log(f"Da Telegram: copia del canale «{name}» ripresa", "warn")
+            await self.say(f"▶️ Fatto: ricomincio a copiare <b>{nm}</b>.")
+        else:
+            await self.say(f"👌 Ok, continuo a copiare <b>{nm}</b>.")
 
     async def on_button(self, data: str, message_id):
         kind, _, arg = data.partition(":")
@@ -2767,6 +2987,12 @@ class Assistant:
             return
         if kind == "s":
             await self.on_screen_button(arg, message_id)
+            return
+        if kind == "q":
+            await self.on_streak_button(arg, message_id)
+            return
+        if kind == "u":
+            await self.on_hunt_button(arg, message_id)
             return
         if kind == "g":
             if arg == "prev":

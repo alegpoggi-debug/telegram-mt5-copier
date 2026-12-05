@@ -112,6 +112,14 @@ se va avanti così quanto guadagno|stima per fine mese""",
 quante ne ho perse di fila|quante vinte di fila|sto vincendo di fila?""",
 "records": """record|operazione più grande|la perdita più grande|il guadagno più grosso|miglior operazione di sempre
 peggiore di sempre|massimo guadagno|il mio record|la vincita più grande""",
+"video": """mandami il video della giornata|video di oggi|fammi il video|il video del riepilogo|voglio il video
+fammi vedere il video della giornata|video|crea il video di oggi|un filmato della giornata""",
+"hunt": """cerca canali nuovi|trovami dei canali nuovi|ci sono canali nuovi da provare?|cacciatore di canali
+cercami altri canali di segnali|suggeriscimi qualche canale|canali da seguire|che canali potrei copiare?
+scova nuovi canali buoni|trova canali migliori da provare|nuovi canali di segnali sull'oro|consigliami un canale""",
+"honesty": """il canale è onesto?|segnali pro è onesto|quali canali sono disonesti|chi cancella i segnali persi
+onestà dei canali|qualche canale bara?|cancellano i messaggi in perdita?|ci sono segnali cancellati?
+voto di onestà|i tp sono falsi?|il canale truffa?|modificano i segnali persi?|nascondono le perdite?""",
 "radar": """cosa dice il radar?|risultati del radar|il radar del canale segnali pro|come va segnali pro nel radar
 quanto avrei guadagnato con segnali pro?|se avessi copiato free trading quanto avrei fatto|simulazione del canale oro vip|radar
 com'è andata la simulazione|quale canale del radar è il migliore|quanti segnali ha mandato segnali pro

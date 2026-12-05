@@ -10,6 +10,7 @@ import datetime as dt
 import html
 import json
 import logging
+import time
 import urllib.parse
 import urllib.request
 
@@ -50,10 +51,28 @@ def quote(text: str, max_lines: int = 8) -> str:
     return "<blockquote>" + html.escape("\n".join(lines)) + "</blockquote>" if lines else ""
 
 
+def _post_video(token: str, chat_id: str, path, caption: str, timeout: float = 120) -> dict:
+    """Manda un video mp4 (multipart/form-data, senza librerie esterne)."""
+    import uuid
+    from pathlib import Path
+    b = uuid.uuid4().hex
+    fields = {"chat_id": chat_id, "caption": caption, "parse_mode": "HTML", "supports_streaming": "true",
+              "width": "720", "height": "1280"}
+    parts = [f'--{b}\r\nContent-Disposition: form-data; name="{k}"\r\n\r\n{v}\r\n'.encode() for k, v in fields.items()]
+    parts.append(f'--{b}\r\nContent-Disposition: form-data; name="video"; filename="giornata.mp4"\r\n'
+                 f'Content-Type: video/mp4\r\n\r\n'.encode() + Path(path).read_bytes() + b"\r\n")
+    parts.append(f"--{b}--\r\n".encode())
+    req = urllib.request.Request(f"{API}/bot{token}/sendVideo", data=b"".join(parts),
+                                 headers={"Content-Type": f"multipart/form-data; boundary={b}"})
+    with urllib.request.urlopen(req, timeout=timeout) as r:
+        return json.loads(r.read().decode())
+
+
 class Notifier:
     def __init__(self, engine):
         self.engine = engine
         self.post = _post               # sostituibile nei test
+        self.post_video = _post_video   # sostituibile nei test
         self._warned = False
         self._prev: dict | None = None  # posizioni del giro precedente (per sapere quali si sono chiuse)
 
@@ -165,9 +184,12 @@ class Notifier:
         if not gone:
             return
         s = eng.settings.get()
-        if not (self.ready(s) and s.get("notify_close", True)):
+        tell = self.ready(s) and s.get("notify_close", True)
+        watch = s.get("streak_alert", True)             # conto degli SL di fila per canale (anche senza notifiche)
+        if not (tell or watch):
             return
-        deals, _now = await self._deals(1)
+        deals, server_now = await self._deals(1)
+        offset = round((server_now - time.time()) / 900) * 900 if server_now else 0.0   # ora del broker - ora del Mac
         acc = (eng.state or {}).get("account") or {}
         ccy = acc.get("currency", "EUR")
         for p in gone:
@@ -194,6 +216,13 @@ class Notifier:
                 why = "pareggio" if moved else "SL"     # SL spostato a pareggio (o oltre) oppure SL vero
             k = eng.db.key_for(p["ticket"], p.get("comment", ""))
             sig = eng.db.get(k) if k else {}
+            if watch:
+                try:
+                    await eng.streak.on_closed(p, why, profit, k, sig or {}, deals, close_px, offset)
+                except Exception as e:      # noqa: BLE001 - l'avviso non deve mai fermare le notifiche
+                    log.warning("serie SL: %s", e)
+            if not tell:
+                continue
             icon = "✅" if profit > 0.005 else ("⚪️" if abs(profit) <= 0.005 else "❌")
             lines = [f"{icon} <b>Chiusa {'BUY' if buy else 'SELL'} {html.escape(p['symbol'])} "
                      f"{'' if exact else 'circa '}{money(profit, ccy)}</b>" + (f" ({why})" if why else ""),
@@ -257,6 +286,95 @@ class Notifier:
             lines += ["", "Nessuna operazione aperta."]
         return await self.send("\n".join(lines), s)
 
+    # ------------------------------------------------------------ video della giornata
+    async def day_data(self) -> dict:
+        """I numeri della giornata per il video (stessi calcoli del riepilogo scritto)."""
+        eng = self.engine
+        s = eng.settings.get()
+        magic = int(s["magic"])
+        all_deals, server_now = await self._deals(2)
+        deals = [d for d in all_deals if d["magic"] == magic or d["comment"].startswith("TG#")]
+        start = (server_now // 86400 * 86400) if server_now else 0
+        deals = [d for d in deals if d["time"] >= start or d["entry"] == 0]
+        ours = {d["pos"] for d in deals if d["entry"] == 0}
+        by_pos: dict = {}
+        for d in deals:
+            if d["pos"] in ours or d["entry"] != 0:
+                by_pos.setdefault(d["pos"], []).append(d)
+        open_now = {p["ticket"] for p in eng.my_positions()}
+        trades = []
+        for pos, ds in by_pos.items():
+            outs = [x for x in ds if x["entry"] in (1, 2, 3) and x["time"] >= start]
+            if pos in open_now or not outs:
+                continue
+            ins = [x for x in ds if x["entry"] == 0]
+            first = ins[0] if ins else ds[0]
+            k = eng.db.key_for(pos, first.get("comment", ""))
+            sig = eng.db.get(k) if k else {}
+            trades.append({"side": "buy" if first["type"] == 0 else "sell", "symbol": first["symbol"],
+                           "channel": (sig or {}).get("channel") or "manuale", "profit": sum(x["profit"] for x in ds),
+                           "t": max(x["time"] for x in outs)})
+        trades.sort(key=lambda x: x["t"])
+        curve, cum, chans = [0.0], 0.0, {}
+        for tr in trades:
+            cum += tr["profit"]
+            curve.append(round(cum, 2))
+            chans[tr["channel"]] = chans.get(tr["channel"], 0.0) + tr["profit"]
+        acc = (eng.state or {}).get("account") or {}
+        profit = (acc["equity"] - eng.day["start_equity"]) if (acc and eng.day) else cum
+        today = dt.date.today()
+        days = ["Lunedì", "Martedì", "Mercoledì", "Giovedì", "Venerdì", "Sabato", "Domenica"]
+        months = ["gennaio", "febbraio", "marzo", "aprile", "maggio", "giugno", "luglio", "agosto", "settembre",
+                  "ottobre", "novembre", "dicembre"]
+        best = max(chans.items(), key=lambda x: x[1]) if chans else None
+        return {"date_label": f"{days[today.weekday()]} {today.day} {months[today.month - 1]}",
+                "profit": round(profit, 2), "currency": acc.get("currency", "EUR"), "closed": len(trades),
+                "wins": len([x for x in trades if x["profit"] > 0]), "losses": len([x for x in trades if x["profit"] < 0]),
+                "open": len(open_now), "equity": acc.get("equity"), "curve": curve,
+                "trades": list(reversed(trades)), "best_channel": best if best and best[1] > 0 else None}
+
+    async def send_video(self, path, caption: str, s=None) -> bool:
+        s = s or self.engine.settings.get()
+        if not self.ready(s):
+            return False
+        try:
+            res = await asyncio.to_thread(self.post_video, s["notify_bot_token"], s["notify_chat_id"], path, caption)
+            if not res.get("ok"):
+                raise RuntimeError(res.get("description", "errore"))
+            return True
+        except Exception as e:      # noqa: BLE001
+            log.warning("video non inviato: %s", e)
+            return False
+
+    async def video_summary(self, force=False) -> bool:
+        """Riepilogo come video. Se il video non si può fare, manda quello scritto (non resti mai senza)."""
+        from . import video as V
+        eng = self.engine
+        s = eng.settings.get()
+        if not self.ready(s) or not (force or s.get("notify_summary", True)):
+            return False
+        try:
+            if not V.installed():
+                eng.ui.on_log("Video della giornata: installo il componente video (una volta sola)…", "info")
+                err = await asyncio.to_thread(V.install)
+                if err:
+                    raise RuntimeError(f"componente video non installato: {err}")
+            data = await self.day_data()
+            path = DATA_DIR / "video_giornata.mp4"
+            await asyncio.to_thread(V.render, data, path)
+            ccy = data["currency"]
+            cap = (f"🎬 <b>La tua giornata</b> · {html.escape(data['date_label'])}\n"
+                   f"{money(data['profit'], ccy)} · {data['closed']} chiuse ({data['wins']} vinte, "
+                   f"{data['losses']} perse)")
+            if await self.send_video(path, cap, s):
+                eng.ui.on_log("Video della giornata inviato su Telegram", "ok")
+                return True
+            raise RuntimeError("invio non riuscito")
+        except Exception as e:      # noqa: BLE001
+            log.warning("video della giornata: %s", e)
+            eng.ui.on_log(f"Video della giornata non riuscito ({e}): ti mando il riepilogo scritto.", "warn")
+            return await self.summary(force=force)
+
     async def tick(self):
         """Ogni secondo: operazioni chiuse e riepilogo all'ora scelta (una volta al giorno)."""
         await self.check_closed()
@@ -271,6 +389,12 @@ class Notifier:
         except (OSError, ValueError):
             state = {}
         if state.get("summary_date") == now.date().isoformat():
+            return
+        if s.get("notify_summary_format") == "video":
+            # il video si prepara in sottofondo (qualche secondo): intanto la copia continua senza fermarsi
+            state["summary_date"] = now.date().isoformat()
+            STATE.write_text(json.dumps(state))
+            self._video_task = asyncio.ensure_future(self.video_summary())
             return
         if await self.summary():
             state["summary_date"] = now.date().isoformat()

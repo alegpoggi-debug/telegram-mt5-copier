@@ -9,6 +9,7 @@ from __future__ import annotations
 import bisect
 import datetime as dt
 import json
+import logging
 import re
 import threading
 import time
@@ -17,6 +18,8 @@ from pathlib import Path
 
 from .config import DATA_DIR
 from .parser import describe, entry_window, find_duplicate, fingerprint, parse_message
+
+log = logging.getLogger(__name__)
 
 HORIZON = 60 * 86400         # un segnale viene seguito fino alla chiusura (al massimo 60 giorni)
 RADAR_DIR = DATA_DIR / "radar"
@@ -1052,6 +1055,15 @@ def save_prefs(**kw):
     (RADAR_DIR / "preferenze.json").write_text(json.dumps(p), encoding="utf-8")
 
 
+def _edit_utc(m) -> float | None:
+    """Quando il canale ha modificato il messaggio (UTC), se l'ha modificato."""
+    d = getattr(m, "edit_date", None)
+    try:
+        return d.timestamp() if d else None
+    except (AttributeError, ValueError, OSError):
+        return None
+
+
 async def scan(engine, cid: int, name: str, days: int, progress=lambda text: None) -> Report:
     """Analizza un canale degli ultimi `days` giorni. Non apre nessuna operazione."""
     from .chart import fetch
@@ -1070,11 +1082,13 @@ async def scan(engine, cid: int, name: str, days: int, progress=lambda text: Non
     progress("Leggo i messaggi del canale…")
     since = dt.datetime.now(dt.timezone.utc) - dt.timedelta(days=days)
     raw = []
+    all_ids = []                            # tutti i messaggi (anche foto e servizio): i buchi sono messaggi cancellati
 
     async def read():
         async for m in engine.tg.iter_messages(cid, limit=200000):     # fino a un anno anche per canali molto attivi
             if m.date < since:
                 break
+            all_ids.append((m.id, m.date.timestamp()))
             if (m.message or "").strip():
                 raw.append(m)
     try:
@@ -1082,6 +1096,7 @@ async def scan(engine, cid: int, name: str, days: int, progress=lambda text: Non
     except ValueError:
         await engine.tg.get_dialogs()       # il canale non era ancora in memoria
         raw.clear()
+        all_ids.clear()
         await read()
     raw.reverse()
 
@@ -1139,7 +1154,8 @@ async def scan(engine, cid: int, name: str, days: int, progress=lambda text: Non
     for m in raw:
         utc = m.date.timestamp()
         msgs.append({"id": m.id, "utc": utc, "t": int(utc + server_offset(utc, base)), "text": m.message,
-                     "reply_to": getattr(m, "reply_to_msg_id", None), "edited": bool(getattr(m, "edit_date", None))})
+                     "reply_to": getattr(m, "reply_to_msg_id", None), "edited": bool(getattr(m, "edit_date", None)),
+                     "edit_utc": _edit_utc(m)})
 
     # 4) prezzi al minuto, salvati sul disco (la seconda volta è molto più veloce)
     now_server = int(time.time() + server_offset(time.time(), base))
@@ -1208,6 +1224,13 @@ async def scan(engine, cid: int, name: str, days: int, progress=lambda text: Non
     progress("Calcolo i risultati…")
     signals, rmsgs, stats, equity = analyze(msgs, s, engine.resolve_symbol, rates_for, spreads, points, specs,
                                             parsed=parsed)
+    # 7) onestà del canale: messaggi cancellati, segnali corretti dopo lo SL, «TP preso» falsi
+    try:
+        from .honesty import radar_check
+        stats["honesty"] = radar_check(all_ids, msgs, parsed, signals, rates_for, spreads,
+                                       lambda u: int(u + server_offset(u, base)) + shift)
+    except Exception as e:      # noqa: BLE001 - il resto dell'analisi vale lo stesso
+        log.warning("onestà nel Radar: %s", e)
     acc = (engine.state or {}).get("account") or {}
     currency = acc.get("currency") or "USD"
     usd_to_acc = 1.0 if currency == "USD" else None
@@ -1228,4 +1251,10 @@ async def scan(engine, cid: int, name: str, days: int, progress=lambda text: Non
                  precise=precise and bool(specs), settings_sig=settings_sig(s), specs=specs, points=points,
                  reader=READER)
     save_report(rep)
+    if stats.get("honesty"):
+        try:
+            from .honesty import notify_radar
+            await notify_radar(engine, cid, name, stats["honesty"])
+        except Exception as e:      # noqa: BLE001
+            log.info("onestà, messaggio: %s", e)
     return rep

@@ -44,12 +44,16 @@ DEFAULTS = {
     "tg_channels": [],  # lista di {"id": int, "name": str}
     # MetaTrader
     "mt5_dir": "",
+    "mt5_app": "",                 # l'app di MetaTrader in cui gira il ponte (la trova e la ricorda il programma)
+    "mt5_auto_open": True,         # apre MetaTrader all'avvio del programma, se non è già aperto
+    "mt5_self_repair": True,       # riapre MetaTrader se si chiude o si blocca
     "magic": 770077,
     "slippage_points": 30,   # solo per l'avviso: esecuzione peggiore di questi punti (non annulla nulla)
     # Volume e rischio
     "dry_run": True,
     "allow_real": False,
     "paused": False,
+    "paused_channels": {},   # canali di cui non apro più segnali nuovi: {"id canale": {"since": ..., "why": ...}}
     "lot_mode": "fixed",
     "fixed_lot": 0.01,
     "risk_percent": 1.0,
@@ -81,6 +85,10 @@ DEFAULTS = {
     "notify_summary": True,
     "notify_summary_time": "22:00",      # canali tolti dall'elenco con il cestino
     "notify_chat": True,                # il bot risponde quando gli scrivi (assistente)
+    "notify_summary_format": "text",    # riepilogo serale: "text" (scritto) o "video" (video animato)
+    "honesty_watch": True,              # rilevatore di onestà: segnali cancellati/modificati dopo lo SL, TP falsi
+    "hunter_auto": True,                # cacciatore di canali: la domenica cerca canali nuovi da solo
+    "streak_alert": True,               # avviso con il motivo dopo 3 Stop Loss di fila sullo stesso canale
     "zone_wait": False,
     "zone_wait_seconds": 15,
     "min_sl_distance_pips": 40,   # non entra se il prezzo è a questi pips (o meno) dallo Stop Loss; 0 = no
@@ -233,6 +241,7 @@ def for_channel(general: dict, cid) -> dict:
     s = dict(general)
     over = (general.get("channel_overrides") or {}).get(str(cid)) or {}
     s.update({k: v for k, v in over.items() if k in CHANNEL_KEYS})
+    s["channel_paused"] = str(cid) in (general.get("paused_channels") or {})
     return s
 
 

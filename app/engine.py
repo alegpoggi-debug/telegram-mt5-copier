@@ -47,6 +47,7 @@ class SignalDB:
             "channel": channel, "chat_id": chat_id, "msg_id": msg_id, "text": text[:1500],
             "time": dt.datetime.now().isoformat(timespec="seconds"), "tickets": [],
             "side": parsed.get("side"), "symbol": parsed.get("symbol"), "sl": parsed.get("sl"), "tps": parsed.get("tps"),
+            "entry": parsed.get("entry"),
         }
         # tengo solo gli ultimi 500 segnali
         if len(self.data["signals"]) > 500:
@@ -90,6 +91,14 @@ class Engine:
         self.notifier = Notifier(self)
         from .assistant import Assistant
         self.assistant = Assistant(self)    # il bot risponde quando gli scrivi
+        from .mt5_app import Keeper
+        self.keeper = Keeper(self)          # apre MetaTrader all'avvio e lo riapre se si chiude o si blocca
+        from .streak import Watcher
+        self.streak = Watcher(self)         # avviso con il motivo dopo 3 Stop Loss di fila sullo stesso canale
+        from .honesty import HonestyWatch
+        self.honesty = HonestyWatch(self)   # canali che cancellano/modificano i segnali persi o dicono TP falsi
+        from .hunter import Hunter
+        self.hunter = Hunter(self)          # cerca canali nuovi, li prova col Radar e propone solo quelli buoni
         self.db = SignalDB(DATA_DIR / "signals.json")
         self.bridge: Bridge | None = None
         self.tg = None
@@ -217,10 +226,54 @@ class Engine:
                         await self.notifier.tick()       # notifiche: chiusure e riepilogo serale
                     except Exception:
                         log.exception("notifiche")
+                    if tick % 60 == 30:
+                        self._hunt_weekly()
                 self.ui.on_status(self.status_snapshot())
             except Exception:
                 log.exception("errore ciclo stato")
+            try:
+                await self.keeper.tick(self.mt5_connected())
+            except Exception:
+                log.exception("controllo di MetaTrader")
             await asyncio.sleep(1)
+
+    def _hunt_weekly(self):
+        """La domenica (mercati chiusi: non disturba la copia) il cacciatore cerca canali nuovi, una volta a settimana."""
+        s = self.settings.get()
+        now = dt.datetime.now()
+        if not s.get("hunter_auto", True) or now.weekday() != 6 or now.hour < 10 or not self.tg_authorized:
+            return
+        last = float(self.hunter.state.get("last_auto", 0) or 0)
+        if time.time() - last < 6 * 86400 or self.hunter.running:
+            return
+        self.hunter.state["last_auto"] = time.time()
+        self.hunter.save()
+        t = asyncio.ensure_future(self.hunt(chat=False))
+        self._bg = getattr(self, "_bg", set())
+        self._bg.add(t)
+        t.add_done_callback(self._bg.discard)
+
+    async def hunt(self, progress=lambda text: None, chat=False):
+        """Un giro del cacciatore; i risultati arrivano su Telegram (e nel registro dell'app)."""
+        from .hunter import found_text, summary_text
+        try:
+            res = await self.hunter.run(progress)
+        except Exception as e:      # noqa: BLE001
+            log.exception("cacciatore")
+            res = {"error": str(e)}
+        if res.get("error") and not chat:
+            self.ui.on_log(f"Cacciatore di canali: {res['error']}", "warn")
+            return res
+        self.ui.on_log(f"Cacciatore di canali: {len(res.get('found', []))} canali nuovi buoni su "
+                       f"{res.get('candidates', 0)} trovati", "info")
+        for c, rep in res.get("found", []):
+            self.ui.on_log(f"  ✨ {c['name']} ({c['source']})", "ok")
+        await self.notifier.send(summary_text(res))
+        for c, rep in res.get("found", []):
+            await self.notifier.send(found_text(c, rep), buttons=[[
+                {"text": "📡 Mettilo nel Radar", "callback_data": f"u:a:{c['id']}"},
+                {"text": "🚫 Non mi interessa", "callback_data": f"u:x:{c['id']}"}]])
+        return res
 
     def _track_day(self):
         acc = (self.state or {}).get("account")
@@ -298,6 +351,7 @@ class Engine:
         if not self._handlers_added:
             self.tg.add_event_handler(self._on_new, events.NewMessage())
             self.tg.add_event_handler(self._on_edit, events.MessageEdited())
+            self.tg.add_event_handler(self._on_deleted, events.MessageDeleted())
             self._handlers_added = True
         return True
 
@@ -357,13 +411,27 @@ class Engine:
             await self._load_channels()
 
     # ================================================================ messaggi
+    def _honesty(self, what, *args):
+        try:
+            getattr(self.honesty, what)(*args)
+        except Exception as e:      # noqa: BLE001 - il rilevatore non deve mai fermare la copia
+            log.warning("onestà (%s): %s", what, e)
+
     async def _on_new(self, event):
         if event.chat_id in self.channels:
             await self._handle(event.message, event.chat_id, edited=False)
+        self._honesty("on_new", event.message, event.chat_id)
 
     async def _on_edit(self, event):
+        # prima il rilevatore: deve vedere com'era il segnale prima della modifica
+        self._honesty("on_edit", event.message, event.chat_id)
         if event.chat_id in self.channels and self.settings["follow_edits"]:
             await self._handle(event.message, event.chat_id, edited=True)
+
+    async def _on_deleted(self, event):
+        cid = getattr(event, "chat_id", None)
+        if cid is not None:
+            self._honesty("on_deleted", cid, list(getattr(event, "deleted_ids", None) or []))
 
     def broker_symbols(self):
         return self.bridge.read_symbols() if self.bridge else []
@@ -613,6 +681,8 @@ class Engine:
     def _blocked_reason(self, s, side, sym, raw) -> str | None:
         if s["paused"]:
             return "programma IN PAUSA"
+        if s.get("channel_paused"):
+            return "copia di questo canale in pausa (per riprendere: ⚙ accanto al canale o «riprendi» dal bot)"
         now = dt.datetime.now()
         if now.weekday() not in s["days"]:
             return "giorno non attivo"

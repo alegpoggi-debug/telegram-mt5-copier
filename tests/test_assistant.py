@@ -159,6 +159,8 @@ def fake_post(token, method, data, timeout=15):
             time.sleep(0.05)
         return {"ok": True, "result": out}
     SENT.append((method, dict(data)))
+    if method == "getFile":
+        return {"ok": True, "result": {"file_path": f"voice/{data['file_id']}.oga"}}
     return {"ok": True, "result": {"message_id": len(SENT)}}
 
 
@@ -176,6 +178,12 @@ def write(text, chat=CHAT):
     UID[0] += 1
     INBOX.append({"update_id": UID[0], "message": {"chat": {"id": chat, "type": "private"}, "date": int(time.time()),
                                                    "text": text}})
+
+
+def speak(file_id, duration=3):
+    UID[0] += 1
+    INBOX.append({"update_id": UID[0], "message": {"chat": {"id": CHAT, "type": "private"}, "date": int(time.time()),
+                                                   "voice": {"file_id": file_id, "duration": duration}}})
 
 
 def press(data, message_id=77):
@@ -319,6 +327,33 @@ def main():
           and "c:5002" in kb and "b:all" in kb and "c:all" in kb, "elenco delle aperte con i pulsanti", t)
     t, d = reply("ultime operazioni chiuse")
     check("Ultime operazioni chiuse" in t and "(SL)" in t and "(TP)" in t and "EURUSD" not in t, "storico", t)
+
+    # ------------------------------------------------ 4v) messaggi vocali
+    from app import voice as V
+    V.installed, V.model_ready = (lambda: True), (lambda: True)
+    heard = {"v1": "Quanto ho sul conto?", "v2": "", "v3": "chiudi tutto"}
+    eng.assistant.fetch_file = lambda url: b"OggS-finto-" + url.encode()
+    eng.assistant.transcribe = lambda path: heard[path.read_bytes().decode().split("/")[-1].split(".")[0]]
+    n = len(SENT)
+    speak("v1")
+    check(wait_until(lambda: any("10.123,40 EUR" in x for x in texts(n))), "vocale: capito e risposto", texts(n))
+    check(any("«Quanto ho sul conto?»" in x for x in texts(n)), "vocale: ti fa vedere cosa ha capito", texts(n))
+    check(any(m == "getFile" and d["file_id"] == "v1" for m, d in SENT[n:]), "vocale scaricato da Telegram")
+    check(not list((TMP / "data").glob("vocale_*")), "vocale: il file temporaneo viene cancellato")
+    n = len(SENT)
+    speak("v2")
+    check(wait_until(lambda: any("Non ho sentito niente" in x for x in texts(n))), "vocale vuoto: lo dice", texts(n))
+    n = len(SENT)
+    speak("v3")
+    check(wait_until(lambda: any("y:" in d.get("reply_markup", "") for m, d in SENT[n:] if m == "sendMessage")),
+          "vocale «chiudi tutto»: chiede conferma come sempre", texts(n))
+    check(not [c for c in ea.received if c["action"] == "CLOSE"], "vocale: niente chiuso senza conferma")
+    n = len(SENT)
+    speak("v4", duration=400)
+    check(wait_until(lambda: any("più corto" in x for x in texts(n))), "vocale troppo lungo: lo dice", texts(n))
+    n = len(SENT)
+    write("no")
+    check(wait_until(lambda: any("Annullato" in x for x in texts(n))), "«no» dopo il vocale annulla")
 
     # ------------------------------------------------ 4a) conto, screenshot di MetaTrader, quanto rischio
     t, _d = reply("come si chiama il conto?")
@@ -863,6 +898,30 @@ def main():
     check(not texts(n), "assistente spento: non risponde")
     eng.settings.update({"notify_chat": True})
     check(wait_until(lambda: any("aiuto" in x for x in texts(n))), "riacceso: risponde (anche al messaggio di prima)")
+
+    # avviso «3 SL di fila»: pulsanti per smettere di copiare il canale e riprenderlo
+    n = len(SENT)
+    press("q:p:-1")
+    check(wait_until(lambda: any("non apro più segnali nuovi" in x for x in texts(n))), "pulsante: canale in pausa",
+          texts(n))
+    check("-1" in (eng.settings.get().get("paused_channels") or {}) and eng.settings_for(-1)["channel_paused"],
+          "pausa salvata per quel canale", eng.settings.get().get("paused_channels"))
+    check(not eng.settings_for(-2)["channel_paused"], "gli altri canali non sono in pausa")
+    t, d = reply("riprendi")
+    check("in pausa" in t and "q:r:-1" in d.get("reply_markup", ""), "«riprendi»: mostra i canali in pausa", t)
+    n = len(SENT)
+    press("q:r:-1")
+    check(wait_until(lambda: any("ricomincio a copiare" in x for x in texts(n))), "pulsante: canale ripreso", texts(n))
+    check(not (eng.settings.get().get("paused_channels") or {}), "pausa tolta")
+    n = len(SENT)
+    press("q:ok:-1")
+    check(wait_until(lambda: any("continuo a copiare" in x for x in texts(n))), "pulsante: continua", texts(n))
+
+    # onestà dei canali e cacciatore
+    t, _d = reply("quali canali sono disonesti?")
+    check("Onestà dei canali" in t, "«canali disonesti»: voto di onestà", t)
+    t, _d = reply("cerca canali nuovi")
+    check("Cacciatore" in t or "servono Telegram" in t, "«cerca canali nuovi»: cacciatore", t)
 
     # MetaTrader scollegato
     eng.bridge, saved = None, eng.bridge

@@ -1,11 +1,22 @@
-3.42
-Bot su Telegram:
-- Capisce meglio le domande: «come si chiama il conto», «quante operazioni ho aperte», «quanti euro ho», «sono in
-  perdita?», «e quanto vale l'oro?» dopo un resoconto e altre frasi a cui prima rispondeva con un'altra cosa.
-- Conto: oltre a saldo, patrimonio e margine ora dice a chi è intestato, il broker, la leva e il margine usato.
-- «Quanto rischio adesso?»: quanto perderesti se tutte le operazioni aperte prendessero lo stop loss.
-- Screenshot di MetaTrader: scrivi «screenshot» (o «screenshot dell'oro a 5 minuti», o premi 📸 Screenshot) e ti
-  manda la foto del grafico vero di MetaTrader. Con «🔴 In diretta» la foto si aggiorna da sola ogni 5 secondi per
-  5 minuti; «⏹ Ferma» la blocca.
-Per nome del conto, leva e screenshot va aggiornato il ponte una volta: Impostazioni → MetaTrader → «Installa il
-ponte», poi in MetaEditor apri TelegramBridge e premi «Compila». Senza aggiornarlo tutto il resto funziona come prima.
+3.43
+Novità:
+- Avviso dopo 3 Stop Loss di fila sullo stesso canale: il programma controlla i dati veri di MetaTrader e ti dice
+  il motivo più probabile (entrate in ritardo, SL troppo stretti, SL presi per un soffio, notizie USA, mercato
+  agitato, operazioni contro la tendenza, canale che insiste, impostazioni che stringono lo SL, storia del canale
+  nel Radar…) con un consiglio. Arriva su Telegram e nell'app, con il pulsante «Smetti di copiarlo»: non apre più
+  segnali nuovi di quel canale ma continua a gestire quelli aperti. Per riprendere: ⚙ accanto al canale → «Copia in
+  pausa», oppure scrivi «riprendi» al bot.
+- Rilevatore di onestà (sempre attivo, per i canali copiati e del Radar): ti scrive su Telegram se un canale
+  cancella o modifica un segnale dopo che ha preso lo SL, o scrive «TP preso» quando il prezzo non ci è arrivato.
+  Il Radar dà a ogni canale un voto di onestà da 0 a 100 con le prove. Chiedi al bot «quali canali sono onesti?».
+- Cacciatore di canali rifatto: cerca canali nuovi simili ai tuoi, quelli che i tuoi canali nominano e con la
+  ricerca di Telegram (ogni volta parole diverse, in più lingue), li prova col Radar e ti propone solo quelli che
+  avrebbero guadagnato e sono onesti. Non ripropone mai gli stessi. Radar → «🔎 Cerca canali nuovi», oppure scrivi
+  «cerca canali nuovi» al bot; la domenica lo fa da solo.
+- Messaggi vocali: parla al bot, capisce e risponde come se avessi scritto (tutto sul Mac, gratis; la prima volta
+  installa da solo i componenti, qualche minuto).
+- MetaTrader si apre da solo quando apri il programma, e se si chiude o si blocca lo riapre e te lo dice su
+  Telegram (Impostazioni → MetaTrader → «Apertura automatica»).
+- Video della giornata: al posto del riepilogo scritto puoi ricevere ogni sera un video animato con musica
+  (Impostazioni → Notifiche → «Riepilogo come video»), oppure chiedilo al bot: «mandami il video».
+Il ponte in MetaTrader non va aggiornato: tutto funziona con quello della 3.42.

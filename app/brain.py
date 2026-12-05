@@ -234,6 +234,17 @@ RULES = [
                        r"basta( con)?|riattiva|attiva|accendi|rimetti)\b.*\b(notific\w*|riepilog\w*|avvisi)\b"
                        r"|\b(riepilogo|resoconto)\b.*\balle \d{1,2}([:.]\d{2})?\b|\balle \d{1,2}([:.]\d{2})?\b.*\b(riepilogo|resoconto)\b",
      None),
+    ("honesty", r"\b(onest\w*|disonest\w*|truff\w*|imbrogli\w*|bara|barano|scorrett\w*)\b"
+                r"|\b(cancella\w*|elimina\w*|nascond\w*)\b( \w+){0,3} (segnal\w*|perdit\w*|messagg\w*|sl|stop loss)\b"
+                r"|\b(segnal\w*|tp|take profit) (sono |erano )?(cancellat\w*|eliminat\w*|nascost\w*|falsi|finti)\b"
+                r"|\bmodifica\w* (i |le )?(segnal\w*|perdit\w*) (persi|in perdita|perdenti|dopo)\b",
+     r"\b(impostazion\w*|lott\w*|rischio|notific\w*|ordine|ordini|pendent\w*)\b"),
+    ("video", r"\b(video|filmato|clip)\b", r"\b(tutorial|come si|come faccio|youtube)\b"),
+    ("hunt", r"\bcacciator\w*\b|\b(nuov\w*|altri) canal\w*\b"
+             r"|\bcanal\w* (nuov\w*|da (seguire|copiare|provare)|(che )?(potrei|posso|dovrei) (seguire|copiare|provare)|diversi)\b"
+             r"|\b(cerca\w*|trova\w*|scova\w*|scopri\w*|suggerisci\w*|consigliami|proponi\w*)\b( \w+){0,3} canal\w*\b",
+     r"\b(miei|che (seguo|copio|osservo|ho)|impostazion\w*|insieme|combinar\w*|abbinar\w*|onest\w*|ottimizz\w*|"
+     r"migliora|miglioralo|migliorala|analizz\w*)\b"),
     ("help", r"\b(altre funzioni|altre cose|cos altro|cosa altro|che altro (sai|fai|puoi)|cosa sai fare in piu|"
              r"cosa sai fare di piu|funzioni nuove|novita del bot)\b", None),
     ("digest", r"\b(aggiornami|cosa (e|mi sono|ho) (successo|perso)|che (e )?successo|cos e successo|novita|"
@@ -466,6 +477,7 @@ LABELS = {
     "joke": "😄 Una battuta", "channel_info": "📡 Un canale", "radar": "📡 I risultati del Radar",
     "optimizer": "🔧 Le impostazioni consigliate", "improve": "⚡ Analizzare e migliorare un canale",
     "combo": "🧩 I canali che funzionano meglio insieme",
+    "video": "🎬 Il video della giornata", "hunt": "🔎 Cercare canali nuovi", "honesty": "🕵️ L'onestà dei canali",
     "screen": "📸 Uno screenshot di MetaTrader", "at_risk": "🛡 Quanto rischi con le aperte",
     "navigation": "🧭 Dove trovare qualcosa nell'app",
     "change_settings": "⚙️ Cambiare un'impostazione", "safety": "🛡 La sicurezza", "next_signal": "⏳ Il prossimo segnale",

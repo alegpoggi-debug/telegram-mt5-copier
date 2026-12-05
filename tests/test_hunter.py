@@ -1,0 +1,233 @@
+"""Test del cacciatore di canali (Telegram e Radar finti: non cerca niente di vero).
+python -m tests.test_hunter
+"""
+import asyncio
+import datetime as dt
+import os
+import sys
+import tempfile
+import time
+import types
+from pathlib import Path
+
+TMP = Path(tempfile.mkdtemp())
+os.environ["TGMT5_DATA"] = str(TMP / "data")
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+
+from app import hunter as HU, radar as R  # noqa: E402
+from app.settings import DEFAULTS, for_channel  # noqa: E402
+
+PASSED = []
+
+
+def check(cond, name, detail=""):
+    if not cond:
+        raise AssertionError(f"FALLITO: {name} {detail}")
+    PASSED.append(name)
+
+
+def chan(cid, title, username=None, broadcast=True):
+    return types.SimpleNamespace(id=cid, title=title, username=username, broadcast=broadcast, participants_count=1000)
+
+
+def m(i, text, days_ago=1, fwd=None):
+    return types.SimpleNamespace(id=i, message=text, fwd_from=fwd,
+                                 date=dt.datetime.fromtimestamp(time.time() - days_ago * 86400, dt.timezone.utc))
+
+
+GOOD = [m(i, f"XAUUSD BUY {2000 + i}\nSL {1990 + i}\nTP {2010 + i}", days_ago=i * 0.5) for i in range(1, 20)]
+PROMO = [m(i, "JOIN OUR VIP https://t.me/xxx PROMO 50%", days_ago=i * 0.3) for i in range(1, 30)] + GOOD[:9]
+FEW = GOOD[:3]
+OLD = [m(i, f"XAUUSD BUY {2000 + i} SL 1990 TP 2010", days_ago=10 + i) for i in range(1, 15)]
+
+
+class FakeTG:
+    def __init__(self):
+        self.calls, self.joined = [], []
+        self.recs = {-1: [chan(-101, "Simile Uno", "simile1"), chan(-102, "Gruppo chat", broadcast=False)],
+                     -2: [chan(-103, "Simile Due")]}
+        self.search = {}
+        self.users = {"menzionato": chan(-104, "Menzionato", "menzionato")}
+        self.msgs = {-1: [m(1, "Seguite anche @menzionato e t.me/tradingbot per i bot")],
+                     -2: [m(1, "ciao", fwd=types.SimpleNamespace(from_id=types.SimpleNamespace(channel_id=105)))],
+                     -101: GOOD, -103: PROMO, -104: FEW, -105: OLD}
+        for k, kw in enumerate(HU.KEYWORDS):
+            self.search[kw] = [chan(-200 - k, f"Ricerca {k}")]
+            self.msgs[-200 - k] = GOOD
+
+    async def __call__(self, req):
+        name = type(req).__name__
+        self.calls.append(name)
+        if name == "GetChannelRecommendationsRequest":
+            return types.SimpleNamespace(chats=self.recs.get(req.channel, []))
+        if name == "SearchRequest":
+            return types.SimpleNamespace(chats=self.search.get(req.q, []))
+        if name == "JoinChannelRequest":
+            self.joined.append(req.channel)
+            return None
+        raise AssertionError(name)
+
+    async def get_input_entity(self, cid):
+        return cid
+
+    async def get_entity(self, x):
+        if isinstance(x, str):
+            if x not in self.users:
+                raise ValueError("nessuno")
+            return self.users[x]
+        return chan(-x.channel_id, "Inoltrato")
+
+    def iter_messages(self, cid, limit=100):
+        async def gen():
+            for x in sorted(self.msgs.get(cid, []), key=lambda y: -y.date.timestamp())[:limit]:
+                yield x
+        return gen()
+
+
+class FakeSettings:
+    def __init__(self):
+        self.d = dict(DEFAULTS, tg_channels=[{"id": -1, "name": "Mio Oro"}],
+                      radar_channels=[{"id": -2, "name": "Osservato"}])
+
+    def get(self):
+        return dict(self.d)
+
+    def update(self, ch):
+        self.d.update(ch)
+
+    def __getitem__(self, k):
+        return self.d[k]
+
+
+class FakeEngine:
+    def __init__(self):
+        self.settings = FakeSettings()
+        self.channels = {-1: "Mio Oro"}
+        self.tg = FakeTG()
+        self.tg_authorized = True
+        self.bridge = object()
+        self.logs, self.sent = [], []
+        eng = self
+
+        class UI:
+            def on_log(self, t, lvl="info"):
+                eng.logs.append((t, lvl))
+
+        class N:
+            async def send(self, text, s=None, buttons=None):
+                eng.sent.append((text, buttons))
+                return True
+        self.ui, self.notifier = UI(), N()
+
+    def mt5_connected(self):
+        return True
+
+    def resolve_symbol(self, raw):
+        return "XAUUSD" if raw and raw.upper().startswith(("XAU", "GOLD")) else None
+
+    def settings_for(self, cid):
+        return for_channel(self.settings.get(), cid)
+
+
+def rep_for(cid, good=True, honest=True):
+    st = {"executed": 20, "wins": 14 if good else 6, "losses": 6 if good else 14, "winrate": 70.0 if good else 30.0,
+          "money": 250.0 if good else -120.0, "points": 900 if good else -500, "max_drawdown": 80.0, "worst_streak": 3,
+          "honesty": {"score": 95 if honest else 30}}
+    return R.Report(cid, "x", 30, "oggi", [], [], st, [], currency="EUR")
+
+
+async def run():
+    eng = FakeEngine()
+    h = HU.Hunter(eng, TMP / "cacciatore.json")
+    h._peer_id = lambda chat: chat.id
+    eng.hunter = h
+
+    # ---- fonti
+    cands, src = await h.candidates()
+    ids = {c["id"] for c in cands}
+    check({-101, -103}.issubset(ids), "canali simili a quelli che segui", ids)
+    check(-102 not in ids, "solo canali, non gruppi")
+    check(-104 in ids and -105 in ids, "nominati (@nome) e inoltrati dai tuoi canali", ids)
+    check(-1 not in ids and -2 not in ids, "i canali che segui già sono esclusi")
+    check(src["simili"] == 2 and src["ricerca"] == 4 and len(src["parole"]) == 4, "4 parole di ricerca", src)
+    words1 = src["parole"]
+    src2 = (await h.candidates())[1]
+    check(not set(words1) & set(src2["parole"]), "la volta dopo cerca con parole diverse", (words1, src2["parole"]))
+
+    # ---- controllo veloce
+    check((await h.quick_check({"id": -101}))[0] > 0, "canale con segnali veri: passa")
+    sc, why = await h.quick_check({"id": -103})
+    check(sc == 0 and "pubblicità" in why, "quasi solo pubblicità: scartato", why)
+    sc, why = await h.quick_check({"id": -104})
+    check(sc == 0 and "pochi segnali" in why, "pochi segnali: scartato", why)
+    sc, why = await h.quick_check({"id": -105})
+    check(sc == 0 and "fermo" in why, "canale fermo: scartato", why)
+
+    # ---- giro completo (Radar finto: i canali della ricerca 0 e 2 sono buoni, gli altri no)
+    scanned = []
+
+    async def fake_scan(engine, cid, name, days, progress=lambda t: None):
+        scanned.append(cid)
+        return rep_for(cid, good=cid in (-101, -200, -202))
+    R.scan = fake_scan
+    h.state["kw"] = 0
+    res = await h.run(max_tests=3)
+    found = [c["id"] for c, _r in res["found"]]
+    check(res["tested"] == 3 and len(scanned) == 3, "Radar solo sui migliori 3", scanned)
+    check(found and set(found) <= {-101, -200, -202}, "propone solo quelli che avrebbero guadagnato", found)
+    check(h.state["seen"]["-103"]["status"] == "rejected", "quelli scartati sono ricordati")
+    seen_after = set(h.state["seen"])
+    res2 = await h.run(max_tests=3)
+    again = [c["id"] for c, _r in res2["found"]] + scanned[3:]
+    check(not (set(again) & {int(x) for x in seen_after}), "la seconda volta non ripropone né riprova gli stessi",
+          (again, seen_after))
+    # i canali scartati tornano dopo 90 giorni
+    h.state["seen"]["-103"]["t"] = time.time() - 91 * 86400
+    check(h.is_new(-103), "scartato 3 mesi fa: si può riprovare")
+    check(not h.is_new(-101) and not h.is_new(-1), "proposto o già seguito: no")
+
+    # canale disonesto: scartato anche se guadagna
+    ok, why = HU.Hunter.good(rep_for(1, honest=False))
+    check(not ok and "onesto" in why, "guadagna ma poco onesto: scartato", why)
+    ok, why = HU.Hunter.good(rep_for(1, good=False))
+    check(not ok and "perso" in why, "avrebbe perso: scartato", why)
+
+    # ---- messaggi su Telegram (metodo del motore)
+    from app.engine import Engine
+    eng.sent.clear()
+
+    async def fake_run(progress=lambda t: None):
+        return {"candidates": 7, "sources": {"simili": 3, "menzionati": 1, "ricerca": 3, "parole": ["gold vip"]},
+                "checked": 7, "tested": 2, "found": [({"id": -300, "name": "Oro <Top>", "source": "simile a un tuo "
+                                                       "canale", "username": "orotop"}, rep_for(-300))], "waiting": 1}
+    h.run = fake_run
+    await Engine.hunt(eng)
+    check(len(eng.sent) == 2 and "Cacciatore di canali" in eng.sent[0][0] and "gold vip" in eng.sent[0][0],
+          "riassunto della caccia", eng.sent)
+    t, kb = eng.sent[1]
+    check("Oro &lt;Top&gt;" in t and "@orotop" in t and "70%" in t and kb[0][0]["callback_data"] == "u:a:-300",
+          "canale trovato con il pulsante per metterlo nel Radar", (t, kb))
+    # «📡 Mettilo nel Radar» e «Non mi interessa»
+    h.mark(-300, "proposed", name="Oro Top")
+    name = await h.add_to_radar(-300)
+    check(name == "Oro Top" and any(c["id"] == -300 for c in eng.settings["radar_channels"]) and
+          eng.tg.joined == [-300], "messo nel Radar (con iscrizione al canale)", eng.settings["radar_channels"])
+    check(not h.is_new(-300), "non torna più tra i nuovi")
+    h.mark(-301, "proposed", name="Altro")
+    check(h.reject(-301) == "Altro" and h.state["seen"]["-301"]["status"] == "rejected", "«Non mi interessa»")
+
+    # ---- senza MetaTrader: lo dice
+    h2 = HU.Hunter(eng, TMP / "c2.json")
+    eng.mt5_connected = lambda: False
+    res = await h2.run()
+    check("MetaTrader" in res.get("error", ""), "senza MetaTrader: errore chiaro", res)
+    check("⚠️" in HU.summary_text(res), "messaggio di errore")
+
+
+def main():
+    asyncio.run(run())
+    print(f"TUTTI I {len(PASSED)} TEST DEL CACCIATORE SUPERATI")
+
+
+if __name__ == "__main__":
+    main()

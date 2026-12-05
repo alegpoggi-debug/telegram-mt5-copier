@@ -310,6 +310,11 @@ class RadarPanel(QWidget):
         self.btn_combo.setToolTip("Cerca i gruppi di canali che, copiati insieme, avrebbero guadagnato di più rispetto "
                                   "ai cali (usa le analisi del Radar già fatte)")
         left.addWidget(self.btn_combo)
+        self.btn_hunt = gui._btn("🔎 Cerca canali nuovi", lambda: self.hunt())
+        self.btn_hunt.setToolTip("Cerca canali di segnali nuovi (simili ai tuoi, nominati dai tuoi, ricerca di Telegram "
+                                 "con parole sempre diverse), li prova col Radar e ti propone solo quelli che avrebbero "
+                                 "guadagnato. Quelli già visti non tornano.")
+        left.addWidget(self.btn_hunt)
         est, el = gui._card(margins=12, spacing=8)
         el.addWidget(gui._label("STIMA IN DENARO", "section"))
         self.sp_lot = QDoubleSpinBox()
@@ -612,6 +617,87 @@ class RadarPanel(QWidget):
         self.pages.addWidget(v)
         self.pages.setCurrentWidget(v)
 
+    def hunt(self):
+        """🔎 Cacciatore di canali: gira in sottofondo, poi mostra i canali buoni da mettere nel Radar."""
+        if self.running or self.engine.hunter.running:
+            return
+        self.running = True
+        self.btn_hunt.setEnabled(False)
+        self.lbl_progress.setText("Cerco canali nuovi…")
+        fut = asyncio.run_coroutine_threadsafe(self.engine.hunt(self._prog.say, chat=True), self.engine.loop)
+        poll = QTimer(self)
+
+        def check():
+            if not fut.done():
+                return
+            poll.stop()
+            poll.deleteLater()
+            self.running = False
+            self.btn_hunt.setEnabled(True)
+            try:
+                res = fut.result()
+            except Exception as e:      # noqa: BLE001
+                res = {"error": str(e)}
+            self._show_hunt(res)
+        poll.timeout.connect(check)
+        poll.start(200)
+
+    def _show_hunt(self, res):
+        import html as _h
+        import re as _re
+        from .hunter import summary_text
+        self.lbl_progress.setText("")
+        d = QDialog(self)
+        d.setWindowTitle("Cacciatore di canali")
+        d.setStyleSheet(gui.STYLE)
+        gui.marble(d)
+        lay = QVBoxLayout(d)
+        lay.setContentsMargins(20, 18, 20, 16)
+        lay.setSpacing(10)
+        plain = _h.unescape(_re.sub(r"<[^>]+>", "", summary_text(res)))
+        lines = plain.splitlines()
+        lay.addWidget(gui._label(lines[0], "h1"))
+        lay.addWidget(gui._label("\n".join(lines[1:]), "muted", wrap=True))
+        for c, rep in res.get("found", []):
+            st = rep.stats
+            card, cl = gui._card(margins=12, spacing=6)
+            cl.addWidget(gui._label(c["name"] + (f"  (@{c['username']})" if c.get("username") else "")))
+            hon = (st.get("honesty") or {}).get("score")
+            val = (f"{st['money']:+.2f} {rep.currency}" if st.get("money") is not None
+                   else f"{st.get('points', 0):+.0f} punti")
+            cl.addWidget(gui._label(f"{c['source']} · {st.get('executed', 0)} segnali · vinti "
+                                    f"{st.get('winrate') or 0:.0f}% · {val}"
+                                    + (f" · onestà {hon}/100" if hon is not None else ""), "muted", wrap=True))
+            row = QHBoxLayout()
+            row.addStretch(1)
+            no = gui._btn("Non mi interessa", lambda: None, "ghost")
+            add = gui._btn("📡 Mettilo nel Radar", lambda: None, "primary")
+            row.addWidget(no)
+            row.addWidget(add)
+            cl.addLayout(row)
+
+            def do_add(_c=False, cid=c["id"], a=add, n=no):
+                asyncio.run_coroutine_threadsafe(self.engine.hunter.add_to_radar(cid), self.engine.loop).result(30)
+                a.setEnabled(False)
+                n.setEnabled(False)
+                a.setText("✓ Nel Radar")
+                self.reload_channels()
+
+            def do_no(_c=False, cid=c["id"], a=add, n=no):
+                self.engine.hunter.reject(cid)
+                a.setEnabled(False)
+                n.setEnabled(False)
+                n.setText("Scartato")
+            add.clicked.connect(do_add)
+            no.clicked.connect(do_no)
+            lay.addWidget(card)
+        row = QHBoxLayout()
+        row.addStretch(1)
+        row.addWidget(gui._btn("Chiudi", d.accept))
+        lay.addLayout(row)
+        d.resize(560, 200 + 120 * len(res.get("found", [])))
+        d.show()
+
     def _after_apply(self):
         self.back_to_radar()
         self.run_scan()
@@ -691,6 +777,12 @@ class RadarPanel(QWidget):
             x.setText(t)
             x.show()
         self.pills[6].setToolTip("Messaggi che il canale ha modificato dopo averli inviati")
+        hon = (rep.stats or {}).get("honesty")
+        if hon and "score" in hon:
+            hc = gui.GREEN if hon["score"] >= 85 else (gui.AMBER if hon["score"] >= 60 else gui.RED)
+            self.pills[6].setText(f'Onestà <span style="color:{hc}">{hon["score"]}/100</span>')
+            self.pills[6].setToolTip(f"{hon['verdict']}\n" + "\n".join("• " + n for n in hon.get("notes", []))
+                                     + f"\n\nMessaggi modificati: {st['edited']} · cancellati: {hon.get('deleted', 0)}")
         self.pills[5].setToolTip("Messaggi ripetuti ignorati (come fa la protezione dai doppi)")
         self.pills[2].setToolTip(f"Con {lot:g} lotti per operazione, commissione {self.commission():g} per lotto"
                                  + (", swap inclusi" if rep.precise else "")

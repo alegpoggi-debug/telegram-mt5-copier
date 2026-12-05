@@ -144,9 +144,13 @@ class UiBridge(QObject):
     log_sig = Signal(str, str)
     status_sig = Signal(dict)
     update_sig = Signal(dict)
+    alert_sig = Signal(dict)
 
     def on_log(self, text, level="info"):
         self.log_sig.emit(text, level)
+
+    def on_alert(self, info):
+        self.alert_sig.emit(info)
 
     def on_status(self, st):
         self.status_sig.emit(st)
@@ -388,10 +392,35 @@ class MainWindow(QMainWindow):
         ui.log_sig.connect(self.add_log)
         ui.status_sig.connect(self.update_status)
         ui.update_sig.connect(self.show_update)
+        ui.alert_sig.connect(self.show_alert)
         threading.Thread(target=self._update_loop, daemon=True).start()
         self.update_status({})
 
     # ------------------------------------------------------------------ slot
+    def show_alert(self, info):
+        """Avviso importante del motore (es. 3 SL di fila): finestra che non blocca il programma."""
+        box = QMessageBox(self)
+        box.setWindowTitle(info.get("title", "Avviso"))
+        box.setIcon(QMessageBox.Warning)
+        box.setText(info.get("text", ""))
+        box.setWindowModality(Qt.NonModal)
+        stop = None
+        if info.get("kind") == "streak" and info.get("cid") is not None:
+            stop = box.addButton("⏸ Smetti di copiarlo", QMessageBox.AcceptRole)
+            box.addButton("Continua", QMessageBox.RejectRole)
+        else:
+            box.addButton(QMessageBox.Ok)
+
+        def done(btn):
+            if stop is not None and btn is stop:
+                from . import streak as ST
+                ST.pause_channel(self.engine, info["cid"], "3 SL di fila")
+                self.add_log(f"Copia del canale «{info.get('name', '')}» in pausa (⚙ accanto al canale per riprendere)",
+                             "warn")
+        box.buttonClicked.connect(done)
+        box.setAttribute(Qt.WA_DeleteOnClose)
+        box.show()
+
     def add_log(self, text, level):
         now = dt.datetime.now().strftime("%H:%M")
         safe = html.escape(text).replace("\n", "<br>")
@@ -701,6 +730,26 @@ class ChannelSettingsDialog(QDialog):
         bl.setContentsMargins(0, 0, 6, 0)
         bl.setSpacing(12)
 
+        # copia in pausa (es. dopo l'avviso «3 SL di fila»): si salva subito
+        c, cl = _card(spacing=12)
+        cl.addWidget(_label("COPIA", "section"))
+        paused = (saved.get("paused_channels") or {}).get(str(cid))
+        self.sw_pause = Switch(bool(paused))
+        r = QHBoxLayout()
+        r.setSpacing(16)
+        txt = QVBoxLayout()
+        txt.setSpacing(2)
+        txt.addWidget(_label("Copia in pausa"))
+        txt.addWidget(_label("Non apro segnali nuovi di questo canale; le operazioni già aperte continuano a essere "
+                             "gestite e il Radar lo osserva lo stesso." +
+                             (f" In pausa dal {paused.get('since', '')[:10]}." if isinstance(paused, dict) else ""),
+                             "muted", wrap=True))
+        r.addLayout(txt, 1)
+        r.addWidget(self.sw_pause, 0, Qt.AlignRight | Qt.AlignVCenter)
+        cl.addLayout(r)
+        self.sw_pause.toggled.connect(self._pause_changed)
+        bl.addWidget(c)
+
         # dimensione
         c, cl = _card(spacing=12)
         cl.addWidget(_label("DIMENSIONE", "section"))
@@ -855,6 +904,13 @@ class ChannelSettingsDialog(QDialog):
         sp.setSuffix(suffix)
         _clean_spin(sp, 130)
         self._item(lay, title, desc, [key], sp, lambda: {key: sp.value()}, lambda src: sp.setValue(int(src[key])), eff)
+
+    def _pause_changed(self, on):
+        from . import streak as ST
+        if on:
+            ST.pause_channel(self.engine, self.cid, "dall'app")
+        else:
+            ST.resume_channel(self.engine, self.cid)
 
     def _switch(self, lay, title, desc, key, eff):
         w = Switch(False)
@@ -1300,6 +1356,18 @@ class SettingsDialog(QDialog):
         how.addLayout(b)
         lay.addWidget(how_card)
 
+        auto_card, auto = _card(spacing=14)
+        auto.addWidget(_label("APERTURA AUTOMATICA", "section"))
+        self.sw_mt5_open = Switch(self.s.get("mt5_auto_open", True))
+        self._row(auto, "Apri MetaTrader insieme al programma", "Se all'avvio MetaTrader non è già aperto, lo apro io "
+                  "(in secondo piano).", self.sw_mt5_open)
+        self.sw_mt5_fix = Switch(self.s.get("mt5_self_repair", True))
+        self._row(auto, "Riaprilo se si chiude o si blocca", "Se MetaTrader si chiude lo riapro dopo un minuto; se resta "
+                  "bloccato 3 minuti lo riavvio. Ti avviso su Telegram. Al massimo 3 volte all'ora.", self.sw_mt5_fix)
+        for sw in (self.sw_mt5_open, self.sw_mt5_fix):
+            sw.toggled.connect(lambda _c: self._mt5_prefs())
+        lay.addWidget(auto_card)
+
         adv_card, adv = _card()
         adv.addWidget(_label("CARTELLA DI METATRADER", "section"))
         self.ed_mt5_dir = QLineEdit(self.s["mt5_dir"])
@@ -1314,6 +1382,12 @@ class SettingsDialog(QDialog):
         lay.addStretch(1)
         self._refresh_mt5_state()
         return w
+
+    def _mt5_prefs(self):
+        """Le scelte dell'apertura automatica si salvano subito."""
+        vals = {"mt5_auto_open": self.sw_mt5_open.isChecked(), "mt5_self_repair": self.sw_mt5_fix.isChecked()}
+        self.engine.settings.update(vals)
+        self.s.update(vals)
 
     def _refresh_mt5_state(self):
         st = self.engine.status_snapshot()
@@ -1742,11 +1816,26 @@ class SettingsDialog(QDialog):
         sum_box.addWidget(self.sw_n_sum)
         self._row(l2, "Riepilogo della giornata", "Operazioni aperte e chiuse, vinte e perse, guadagno della giornata, "
                   "conto e operazioni ancora aperte con il loro messaggio. Ora del Mac.", sum_box)
+        self.sw_n_video = Switch(s.get("notify_summary_format", "text") == "video")
+        self._row(l2, "Riepilogo come video", "Al posto del testo, un video animato della giornata (circa 20 secondi, "
+                  "con musica): guadagno che conta, curva della giornata, operazioni chiuse, coriandoli se va bene. "
+                  "La prima volta installa da solo il componente video. Se non riesce ti arriva il testo.",
+                  self.sw_n_video)
+        self.sw_n_streak = Switch(s.get("streak_alert", True))
+        self._row(l2, "Avviso dopo 3 Stop Loss di fila", "Se un canale prende 3 SL di fila controllo i dati di "
+                  "MetaTrader e ti dico il motivo più probabile (ritardo, SL stretti, notizie, mercato agitato, canale "
+                  "che sbaglia…), con il pulsante per smettere di copiarlo. Appare anche qui nell'app.",
+                  self.sw_n_streak)
+        self.sw_n_honest = Switch(s.get("honesty_watch", True))
+        self._row(l2, "Rilevatore di onestà", "Ti avviso se un canale (copiato o nel Radar) cancella o modifica un "
+                  "segnale dopo che ha preso lo SL, o scrive «TP preso» quando il prezzo vero non ci è arrivato. "
+                  "Il Radar dà a ogni canale un voto di onestà.", self.sw_n_honest)
         self.sw_n_chat = Switch(s.get("notify_chat", True))
         self._row(l2, "Rispondi quando gli scrivi", "Scrivi al bot come in una chat: «com'è andata oggi?», "
                   "«fammi vedere l'ultima operazione», «operazioni aperte», «chiudi tutto», «pausa»… "
                   "Per chiudere o mettere in pausa chiede sempre conferma con un pulsante.", self.sw_n_chat)
-        for sw in (self.sw_n_open, self.sw_n_close, self.sw_n_sum, self.sw_n_chat):
+        for sw in (self.sw_n_open, self.sw_n_close, self.sw_n_sum, self.sw_n_chat, self.sw_n_streak,
+                   self.sw_n_honest, self.sw_n_video):
             sw.toggled.connect(lambda _c: self._notify_prefs())
         self.tm_sum.timeChanged.connect(lambda _t: self._notify_prefs())
         btns = QHBoxLayout()
@@ -1765,7 +1854,9 @@ class SettingsDialog(QDialog):
         """Le scelte delle notifiche si salvano subito."""
         vals = {"notify_open": self.sw_n_open.isChecked(), "notify_close": self.sw_n_close.isChecked(),
                 "notify_summary": self.sw_n_sum.isChecked(), "notify_summary_time": self.tm_sum.time().toString("HH:mm"),
-                "notify_chat": self.sw_n_chat.isChecked()}
+                "notify_chat": self.sw_n_chat.isChecked(), "streak_alert": self.sw_n_streak.isChecked(),
+                "honesty_watch": self.sw_n_honest.isChecked(),
+                "notify_summary_format": "video" if self.sw_n_video.isChecked() else "text"}
         self.engine.settings.update(vals)
         self.s.update(vals)
 
@@ -1794,7 +1885,10 @@ class SettingsDialog(QDialog):
 
     def notify_summary_now(self):
         try:
-            ok = _busy(lambda: self.engine.call(self.engine.notifier.summary(force=True), timeout=40))
+            n = self.engine.notifier
+            video = self.engine.settings.get().get("notify_summary_format") == "video"
+            ok = _busy(lambda: self.engine.call(n.video_summary(force=True) if video else n.summary(force=True),
+                                                timeout=900 if video else 40))
         except Exception as e:
             ok = False
             QMessageBox.warning(self, "Notifiche", f"Riepilogo non inviato:\n{e}")

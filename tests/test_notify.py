@@ -164,6 +164,51 @@ async def main():
     t = SENT[-1][1]["text"]
     check(ok and "Operazioni ancora aperte (1)" in t and "SELL" in t and "SELL GOLD 2356" in t, "aperte nel riepilogo", t)
 
+    # ---- riepilogo come video (con il componente video vero, se c'è)
+    from app import video as V
+    if V.installed():
+        from PySide6.QtGui import QGuiApplication
+        _qapp = QGuiApplication.instance() or QGuiApplication([])
+        VIDS = []
+
+        def fake_video(token, chat_id, path, caption, timeout=120):
+            VIDS.append((path, caption, Path(path).stat().st_size))
+            return {"ok": True}
+        n.post_video = fake_video
+        data = await n.day_data()
+        check(data["closed"] == 1 and data["wins"] == 1 and data["trades"][0]["symbol"] == "XAUUSD.m"
+              and data["curve"][-1] > 20 and data["best_channel"], "dati della giornata per il video", data)
+        SENT.clear()
+        ok = await n.video_summary(force=True)
+        check(ok and VIDS and VIDS[0][2] > 100_000 and "La tua giornata" in VIDS[0][1], "video mandato su Telegram",
+              VIDS)
+        import av
+        with av.open(str(VIDS[0][0])) as c:
+            kinds = sorted(s.type for s in c.streams)
+            dur = float(c.streams.video[0].duration * c.streams.video[0].time_base)
+        check(kinds == ["audio", "video"] and 20 <= dur <= 25, "video mp4 con audio, circa 23 secondi", (kinds, dur))
+        check(not SENT, "con il video non arriva anche il testo")
+        # se il video non riesce: arriva il riepilogo scritto
+        real = V.render
+        V.render = lambda *a, **k: (_ for _ in ()).throw(RuntimeError("rotto"))
+        ok = await n.video_summary(force=True)
+        V.render = real
+        check(ok and SENT and "Riepilogo di oggi" in SENT[-1][1]["text"], "video rotto: riepilogo scritto")
+        # all'ora scelta, in sottofondo (il ciclo del programma non si ferma)
+        notifier.STATE.unlink(missing_ok=True)
+        eng.settings.update({"notify_summary_format": "video", "notify_summary_time": "00:00"})
+        VIDS.clear()
+        t0 = time.time()
+        await n.tick()
+        check(time.time() - t0 < 2, "il video non blocca il ciclo del programma", time.time() - t0)
+        await n._video_task
+        check(len(VIDS) == 1, "video della sera inviato una volta")
+        await n.tick()
+        check(len(VIDS) == 1, "non due volte nello stesso giorno")
+        eng.settings.update({"notify_summary_format": "text"})
+    else:
+        print("  (componente video non installato: prova del video saltata)")
+
     # ---- scelte: niente notifica di apertura se spenta
     SENT.clear()
     eng.settings.update({"notify_open": False})
