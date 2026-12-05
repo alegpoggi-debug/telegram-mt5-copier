@@ -23,6 +23,11 @@ def _wine_roots() -> list[Path]:
     out = []
     for p in pats:
         out += [Path(x) for x in glob.glob(str(p))]
+    # MetaTrader dei broker per Mac: cartelle con nomi diversi (es. «IC Markets MetaTrader 5»)
+    for x in glob.glob(str(home / "Library/Application Support/*/drive_c")):
+        root = Path(x).parent
+        if root not in out:
+            out.append(root)
     return out
 
 

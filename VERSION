@@ -1,9 +1,5 @@
-3.40
-Lettura dei segnali corretta per i canali che scrivono i TP in pips («TP: 100/200PIPS», «tp:50/100pips»): prima
-venivano letti come prezzi (TP a 100!) e le operazioni restavano aperte per settimane, sia nel Radar (guadagni finti
-enormi) sia nella copia vera (operazione senza TP). Ora il TP è a 100 e 200 pips dal prezzo di entrata vero.
-Letti anche più TP con la «/» («TP: 4442/4432»). Errori di battitura del canale: SL dalla parte sbagliata o lontanissimo
-(«Sell 4388, SL 4598») non viene usato; TP dalla parte sbagliata viene tolto (MetaTrader avrebbe rifiutato l'ordine).
-«Still hold the sell, move sl to 3986» è un nuovo SL, non un segnale. «Secure half» = chiudi metà.
-Il Radar avvisa se un'analisi è stata fatta con la lettura vecchia: premi «Aggiorna» su quei canali (e rifai
-«Migliora impostazioni»).
+3.41
+MetaTrader con due installazioni (quello di MetaQuotes e quello del broker): l'app ora trova da sola quello in cui il
+ponte è acceso, e se il ponte non risponde lo cerca ogni 10 secondi negli altri MetaTrader del Mac. Prima guardava
+sempre il primo trovato e restava «scollegato».
+«Installa il ponte» ora lo mette anche nel MetaTrader dei broker con nomi diversi (es. «IC Markets MetaTrader 5»).

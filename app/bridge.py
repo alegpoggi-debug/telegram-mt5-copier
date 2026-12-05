@@ -16,8 +16,9 @@ from pathlib import Path
 SUBDIR = "TGBridge"
 
 
-def find_common_files_dir() -> Path | None:
-    """Cerca la cartella Common/Files di MetaTrader 5 sul Mac (app ufficiale o Wine/CrossOver)."""
+def common_files_dirs() -> list[Path]:
+    """Tutte le cartelle Common/Files di MetaTrader 5 trovate (possono essere più di una: per esempio il
+    MetaTrader di MetaQuotes e quello del broker)."""
     home = Path.home()
     patterns = [
         str(home / "Library/Application Support/net.metaquotes.wine.metatrader5/drive_c/users/*/AppData/Roaming/MetaQuotes/Terminal/Common/Files"),
@@ -26,11 +27,28 @@ def find_common_files_dir() -> Path | None:
         str(home / ".wine/drive_c/users/*/AppData/Roaming/MetaQuotes/Terminal/Common/Files"),
         str(home / "AppData/Roaming/MetaQuotes/Terminal/Common/Files"),  # Windows
     ]
+    out = []
     for p in patterns:
-        hits = sorted(glob.glob(p))
-        if hits:
-            return Path(hits[0])
-    return None
+        for h in sorted(glob.glob(p)):
+            if Path(h) not in out:
+                out.append(Path(h))
+    return out
+
+
+def _bridge_mtime(d: Path) -> float:
+    try:
+        return (d / SUBDIR / "state.txt").stat().st_mtime
+    except OSError:
+        return 0.0
+
+
+def find_common_files_dir() -> Path | None:
+    """La cartella Common/Files del MetaTrader in cui il ponte sta scrivendo adesso (il più recente).
+    Se il ponte non è ancora partito da nessuna parte, la prima trovata (come prima)."""
+    dirs = common_files_dirs()
+    if not dirs:
+        return None
+    return max(dirs, key=_bridge_mtime)          # a parità (nessun ponte attivo) vince la prima
 
 
 class BridgeError(Exception):

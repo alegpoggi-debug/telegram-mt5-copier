@@ -152,6 +152,18 @@ class Engine:
         self.ui.on_log("MetaTrader trovato.", "info")
         return path
 
+    def _follow_bridge(self):
+        """Ponte non attivo dove guardo: se un altro MetaTrader sul Mac ha il ponte acceso (per esempio quello del
+        broker appena installato), passo a quello."""
+        p = find_common_files_dir()
+        if p is None:
+            return
+        if self.bridge is None or Path(p) / "TGBridge" != self.bridge.dir:
+            new = Bridge(p)
+            if new.is_connected():
+                self.bridge = new
+                self.ui.on_log(f"MetaTrader: trovato il ponte attivo in un'altra installazione ({p})", "ok")
+
     def mt5_connected(self) -> bool:
         return bool(self.bridge and self.bridge.is_connected())
 
@@ -185,6 +197,11 @@ class Engine:
                     await self._telegram_watchdog()
                 except Exception:
                     log.exception("controllo Telegram")
+            if tick % 10 == 5 and not self.mt5_connected() and not self.settings["mt5_dir"]:
+                try:
+                    self._follow_bridge()
+                except Exception:
+                    log.exception("ricerca del ponte")
             try:
                 self.state = self.bridge.read_state() if self.bridge else None
                 if self.mt5_connected():
