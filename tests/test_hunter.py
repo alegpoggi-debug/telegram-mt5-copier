@@ -236,6 +236,56 @@ async def run():
     check("Scartati: 3 quasi solo pubblicità · 1 fermo" in st and "Quasi buoni: 1" in st
           and "Nessuno avrebbe" not in st, "riassunto con motivi e quasi buoni", st)
 
+    # ---- canali che non vanno con le TUE impostazioni: prova «Migliora impostazioni»
+    radar_before = list(eng.settings.get().get("radar_channels") or [])
+    h3 = HU.Hunter(eng, TMP / "c3.json")
+    h3._peer_id = lambda chat: chat.id
+    h3.state["kw"] = 0
+    tried = []
+
+    async def fake_tailor(c, rep):
+        tried.append(c["id"])
+        if len(tried) == 1:
+            return {"ok": True, "why": "", "cfg": {"multi_tp_mode": "first", "sl_adjust_points": 300}, "money": 310.0,
+                    "dd": 60.0, "n": 30, "winrate": 63.0, "currency": "EUR",
+                    "changes": [("Segnali con più TP", "una posizione per TP", "solo il primo TP")]}
+        return {"ok": False, "why": "nessuna impostazione lo fa guadagnare in modo costante"}
+    h3.tailor = fake_tailor
+    res3 = await h3.run(max_tests=3)
+    good3 = [c for c, _r in res3["found"] if c.get("tailored")]
+    check(tried and set(tried).isdisjoint({-101, -200, -202}), "«Migliora» solo su chi non va con le tue impostazioni",
+          tried)
+    check(len(good3) == 1 and good3[0]["id"] == tried[0], "buono con impostazioni su misura: proposto", res3["found"])
+    check(h3.state["seen"][str(tried[0])].get("cfg", {}).get("multi_tp_mode") == "first", "impostazioni ricordate")
+    check(all(h3.state["seen"][str(x)]["status"] == "rejected" for x in tried[1:]),
+          "nemmeno su misura: scartato", [h3.state["seen"][str(x)] for x in tried[1:]])
+    st3 = HU.summary_text(res3)
+    check("Migliora impostazioni" in st3 and "1 buoni con impostazioni su misura" in st3, "riassunto", st3)
+    ft = HU.found_text(good3[0], next(r for c, r in res3["found"] if c is good3[0]))
+    check("su misura" in ft and "+310.00 EUR" in ft and "Con le tue impostazioni" in ft and "solo il primo TP" in ft,
+          "messaggio: risultato con le tue impostazioni e con quelle su misura", ft)
+    await h3.add_to_radar(tried[0])
+    ov = (eng.settings.get().get("channel_overrides") or {}).get(str(tried[0])) or {}
+    check(ov.get("multi_tp_mode") == "first" and ov.get("sl_adjust_points") == 300,
+          "nel Radar con le impostazioni su misura (solo quel canale)", ov)
+    check(HU.Hunter.can_tailor(rep_for(1, good=False)) and not HU.Hunter.can_tailor(rep_for(1, honest=False)),
+          "su misura solo se onesto")
+
+    # ---- «Migliora impostazioni» vero, su dati di prova (6+ settimane di prezzi e segnali)
+    import tests.test_optimizer as TO
+    eng.settings.update({"min_sl_distance_pips": 95, "days": list(range(7)), "multi_tp_mode": "split",
+                         "zone_wait": False})                      # impostazioni scarse per questo canale
+    TO.make_report(TO.make_bars(), R.effective_settings(eng.settings.get(), TO.CID))
+    t0 = time.time()
+    tl = await h.tailor({"id": TO.CID, "name": "Prova"}, R.load_report(TO.CID))
+    check(tl and tl["cfg"] and tl["money"] > 0 and tl["changes"], "trova impostazioni su misura che guadagnano", tl)
+    check((R.RADAR_DIR / f"migliora_{TO.CID}.json").exists(), "risultato salvato (si ritrova in «Migliora impostazioni»)")
+    print(f"   («Migliora impostazioni» completo in {time.time() - t0:.0f}s)")
+    eng.settings.update({"min_sl_distance_pips": DEFAULTS["min_sl_distance_pips"],
+                         "multi_tp_mode": DEFAULTS["multi_tp_mode"], "zone_wait": DEFAULTS["zone_wait"],
+                         "days": DEFAULTS["days"], "channel_overrides": {}, "radar_channels": radar_before})
+    eng.tg.joined.clear()
+
     # ---- messaggi su Telegram (metodo del motore)
     from app.engine import Engine
     eng.sent.clear()

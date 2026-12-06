@@ -668,9 +668,17 @@ class RadarPanel(QWidget):
             hon = (st.get("honesty") or {}).get("score")
             val = (f"{st['money']:+.2f} {rep.currency}" if st.get("money") is not None
                    else f"{st.get('points', 0):+.0f} punti")
-            cl.addWidget(gui._label(f"{c['source']} · {st.get('executed', 0)} segnali · vinti "
+            cl.addWidget(gui._label(("Con le tue impostazioni: " if c.get("tailored") else "")
+                                    + f"{c['source']} · {st.get('executed', 0)} segnali · vinti "
                                     f"{st.get('winrate') or 0:.0f}% · {val}"
                                     + (f" · onestà {hon}/100" if hon is not None else ""), "muted", wrap=True))
+            tl = c.get("tailored")
+            if tl and tl.get("cfg"):
+                cl.addWidget(gui._label(
+                    f"Con impostazioni su misura («Migliora impostazioni»): {tl['money']:+.2f} {tl.get('currency') or ''}"
+                    f" · vinti {tl['winrate']:.0f}% · {tl['n']} operazioni"
+                    + ("\nCambia: " + "; ".join(f"{k}: {b}" for k, _a, b in tl["changes"][:5]) if tl.get("changes") else "")
+                    + "\nSe lo metti nel Radar, il canale tiene queste impostazioni (solo lui).", "muted", wrap=True))
             row = QHBoxLayout()
             row.addStretch(1)
             no = gui._btn("Non mi interessa", lambda: None, "ghost")
@@ -698,7 +706,7 @@ class RadarPanel(QWidget):
         row.addStretch(1)
         row.addWidget(gui._btn("Chiudi", d.accept))
         lay.addLayout(row)
-        d.resize(560, 220 + 130 * len(shown))
+        d.resize(560, 220 + 130 * len(shown) + 60 * sum(1 for c, _r, _w in shown if c.get("tailored")))
         d.show()
 
     def _after_apply(self):

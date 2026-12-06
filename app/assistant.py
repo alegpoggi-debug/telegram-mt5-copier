@@ -1834,10 +1834,13 @@ class Assistant:
         if hunter is None or not cid.lstrip("-").isdigit():
             return
         if what == "a":
+            tailored = bool((hunter.state.get("seen", {}).get(cid) or {}).get("cfg"))
             name = await hunter.add_to_radar(int(cid))
             self.engine.ui.on_log(f"Da Telegram: «{name}» aggiunto al Radar (cacciatore)", "info")
             await self.say(f"📡 Fatto: mi sono iscritto a <b>{html.escape(name)}</b> e l'ho messo nel Radar (osserva "
-                           "soltanto, non copia). Per copiarlo accendi «Copia» accanto al canale nell'app.")
+                           "soltanto, non copia)"
+                           + (", già con le sue impostazioni su misura" if tailored else "")
+                           + ". Per copiarlo accendi «Copia» accanto al canale nell'app.")
         else:
             name = hunter.reject(int(cid))
             await self.say(f"👌 Ok, non ti propongo più <b>{html.escape(name)}</b>.")

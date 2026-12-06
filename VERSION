@@ -1,5 +1,17 @@
-3.44
+3.45
 Novità:
+- Cerca canali + «Migliora impostazioni»: se un canale non guadagna con le TUE impostazioni ma è onesto e ha
+  abbastanza segnali, il cacciatore prova da solo «Migliora impostazioni». Se con impostazioni su misura diventa
+  buono te lo propone lo stesso, con i due risultati a confronto (le tue / su misura) e cosa cambia. Con
+  «📡 Mettilo nel Radar» il canale tiene già quelle impostazioni (solo lui). Valgono gli stessi controlli contro le
+  combinazioni fortunate: scelte sui mesi vecchi, verificate su quelli mai visti.
+- Il cacciatore ora prova i canali su 6 mesi (non solo sull'ultimo periodo): giudizio più affidabile.
+- Radar e «Migliora impostazioni» circa 6 volte più veloci, con risultati identici al centesimo (salta i minuti in
+  cui il prezzo non tocca né SL né TP). I calcoli del cacciatore girano a priorità bassa: la copia dei segnali ha
+  sempre la precedenza.
+Il ponte in MetaTrader non va aggiornato: tutto funziona con quello della 3.42.
+
+Nella 3.44:
 - Cacciatore di canali sistemato: prima scartava come «pubblicità» anche i canali di segnali veri che chiudono ogni
   messaggio con «Entra nel VIP t.me/…». Ora conta come pubblicità solo i messaggi che non sono segnali, e i canali
   scartati per sbaglio tornano a essere provati.
@@ -9,4 +21,3 @@ Novità:
 - «Quasi buoni»: se un canale avrebbe guadagnato ed è onesto ma ha un difetto (es. vince poche volte), te lo mostra
   a parte con il motivo e decidi tu.
 - Se Telegram o MetaTrader non rispondono per un momento, il canale non viene scartato: lo riprova dopo.
-Il ponte in MetaTrader non va aggiornato: tutto funziona con quello della 3.42.

@@ -277,6 +277,38 @@ def _nights(t1, t2, swap3):
     return n
 
 
+BLK = 32                    # candele per blocco: i blocchi in cui non può succedere niente si saltano in un colpo
+_BLOCKS: dict = {}
+_TIMES: dict = {}
+
+
+def _blocks(bars, pt, spread):
+    """Minimo e massimo di ogni blocco di candele (anche con lo spread, per i SELL). Calcolati una volta per serie di
+    candele: con «Migliora impostazioni» la stessa serie serve per migliaia di simulazioni."""
+    key = (id(bars), len(bars), pt, spread)
+    hit = _BLOCKS.get(key)
+    if hit is not None and hit[0] is bars and hit[2] is bars[-1]:
+        return hit[1]
+    lo_, hi_, slo, shi = [], [], [], []
+    for i0 in range(0, len(bars) - BLK + 1, BLK):
+        a = b_ = sa = sb = None
+        for x in bars[i0:i0 + BLK]:
+            mn, mx = min(x[1:5]), max(x[1:5])
+            spx = x[5] * pt if len(x) > 5 and x[5] > 0 else spread
+            if a is None:
+                a, b_, sa, sb = mn, mx, mn + spx, mx + spx
+            else:
+                a, b_, sa, sb = min(a, mn), max(b_, mx), min(sa, mn + spx), max(sb, mx + spx)
+        lo_.append(a)
+        hi_.append(b_)
+        slo.append(sa)
+        shi.append(sb)
+    if len(_BLOCKS) >= 8:
+        _BLOCKS.clear()
+    _BLOCKS[key] = (bars, (lo_, hi_, slo, shi), bars[-1])
+    return _BLOCKS[key][1]
+
+
 def simulate_signal(sig: RSignal, bars: list, events: list, s: dict, spread: float = 0.0, point: float | None = None,
                     spec: dict | None = None, max_positions: int | None = None, times: list | None = None):
     """Simula un segnale sulle candele M1 (prezzi bid, come in MetaTrader).
@@ -433,9 +465,10 @@ def simulate_signal(sig: RSignal, bars: list, events: list, s: dict, spread: flo
         elif spec.get("swap_mode") == 0:
             swap_night = 0.0
     swap_total = 0.0
+    alive = len(subs)                   # posizioni ancora aperte (si aggiorna solo quando una si chiude del tutto)
 
     def close(sub, frac_w, exit_price, t, reason="sl"):
-        nonlocal swap_total
+        nonlocal swap_total, alive
         sub["reason"] = reason
         sub["pnl"] += (exit_price - entry_p) * side / pt * frac_w
         sub["open"] -= frac_w
@@ -445,6 +478,7 @@ def simulate_signal(sig: RSignal, bars: list, events: list, s: dict, spread: flo
         if sub["open"] <= 1e-9:
             sub["open"] = 0.0
             sub["exit"] = (t, exit_price)
+            alive -= 1
 
     def to_be():
         for sub in subs:
@@ -464,7 +498,23 @@ def simulate_signal(sig: RSignal, bars: list, events: list, s: dict, spread: flo
     def walk(j):
         """Percorso del prezzo dentro la candela j: SL e TP nell'ordine in cui vengono toccati."""
         t, o, h, l_, c = bars[j][:5]
-        spj = sp(j)
+        spj = 0.0 if buy else sp(j)
+        # scorciatoia (stesso identico risultato): se nessuno SL/TP sta dentro il minimo-massimo della candela,
+        # in questo minuto non succede niente. È il caso di quasi tutte le candele: simulazioni molto più veloci.
+        lo, hi = min(o, h, l_, c), max(o, h, l_, c)
+        for sub in subs:
+            if sub["open"] <= 0:
+                continue
+            s_l, t_p = sub["sl"], sub["tp"]
+            if buy:
+                if (s_l is not None and lo <= s_l) or (t_p is not None and hi >= t_p):
+                    break
+            elif (s_l is not None and hi >= s_l - spj) or (t_p is not None and lo <= t_p - spj):
+                break
+        else:
+            return
+        if buy:
+            spj = sp(j)
 
         def trig(sub, kind):            # livello in prezzo bid: i SELL chiudono all'ask (bid + spread)
             lv = sub[kind]
@@ -523,12 +573,52 @@ def simulate_signal(sig: RSignal, bars: list, events: list, s: dict, spread: flo
         ev = [e for e in ev if e[0] >= entry_t]
     k = 0
     be_auto_done = False
+    be_pts, trail = s["be_after_points"], s.get("trailing_points")
     end_t = sig.t + HORIZON
     last_j = None
+    # blocchi di candele «tranquilli» (nessuno SL/TP/pareggio/trailing raggiungibile, nessun messaggio del canale):
+    # si saltano interi, con lo stesso identico risultato
+    blk = _blocks(bars, pt, spread) if times is not None and len(bars) >= 4 * BLK else None
+    eps = pt * 1e-3
+    skip_to = 0
     for j in range(first_check, len(bars)):
+        if j < skip_to:
+            continue
         t = bars[j][0]
         if t > end_t:
             break
+        if blk is not None and not j % BLK and j // BLK < len(blk[0]) and alive > 0:
+            jb = j + BLK - 1
+            tb = bars[jb][0]
+            if tb <= end_t and (k >= len(ev) or ev[k][0] >= tb):
+                bi = j // BLK
+                quiet = True
+                if buy:
+                    lo_b, hi_b = blk[0][bi], blk[1][bi]
+                    for sub in subs:
+                        if sub["open"] > 0 and ((sub["sl"] is not None and lo_b <= sub["sl"] + eps) or
+                                                (sub["tp"] is not None and hi_b >= sub["tp"] - eps)):
+                            quiet = False
+                            break
+                    if quiet and be_pts and not be_auto_done and hi_b - entry_p >= be_pts * pt - eps:
+                        quiet = False
+                    if quiet and trail and hi_b - entry_p > trail * pt - eps:
+                        quiet = False
+                else:
+                    lo_b, hi_b = blk[2][bi], blk[3][bi]          # già con lo spread (i SELL chiudono all'ask)
+                    for sub in subs:
+                        if sub["open"] > 0 and ((sub["sl"] is not None and hi_b >= sub["sl"] - eps) or
+                                                (sub["tp"] is not None and lo_b <= sub["tp"] + eps)):
+                            quiet = False
+                            break
+                    if quiet and be_pts and not be_auto_done and entry_p - lo_b >= be_pts * pt - eps:
+                        quiet = False
+                    if quiet and trail and entry_p - lo_b > trail * pt - eps:
+                        quiet = False
+                if quiet:
+                    skip_to = j + BLK
+                    last_j = jb
+                    continue
         last_j = j
         while k < len(ev) and ev[k][0] < t:      # messaggi del canale arrivati prima di questa candela
             et, kind, prm = ev[k]
@@ -562,13 +652,13 @@ def simulate_signal(sig: RSignal, bars: list, events: list, s: dict, spread: flo
                 if also_be:
                     to_be()
         walk(j)
-        if s["be_after_points"] and not be_auto_done and any(sub["open"] > 0 for sub in subs):
+        if be_pts and not be_auto_done and alive > 0:
             b = bars[j]
             fav = (b[2] - entry_p) if buy else (entry_p - (b[3] + sp(j)))
-            if fav >= s["be_after_points"] * pt:
+            if fav >= be_pts * pt:
                 to_be()
                 be_auto_done = True
-        if s.get("trailing_points") and any(sub["open"] > 0 for sub in subs):
+        if trail and alive > 0:
             # trailing stop come nella copia vera: oltre X punti di guadagno lo SL segue il prezzo a X punti di
             # distanza (si sposta solo di almeno «passo» punti). Con le candele: vale dalla candela successiva.
             b = bars[j]
@@ -580,7 +670,7 @@ def simulate_signal(sig: RSignal, bars: list, events: list, s: dict, spread: flo
                     if sub["open"] > 0 and (sub["sl"] is None or (new - sub["sl"]) * side > step):
                         sub["sl"] = new
                         sub["trailed"] = True
-        if all(sub["open"] <= 0 for sub in subs):
+        if alive <= 0:
             break
 
     still_open = any(sub["open"] > 0 for sub in subs)
@@ -814,7 +904,15 @@ def analyze(messages: list[dict], s: dict, resolve, rates_for, spreads: dict | N
         """Candele e loro tempi, calcolati una sola volta per simbolo (un anno = centinaia di migliaia di candele)."""
         if sym not in times_of:
             b = rates_for(sym)
-            times_of[sym] = (b, [x[0] for x in b] if b else [])
+            hit = _TIMES.get(id(b)) if b else None
+            if hit is not None and hit[0] is b and len(hit[1]) == len(b) and hit[2] is b[-1]:
+                times_of[sym] = hit[:2]              # stessa serie della simulazione di prima («Migliora»)
+            else:
+                times_of[sym] = (b, [x[0] for x in b] if b else [])
+                if b:
+                    if len(_TIMES) >= 8:
+                        _TIMES.clear()
+                    _TIMES[id(b)] = times_of[sym] + (b[-1],)
         return times_of[sym]
 
     # entrate in più: ordine pendente che scade come quelli dei segnali (al massimo 4 ore se non c'è una scadenza)

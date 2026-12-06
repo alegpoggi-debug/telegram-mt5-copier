@@ -9,7 +9,10 @@ Perché non propone sempre gli stessi:
 - ricorda ogni canale già guardato: quelli scartati non tornano per 90 giorni, quelli proposti non vengono
   riproposti; quelli che segui già sono esclusi;
 - prima un controllo veloce sugli ultimi messaggi (manda segnali veri con SL? è attivo? non è solo pubblicità?),
-  poi il Radar completo solo sui migliori (al massimo 3 per volta, per non rallentare niente).
+  poi il Radar completo (6 mesi) solo sui migliori (al massimo 4 per volta, per non rallentare niente);
+- se con le TUE impostazioni non guadagna ma è onesto e ha abbastanza segnali, prova anche «Migliora impostazioni»
+  (con gli stessi controlli contro le combinazioni fortunate): un canale buono con impostazioni su misura non
+  viene più scartato. Il calcolo gira a priorità bassa, la copia dei segnali ha sempre la precedenza.
 Non si iscrive a niente da solo: ti propone il canale e decidi tu («📡 Mettilo nel Radar»).
 """
 from __future__ import annotations
@@ -257,6 +260,58 @@ class Hunter:
         return bool(st) and not rep.error and (val or 0) > 0 and hon >= 60 and st.get("wins", 0) + st.get("losses", 0) >= 5
 
     @staticmethod
+    def can_tailor(rep) -> bool:
+        """Vale la pena provare impostazioni su misura: dati giusti, abbastanza segnali, onesto (l'onestà non cambia
+        con le impostazioni)."""
+        st = rep.stats or {}
+        hon = (st.get("honesty") or {}).get("score", 100)
+        return bool(st) and not rep.error and st.get("executed", 0) >= 10 and hon >= 60
+
+    async def tailor(self, c: dict, rep) -> dict | None:
+        """«Migliora impostazioni» sul canale (gli stessi calcoli del pulsante): la proposta consigliata, cioè la
+        combinazione che guadagna sia nei mesi vecchi sia in quelli mai visti e regge anche cambiando di poco i
+        valori. Ritorna i risultati con quelle impostazioni (None = non si può)."""
+        from . import improve, optimizer as O, radar as R
+        eng = self.engine
+        lot, comm = improve.lot_and_commission(eng)
+        general = eng.settings.get()
+        payload = O.prepare(rep, general, c["id"], lot, comm)
+        if O.check(payload):
+            return None
+        payload["_nice"] = True                      # in sottofondo: priorità bassa
+        run = O.Run(payload)
+        await asyncio.to_thread(run.run)
+        if run.error or not run.result:
+            log.info("cacciatore, migliora %s: %s", c.get("name"), run.error)
+            return None
+        res = run.result
+        current = R.effective_settings(general, c["id"])
+        try:
+            O.save_result(c["id"], res, {"report_generated": rep.generated, "lot": lot,
+                                         "settings_sig": R.settings_sig(current), "saved_at": time.strftime("%d/%m/%Y %H:%M")})
+        except (OSError, TypeError, ValueError):
+            pass
+        pick = res["picks"].get("consigliata")
+        if not pick:
+            return {"ok": False, "why": "nessuna impostazione lo fa guadagnare in modo costante"}
+        m = pick["m"]
+        n = m.get("n", 0)
+        wr = 100.0 * m.get("wins", 0) / n if n else 0.0
+        out = {"cfg": pick["cfg"], "money": round(m["tot"], 2), "dd": round(m["dd"], 2), "n": n, "winrate": round(wr, 1),
+               "changes": O.changes(current, pick["cfg"]), "currency": rep.currency}
+        if n < 8:
+            out.update(ok=False, why=f"troppo poche operazioni anche su misura ({n})")
+        elif m["tot"] <= 0:
+            out.update(ok=False, why="perde anche con impostazioni su misura")
+        elif wr < 50:
+            out.update(ok=False, why=f"con impostazioni su misura vince solo il {wr:.0f}%")
+        elif m["tot"] < m["dd"]:
+            out.update(ok=False, why="con impostazioni su misura il guadagno è più piccolo del calo massimo")
+        else:
+            out.update(ok=True, why="")
+        return out
+
+    @staticmethod
     def good(rep) -> tuple[bool, str]:
         st = rep.stats or {}
         if rep.error or not st:
@@ -308,8 +363,9 @@ class Hunter:
                 await asyncio.sleep(0.5)                    # con calma: Telegram non ama le raffiche
             checked.sort(key=lambda x: -x[0])
             found, tested, almost = [], [], []
-            s = eng.settings.get()
-            days = int(s.get("radar_days") or 30)
+            tailored = 0
+            from . import improve
+            days = improve.days_for_improve(eng.settings.get())   # 6 mesi: servono anche a «Migliora impostazioni»
             for score, c, why in checked[:max_tests]:
                 progress(f"Radar su «{c['name']}» ({len(tested) + 1}/{min(len(checked), max_tests)})…")
                 try:
@@ -322,7 +378,25 @@ class Hunter:
                     continue                                 # problema di collegamento, non del canale
                 ok, bad = self.good(rep)
                 tested.append(c)
-                if ok:
+                tl = None
+                if not ok and self.can_tailor(rep):
+                    progress(f"«{c['name']}» non va con le tue impostazioni: provo «Migliora impostazioni»…")
+                    try:
+                        tl = await self.tailor(c, rep)
+                    except Exception as e:      # noqa: BLE001
+                        log.warning("cacciatore, migliora %s: %s", c["name"], e)
+                    if tl is not None:
+                        tailored += 1
+                        c = dict(c, tailored=tl, mine=bad)
+                if tl and tl["ok"]:
+                    self.mark(c["id"], "proposed", name=c["name"], source=c["source"], username=c.get("username"),
+                              cfg=tl["cfg"])
+                    found.append((c, rep))
+                elif tl and tl.get("cfg") and tl["money"] > 0:
+                    self.mark(c["id"], "proposed", name=c["name"], source=c["source"], username=c.get("username"),
+                              why=tl["why"], near=True, cfg=tl["cfg"])
+                    almost.append((c, rep, tl["why"]))
+                elif ok:
                     self.mark(c["id"], "proposed", name=c["name"], source=c["source"], username=c.get("username"))
                     found.append((c, rep))
                 elif self.near(rep):
@@ -331,14 +405,17 @@ class Hunter:
                     almost.append((c, rep, bad))
                 else:
                     self.mark(c["id"], "rejected", name=c["name"], why=bad, source=c["source"], stage="radar")
+                    if tl is not None:
+                        bad = tl["why"]
                     reasons[f"col Radar: {bad}"] = reasons.get(f"col Radar: {bad}", 0) + 1
                     try:
                         (R.RADAR_DIR / f"canale_{c['id']}.json").unlink(missing_ok=True)
+                        (R.RADAR_DIR / f"migliora_{c['id']}.json").unlink(missing_ok=True)
                     except OSError:
                         pass
             # quelli promettenti non provati restano «nuovi»: la prossima volta toccano a loro
             return {"candidates": len(cands), "sources": sources, "checked": min(len(cands), max_checks),
-                    "tested": len(tested), "found": found, "almost": almost, "reasons": reasons,
+                    "tested": len(tested), "found": found, "almost": almost, "reasons": reasons, "tailored": tailored,
                     "waiting": max(0, len(checked) - max_tests) + max(0, len(cands) - max_checks)}
         finally:
             self.running = False
@@ -360,6 +437,10 @@ class Hunter:
         if not any(int(c["id"]) == cid for c in radar):
             radar.append({"id": cid, "name": name})
             eng.settings.update({"radar_channels": radar})
+        if seen.get("cfg"):
+            # trovato buono con impostazioni su misura: il canale le tiene (solo lui, le altre impostazioni no)
+            from . import improve
+            improve.apply(eng, cid, seen["cfg"])
         self.mark(cid, "added", name=name)
         return name
 
@@ -379,6 +460,10 @@ def summary_text(res: dict) -> str:
              f"{src.get('menzionati', 0)}, ricerca {src.get('ricerca', 0)}"
              + (f": «{'», «'.join(src.get('parole') or [])}»" if src.get("parole") else "") + ")",
              f"Controllati: {res['checked']} · provati col Radar: {res['tested']} · buoni: {len(res['found'])}"]
+    if res.get("tailored"):
+        good_t = sum(1 for c, _r in res["found"] if (c.get("tailored") or {}).get("ok"))
+        lines.append(f"Con «Migliora impostazioni»: {res['tailored']} canali che con le tue impostazioni non andavano"
+                     + (f" → {good_t} buoni con impostazioni su misura" if good_t else ""))
     reasons = res.get("reasons") or {}
     if reasons:
         lines.append("Scartati: " + " · ".join(f"{n} {html.escape(k)}" for k, n in
@@ -401,6 +486,21 @@ def found_text(c: dict, rep, why: str = "") -> str:
     st = rep.stats
     hon = (st.get("honesty") or {}).get("score")
     val = (f"{st['money']:+.2f} {rep.currency}" if st.get("money") is not None else f"{st.get('points', 0):+.0f} punti")
+    tl = c.get("tailored")
+    if tl and tl.get("cfg"):
+        lines = [("✨ " if tl.get("ok") else "🤏 ") + f"<b>{html.escape(c['name'])}</b>"
+                 + (f" (@{html.escape(c['username'])})" if c.get("username") else "")
+                 + (" — buono con impostazioni su misura" if tl.get("ok") else f" — quasi buono: {html.escape(why)}"),
+                 f"Trovato: {html.escape(c['source'])}",
+                 f"Con le tue impostazioni ({rep.days} giorni): {html.escape(val)} · vinti {st.get('winrate') or 0:.0f}%",
+                 f"Con impostazioni su misura: <b>{tl['money']:+.2f} {html.escape(tl.get('currency') or '')}</b> · "
+                 f"vinti {tl['winrate']:.0f}% · {tl['n']} operazioni · calo massimo {tl['dd']:.2f}"
+                 + (f" · onestà {hon}/100" if hon is not None else "")]
+        if tl.get("changes"):
+            lines.append("Cosa cambia: " + "; ".join(f"{html.escape(k)}: {html.escape(b)}" for k, _a, b in tl["changes"][:5]))
+        lines.append("<i>Provate su mesi vecchi e controllate su quelli mai visti. Se lo metti nel Radar, il canale "
+                     "tiene queste impostazioni (solo lui). Simulazione: non apre niente.</i>")
+        return "\n".join(lines)
     return "\n".join([
         ("🤏 " if why else "✨ ") + f"<b>{html.escape(c['name'])}</b>"
         + (f" (@{html.escape(c['username'])})" if c.get("username") else "")

@@ -212,6 +212,17 @@ def _value(x, lot, usd_to_acc, vpp_map=None, commission=0.0):
     return x.points * v * lot + (x.swap_lot or 0.0) * lot - commission * lot * lots
 
 
+def _init_worker(payload):
+    """Processo di calcolo: con «_nice» (calcoli in sottofondo, es. il cacciatore) gira a priorità bassa, così il
+    Mac e la copia dei segnali hanno sempre la precedenza."""
+    if payload.get("_nice"):
+        try:
+            os.nice(10)
+        except (OSError, AttributeError):
+            pass
+    _init(payload)
+
+
 def simulate(cfg: dict, detail: bool = False) -> dict:
     p = _P
     s = dict(p["base"])
@@ -491,7 +502,7 @@ class Run:
             if self.workers > 1:
                 try:
                     ex = cf.ProcessPoolExecutor(max_workers=self.workers, mp_context=mp.get_context("spawn"),
-                                                initializer=_init, initargs=(self.payload,))
+                                                initializer=_init_worker, initargs=(self.payload,))
                     _POOLS.add(ex)
                 except (OSError, ValueError, ImportError):
                     ex = None
