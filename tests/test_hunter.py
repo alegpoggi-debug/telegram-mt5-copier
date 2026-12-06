@@ -36,7 +36,10 @@ def m(i, text, days_ago=1, fwd=None):
 
 
 GOOD = [m(i, f"XAUUSD BUY {2000 + i}\nSL {1990 + i}\nTP {2010 + i}", days_ago=i * 0.5) for i in range(1, 20)]
-PROMO = [m(i, "JOIN OUR VIP https://t.me/xxx PROMO 50%", days_ago=i * 0.3) for i in range(1, 30)] + GOOD[:9]
+PROMO = [m(i, "JOIN OUR VIP https://t.me/xxx PROMO 50%", days_ago=i * 0.2) for i in range(1, 45)] + GOOD[:9]
+# canale vero che firma ogni segnale con la pubblicità del VIP (prima veniva scartato per sbaglio)
+SIGNED = [m(i, f"XAUUSD BUY {2000 + i}\nSL {1990 + i}\nTP {2010 + i}\n\nJoin our VIP 👉 t.me/goldvip", days_ago=i * 0.5)
+          for i in range(1, 20)] + [m(40 + i, "Buongiorno! Entra nel VIP https://t.me/+abc", days_ago=i) for i in range(5)]
 FEW = GOOD[:3]
 OLD = [m(i, f"XAUUSD BUY {2000 + i} SL 1990 TP 2010", days_ago=10 + i) for i in range(1, 15)]
 
@@ -50,7 +53,7 @@ class FakeTG:
         self.users = {"menzionato": chan(-104, "Menzionato", "menzionato")}
         self.msgs = {-1: [m(1, "Seguite anche @menzionato e t.me/tradingbot per i bot")],
                      -2: [m(1, "ciao", fwd=types.SimpleNamespace(from_id=types.SimpleNamespace(channel_id=105)))],
-                     -101: GOOD, -103: PROMO, -104: FEW, -105: OLD}
+                     -101: GOOD, -103: PROMO, -104: FEW, -105: OLD, -106: SIGNED}
         for k, kw in enumerate(HU.KEYWORDS):
             self.search[kw] = [chan(-200 - k, f"Ricerca {k}")]
             self.msgs[-200 - k] = GOOD
@@ -78,6 +81,9 @@ class FakeTG:
         return chan(-x.channel_id, "Inoltrato")
 
     def iter_messages(self, cid, limit=100):
+        if cid == -107:
+            raise RuntimeError("FloodWait finto")
+
         async def gen():
             for x in sorted(self.msgs.get(cid, []), key=lambda y: -y.date.timestamp())[:limit]:
                 yield x
@@ -162,12 +168,37 @@ async def run():
     check(sc == 0 and "pochi segnali" in why, "pochi segnali: scartato", why)
     sc, why = await h.quick_check({"id": -105})
     check(sc == 0 and "fermo" in why, "canale fermo: scartato", why)
+    sc, why = await h.quick_check({"id": -106})
+    check(sc > 0, "segnali firmati «Join our VIP t.me/…»: non è pubblicità", why)
+    sc, why = await h.quick_check({"id": -107})
+    check(sc < 0, "errore passeggero di Telegram: non è un difetto del canale", why)
+    h.mark(-107, "skipped", why=why)
+    check(not h.is_new(-107), "non letto: non riprovato subito")
+    h.state["seen"]["-107"]["t"] = time.time() - 8 * 86400
+    check(h.is_new(-107), "riprovato dopo una settimana")
+    # canali scartati per sbaglio dalla versione di prima: tornano tra i nuovi
+    import json
+    old_state = {"seen": {"-501": {"status": "rejected", "why": "quasi solo pubblicità", "t": time.time()},
+                          "-502": {"status": "rejected", "why": "avrebbe perso", "t": time.time()},
+                          "-503": {"status": "rejected", "why": "non ti interessa", "t": time.time()}}}
+    (TMP / "vecchio.json").write_text(json.dumps(old_state))
+    hv = HU.Hunter(eng, TMP / "vecchio.json")
+    check(hv.is_new(-501) and not hv.is_new(-502) and not hv.is_new(-503),
+          "scartati per la «pubblicità» sbagliata: si riprovano; gli altri no")
+    # parole dai nomi dei tuoi canali
+    eng.settings.update({"tg_channels": [{"id": -1, "name": "Mio Oro"}, {"id": -9, "name": "Gold Pips Academy VIP"}]})
+    check("gold pips" in h.own_words(), "ricerca anche con le parole dei tuoi canali", h.own_words())
+    eng.settings.update({"tg_channels": [{"id": -1, "name": "Mio Oro"}]})
 
     # ---- giro completo (Radar finto: i canali della ricerca 0 e 2 sono buoni, gli altri no)
     scanned = []
 
     async def fake_scan(engine, cid, name, days, progress=lambda t: None):
         scanned.append(cid)
+        if cid == -203:                              # quasi buono: guadagna ma vince poco
+            r = rep_for(cid)
+            r.stats.update(winrate=45.0)
+            return r
         return rep_for(cid, good=cid in (-101, -200, -202))
     R.scan = fake_scan
     h.state["kw"] = 0
@@ -191,6 +222,19 @@ async def run():
     check(not ok and "onesto" in why, "guadagna ma poco onesto: scartato", why)
     ok, why = HU.Hunter.good(rep_for(1, good=False))
     check(not ok and "perso" in why, "avrebbe perso: scartato", why)
+    # quasi buono: guadagna ma vince poco → mostrato a parte, decidi tu
+    r = rep_for(1)
+    r.stats.update(winrate=45.0)
+    ok, why = HU.Hunter.good(r)
+    check(not ok and HU.Hunter.near(r), "guadagna ma con un difetto: «quasi buono»", why)
+    check(not HU.Hunter.near(rep_for(1, good=False)) and not HU.Hunter.near(rep_for(1, honest=False)),
+          "chi perde o non è onesto non è «quasi buono»")
+    ft = HU.found_text({"id": 1, "name": "Q", "source": "ricerca"}, r, why)
+    check("🤏" in ft and "quasi buono" in ft, "testo del quasi buono", ft)
+    st = HU.summary_text({"candidates": 9, "sources": {}, "checked": 9, "tested": 2, "found": [],
+                          "almost": [({"id": 1}, r, why)], "reasons": {"quasi solo pubblicità": 3, "fermo": 1}})
+    check("Scartati: 3 quasi solo pubblicità · 1 fermo" in st and "Quasi buoni: 1" in st
+          and "Nessuno avrebbe" not in st, "riassunto con motivi e quasi buoni", st)
 
     # ---- messaggi su Telegram (metodo del motore)
     from app.engine import Engine

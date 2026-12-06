@@ -658,10 +658,13 @@ class RadarPanel(QWidget):
         lines = plain.splitlines()
         lay.addWidget(gui._label(lines[0], "h1"))
         lay.addWidget(gui._label("\n".join(lines[1:]), "muted", wrap=True))
-        for c, rep in res.get("found", []):
+        shown = [(c, r, "") for c, r in res.get("found", [])] + list(res.get("almost", []))
+        for c, rep, why in shown:
             st = rep.stats
             card, cl = gui._card(margins=12, spacing=6)
             cl.addWidget(gui._label(c["name"] + (f"  (@{c['username']})" if c.get("username") else "")))
+            if why:
+                cl.addWidget(gui._label(f"Quasi buono: {why}", "muted", wrap=True))
             hon = (st.get("honesty") or {}).get("score")
             val = (f"{st['money']:+.2f} {rep.currency}" if st.get("money") is not None
                    else f"{st.get('points', 0):+.0f} punti")
@@ -695,7 +698,7 @@ class RadarPanel(QWidget):
         row.addStretch(1)
         row.addWidget(gui._btn("Chiudi", d.accept))
         lay.addLayout(row)
-        d.resize(560, 200 + 120 * len(res.get("found", [])))
+        d.resize(560, 220 + 130 * len(shown))
         d.show()
 
     def _after_apply(self):

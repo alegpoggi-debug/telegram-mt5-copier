@@ -269,8 +269,8 @@ class Engine:
         for c, rep in res.get("found", []):
             self.ui.on_log(f"  ✨ {c['name']} ({c['source']})", "ok")
         await self.notifier.send(summary_text(res))
-        for c, rep in res.get("found", []):
-            await self.notifier.send(found_text(c, rep), buttons=[[
+        for c, rep, why in [(c, r, "") for c, r in res.get("found", [])] + list(res.get("almost", [])):
+            await self.notifier.send(found_text(c, rep, why), buttons=[[
                 {"text": "📡 Mettilo nel Radar", "callback_data": f"u:a:{c['id']}"},
                 {"text": "🚫 Non mi interessa", "callback_data": f"u:x:{c['id']}"}]])
         return res

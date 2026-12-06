@@ -25,6 +25,8 @@ from .config import DATA_DIR
 log = logging.getLogger(__name__)
 PATH = DATA_DIR / "cacciatore.json"
 FORGET_REJECTED = 90 * 86400
+RETRY_SKIPPED = 7 * 86400          # canali non letti per un errore passeggero (limiti di Telegram…): riprovati dopo
+STATE_V = 2                        # 2: controllo veloce più giusto → i canali scartati da quello vecchio si riprovano
 KEYWORDS = ["gold signals", "xauusd signals", "forex signals", "segnali forex", "segnali oro", "segnali trading",
             "gold vip", "xauusd vip", "forex vip signals", "scalping gold", "gold scalping signals", "señales forex",
             "señales oro", "sinais forex", "sinais ouro", "forex signale", "signaux forex", "signaux or",
@@ -48,6 +50,13 @@ class Hunter:
         self.state.setdefault("seen", {})
         self.state.setdefault("kw", 0)
         self.state.setdefault("from", 0)
+        if self.state.get("v", 1) < STATE_V:
+            # il controllo veloce di prima scartava per «pubblicità» anche i canali che firmano ogni segnale con
+            # «Join VIP t.me/…»: quelli scartati senza Radar tornano tra i nuovi
+            self.state["seen"] = {k: v for k, v in self.state["seen"].items()
+                                  if not (v.get("status") == "rejected" and
+                                          any(w in (v.get("why") or "") for w in ("pubblicità", "non leggibile")))}
+            self.state["v"] = STATE_V
         self.running = False
 
     def save(self):
@@ -72,6 +81,8 @@ class Hunter:
             return True
         if seen.get("status") == "rejected" and time.time() - seen.get("t", 0) > FORGET_REJECTED:
             return True                     # riprovato dopo 3 mesi: i canali cambiano
+        if seen.get("status") == "skipped" and time.time() - seen.get("t", 0) > RETRY_SKIPPED:
+            return True
         return False
 
     def mark(self, cid: int, status: str, **info):
@@ -112,6 +123,8 @@ class Hunter:
                 res = await self._req(GetChannelRecommendationsRequest(channel=ent))
             except Exception as e:      # noqa: BLE001
                 log.info("cacciatore, simili a %s: %s", cid, e)
+                if "flood" in type(e).__name__.lower():
+                    break
                 continue
             for ch in getattr(res, "chats", []) or []:
                 self._add(out, ch, "simile a un tuo canale")
@@ -144,16 +157,33 @@ class Hunter:
             except Exception:       # noqa: BLE001
                 continue
 
+    def own_words(self) -> list[str]:
+        """Parole prese dai nomi dei tuoi canali («Gold Pips VIP» → «gold pips»): risultati più simili ai tuoi gusti."""
+        s = self.engine.settings.get()
+        names = [c.get("name", "") for c in s.get("tg_channels", []) + s.get("radar_channels", [])]
+        out = []
+        for n in names:
+            w = [x for x in re.findall(r"[A-Za-zÀ-ÿ0-9]{3,}", n.lower())
+                 if x not in {"vip", "free", "the", "official", "channel", "canale", "group", "premium", "club"}]
+            if len(w) >= 2:
+                phrase = " ".join(w[:2])
+                if phrase not in out and phrase not in KEYWORDS:
+                    out.append(phrase)
+        return out
+
     async def from_search(self, out: dict, n_words: int = 4):
         from telethon.tl.functions.contacts import SearchRequest
-        i = int(self.state.get("kw", 0))
-        words = [KEYWORDS[(i + k) % len(KEYWORDS)] for k in range(n_words)]
-        self.state["kw"] = (i + n_words) % len(KEYWORDS)
+        pool = KEYWORDS + self.own_words()
+        i = int(self.state.get("kw", 0)) % len(pool)
+        words = [pool[(i + k) % len(pool)] for k in range(n_words)]
+        self.state["kw"] = (i + n_words) % len(pool)
         for w in words:
             try:
-                res = await self._req(SearchRequest(q=w, limit=30))
+                res = await self._req(SearchRequest(q=w, limit=50))
             except Exception as e:      # noqa: BLE001
                 log.info("cacciatore, ricerca «%s»: %s", w, e)
+                if "flood" in type(e).__name__.lower() or "wait" in str(e).lower():
+                    break                   # Telegram chiede di rallentare: mi fermo qui, il resto la prossima volta
                 continue
             for ch in getattr(res, "chats", []) or []:
                 self._add(out, ch, f"ricerca «{w}»")
@@ -191,30 +221,41 @@ class Hunter:
                 if (m.message or "").strip():
                     texts.append((t, m.message))
         except Exception as e:      # noqa: BLE001
-            return 0.0, f"non leggibile ({e.__class__.__name__})"
+            return -1.0, f"non leggibile ora ({e.__class__.__name__})"     # -1: errore passeggero, si riprova
         if not texts:
             return 0.0, "nessun messaggio nell'ultimo mese"
         if now - max(t for t, _ in texts) > 7 * 86400:
             return 0.0, "fermo da più di una settimana"
-        sig = with_sl = known = 0
+        sig = with_sl = known = promo_n = 0
         for _t, text in texts:
             r = parse_message(text, s, None)
-            if r.get("kind") == "signal":
+            kind = r.get("kind")
+            if kind == "signal":
                 sig += 1
                 with_sl += r.get("sl") is not None
                 known += bool(r.get("symbol") and eng.resolve_symbol(r["symbol"]))
-        promo = len([1 for _t, x in texts if PROMO.search(x)]) / len(texts)
+            elif kind in ("none", "ignore", None) and PROMO.search(text):
+                promo_n += 1        # pubblicità vera: i segnali firmati «Join VIP t.me/…» non contano
+        promo = promo_n / len(texts)
         if sig < 8:
             return 0.0, f"pochi segnali ({sig} in {days} giorni)"
         if with_sl / sig < 0.6:
             return 0.0, "molti segnali senza Stop Loss"
         if known / sig < 0.6:
             return 0.0, "strumenti che il tuo broker non ha"
-        if promo > 0.6:
+        if promo > 0.75:
             return 0.0, "quasi solo pubblicità"
         return min(60, sig) + 20 * (with_sl / sig) - 30 * promo, f"{sig} segnali in {days} giorni"
 
     # ---------------------------------------------------------------- giro completo
+    @staticmethod
+    def near(rep) -> bool:
+        """Quasi buono: avrebbe guadagnato ma non passa un altro criterio (te lo mostro, decidi tu)."""
+        st = rep.stats or {}
+        val = st.get("money") if st.get("money") is not None else st.get("points", 0)
+        hon = (st.get("honesty") or {}).get("score", 100)
+        return bool(st) and not rep.error and (val or 0) > 0 and hon >= 60 and st.get("wins", 0) + st.get("losses", 0) >= 5
+
     @staticmethod
     def good(rep) -> tuple[bool, str]:
         st = rep.stats or {}
@@ -235,7 +276,7 @@ class Hunter:
             return False, "guadagno più piccolo del calo massimo"
         return True, ""
 
-    async def run(self, progress=lambda text: None, max_tests: int = 3, max_checks: int = 15) -> dict:
+    async def run(self, progress=lambda text: None, max_tests: int = 4, max_checks: int = 25) -> dict:
         from . import radar as R
         eng = self.engine
         if self.running:
@@ -250,17 +291,23 @@ class Hunter:
             cands, sources = await self.candidates()
             order = {"simile": 0, "inoltrato": 1, "nominato": 1, "ricerca": 2}
             cands.sort(key=lambda c: order.get(c["source"].split()[0], 3))
-            checked = []
+            checked, reasons = [], {}
             for i, c in enumerate(cands[:max_checks]):
                 progress(f"Controllo veloce {i + 1}/{min(len(cands), max_checks)}: {c['name']}…")
                 score, why = await self.quick_check(c)
-                if score <= 0:
-                    self.mark(c["id"], "rejected", name=c["name"], why=why, source=c["source"])
+                if score < 0:
+                    self.mark(c["id"], "skipped", name=c["name"], why=why, source=c["source"])
+                    reasons["non leggibili ora (riprovo tra una settimana)"] = \
+                        reasons.get("non leggibili ora (riprovo tra una settimana)", 0) + 1
+                elif score == 0:
+                    self.mark(c["id"], "rejected", name=c["name"], why=why, source=c["source"], stage="quick")
+                    key = re.sub(r"\s*\(.*\)", "", why)
+                    reasons[key] = reasons.get(key, 0) + 1
                 else:
                     checked.append((score, c, why))
                 await asyncio.sleep(0.5)                    # con calma: Telegram non ama le raffiche
             checked.sort(key=lambda x: -x[0])
-            found, tested = [], []
+            found, tested, almost = [], [], []
             s = eng.settings.get()
             days = int(s.get("radar_days") or 30)
             for score, c, why in checked[:max_tests]:
@@ -270,20 +317,29 @@ class Hunter:
                 except Exception as e:      # noqa: BLE001
                     log.warning("cacciatore, radar %s: %s", c["name"], e)
                     continue
+                if rep.error and ("Telegram" in rep.error or "MetaTrader" in rep.error):
+                    self.mark(c["id"], "skipped", name=c["name"], why=rep.error, source=c["source"])
+                    continue                                 # problema di collegamento, non del canale
                 ok, bad = self.good(rep)
                 tested.append(c)
                 if ok:
                     self.mark(c["id"], "proposed", name=c["name"], source=c["source"], username=c.get("username"))
                     found.append((c, rep))
+                elif self.near(rep):
+                    self.mark(c["id"], "proposed", name=c["name"], source=c["source"], username=c.get("username"),
+                              why=bad, near=True)
+                    almost.append((c, rep, bad))
                 else:
-                    self.mark(c["id"], "rejected", name=c["name"], why=bad, source=c["source"])
+                    self.mark(c["id"], "rejected", name=c["name"], why=bad, source=c["source"], stage="radar")
+                    reasons[f"col Radar: {bad}"] = reasons.get(f"col Radar: {bad}", 0) + 1
                     try:
                         (R.RADAR_DIR / f"canale_{c['id']}.json").unlink(missing_ok=True)
                     except OSError:
                         pass
             # quelli promettenti non provati restano «nuovi»: la prossima volta toccano a loro
             return {"candidates": len(cands), "sources": sources, "checked": min(len(cands), max_checks),
-                    "tested": len(tested), "found": found, "waiting": max(0, len(checked) - max_tests)}
+                    "tested": len(tested), "found": found, "almost": almost, "reasons": reasons,
+                    "waiting": max(0, len(checked) - max_tests) + max(0, len(cands) - max_checks)}
         finally:
             self.running = False
 
@@ -323,21 +379,32 @@ def summary_text(res: dict) -> str:
              f"{src.get('menzionati', 0)}, ricerca {src.get('ricerca', 0)}"
              + (f": «{'», «'.join(src.get('parole') or [])}»" if src.get("parole") else "") + ")",
              f"Controllati: {res['checked']} · provati col Radar: {res['tested']} · buoni: {len(res['found'])}"]
-    if not res["found"]:
-        lines.append("Nessuno avrebbe guadagnato davvero: non te li propongo. La prossima volta cerco altrove "
-                     "(quelli già visti non tornano).")
+    reasons = res.get("reasons") or {}
+    if reasons:
+        lines.append("Scartati: " + " · ".join(f"{n} {html.escape(k)}" for k, n in
+                                                sorted(reasons.items(), key=lambda x: -x[1])))
+    if res.get("almost"):
+        lines.append(f"Quasi buoni: {len(res['almost'])} (avrebbero guadagnato ma con qualche difetto: te li mostro "
+                     "qui sotto, decidi tu).")
+    if not res["found"] and not res.get("almost"):
+        lines.append("Nessuno avrebbe guadagnato davvero: non te li propongo." +
+                     (" Cerco ancora tra quelli trovati la prossima volta." if res.get("waiting") else
+                      " La prossima volta cerco altrove (quelli già visti non tornano)."))
     if res.get("waiting"):
-        lines.append(f"Altri {res['waiting']} promettenti li provo la prossima volta.")
+        lines.append(f"Altri {res['waiting']} canali trovati li controllo la prossima volta (scrivimi di nuovo "
+                     "«cerca canali nuovi»).")
     return "\n".join(lines)
 
 
-def found_text(c: dict, rep) -> str:
+def found_text(c: dict, rep, why: str = "") -> str:
     import html
     st = rep.stats
     hon = (st.get("honesty") or {}).get("score")
     val = (f"{st['money']:+.2f} {rep.currency}" if st.get("money") is not None else f"{st.get('points', 0):+.0f} punti")
     return "\n".join([
-        f"✨ <b>{html.escape(c['name'])}</b>" + (f" (@{html.escape(c['username'])})" if c.get("username") else ""),
+        ("🤏 " if why else "✨ ") + f"<b>{html.escape(c['name'])}</b>"
+        + (f" (@{html.escape(c['username'])})" if c.get("username") else "")
+        + (f" — quasi buono: {html.escape(why)}" if why else ""),
         f"Trovato: {html.escape(c['source'])}",
         f"Radar {rep.days} giorni: {st.get('executed', 0)} segnali · vinti {st.get('winrate') or 0:.0f}% · "
         f"risultato {html.escape(val)} · serie peggiore {st.get('worst_streak', 0)}"
