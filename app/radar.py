@@ -17,7 +17,7 @@ from dataclasses import asdict, dataclass, field
 from pathlib import Path
 
 from .config import DATA_DIR
-from .parser import describe, entry_window, find_duplicate, fingerprint, parse_message
+from .parser import LEVELS_WAIT, complete_signal, describe, entry_window, find_duplicate, fingerprint, parse_message
 
 log = logging.getLogger(__name__)
 
@@ -147,7 +147,7 @@ def save_report(rep: Report):
 
 # versione della lettura dei segnali: le analisi fatte con una lettura più vecchia vanno rifatte («Aggiorna»)
 # 2 = 3.40: TP in pips, più TP con «/», errori di battitura negli SL/TP, protezione dai messaggi non istruzioni
-READER = 2
+READER = 3
 
 _REPORTS: dict = {}            # analisi già lette: si rileggono dal disco solo se il file cambia
 _REPORTS_LOCK = threading.Lock()
@@ -780,6 +780,7 @@ def analyze(messages: list[dict], s: dict, resolve, rates_for, spreads: dict | N
     seen: dict = {}
     window = max(1, int(s["duplicate_window_min"])) * 60
     dups = 0
+    waiting = None                       # come la copia vera: segnale senza SL che aspetta i livelli (segnale, tempo)
 
     def duplicate(fp, t) -> bool:
         """Stessa regola della copia vera: vale la prima volta, poi i doppi entro la finestra si ignorano."""
@@ -833,7 +834,27 @@ def analyze(messages: list[dict], s: dict, resolve, rates_for, spreads: dict | N
             signals.append(sig)
             by_msg[m["id"]] = sig
             rm.note = "segnale"
+            waiting = None
+            if r["sl"] is None and s["no_sl_mode"] == "ignore" and not s["reverse"] and not sig.status:
+                waiting = (sig, m["t"], r)
+                rm.note = "segnale senza SL: aspetta i livelli"
             continue
+        if waiting is not None and kind in ("levels", "move_sl"):
+            wsig, wt, wr = waiting
+            if m["t"] - wt <= LEVELS_WAIT and m.get("reply_to") in (None, wsig.msg_id):
+                waiting = None
+                r2, why = complete_signal(wr, r)
+                if why:
+                    rm.note = f"livelli non validi ({why})"
+                    continue
+                # si apre quando arrivano i livelli, con SL e TP del secondo messaggio
+                wsig.t, wsig.sl = m["t"], r2["sl"]
+                wsig.tps, wsig.tp_pips = list(r2.get("tps") or []), list(r2.get("tp_pips") or [])
+                rm.note = "livelli del segnale"
+                continue
+            if kind == "levels" and m["t"] - wt <= 1800:
+                rm.note = "livelli arrivati troppo tardi"
+                continue
         # gestione: stessa regola dei doppi della copia vera (stesso canale, stessa risposta)
         if duplicate(fingerprint(r, 0, m.get("reply_to")), m["t"]):
             rm.note = "doppio: ignorato"
@@ -880,6 +901,18 @@ def analyze(messages: list[dict], s: dict, resolve, rates_for, spreads: dict | N
             evs.append(("move_tp", (r["new_tp"], r.get("tp_n"))))
         elif kind == "move_sl" and r.get("new_sl") is not None:
             evs.append(("move_sl", r["new_sl"]))
+        elif kind == "move_sl" and r.get("sl_tp_n"):            # «Move SL to TP1»: il TP1 di ogni segnale
+            n = r["sl_tp_n"]
+            for tgt in targets:
+                if len(tgt.tps) >= n:
+                    events.setdefault(tgt.msg_id, []).append((m["t"], "move_sl", tgt.tps[n - 1]))
+            rm.note = "gestione"
+            continue
+        elif kind == "levels":                   # livelli senza segnale in attesa: aggiornano quello aperto
+            if s.get("follow_move_sl", True):
+                evs.append(("move_sl", r["sl"]))
+            if len(r.get("tps") or []) == 1 and s.get("follow_move_tp", True):
+                evs.append(("move_tp", (r["tps"][0], None)))
         elif kind == "close":
             evs.append(("close", None))
         elif kind == "partial":

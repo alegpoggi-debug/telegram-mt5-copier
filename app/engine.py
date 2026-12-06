@@ -13,7 +13,7 @@ from pathlib import Path
 
 from .bridge import Bridge, BridgeError, find_common_files_dir
 from .config import DATA_DIR
-from .parser import describe, entry_window, find_duplicate, fingerprint, parse_message
+from .parser import LEVELS_WAIT, complete_signal, describe, entry_window, find_duplicate, fingerprint, parse_message
 from .settings import SettingsStore, for_channel, split_words
 
 log = logging.getLogger("engine")
@@ -114,6 +114,8 @@ class Engine:
         self._last_modify: dict[int, float] = {}
         self._seen: dict = {}   # impronte dei messaggi recenti (protezione dai doppi)
         self.journal: collections.deque = collections.deque(maxlen=80)   # ultimi messaggi e cosa ne è stato
+        # segnali arrivati senza Stop Loss («GOLD BUY NOW»): aspettano SL e TP nel messaggio dopo del canale
+        self.waiting: dict = {}
         self._phone = None
         self._handlers_added = False
 
@@ -474,10 +476,36 @@ class Engine:
             dup = self._duplicate(fingerprint(r), s, edited)
             if dup:
                 return [dup]
+            self.waiting.pop(cid, None)              # un segnale nuovo prende il posto di quello in attesa
+            if r["sl"] is None and s["no_sl_mode"] == "ignore" and not s["reverse"]:
+                # «GOLD BUY NOW»: molti canali mandano SL e TP subito dopo, in un altro messaggio
+                self.waiting[cid] = {"t": time.time(), "r": dict(r), "msg_id": msg_id, "text": text}
+                return [f"segnale senza Stop Loss: aspetto {LEVELS_WAIT // 60} minuti che il canale mandi SL e TP "
+                        "nel messaggio dopo (se non arrivano non apro niente)"]
             key = self.db.new(channel, cid, msg_id, text, r)
             return await self.open_signal(r, s, key)
         if kind in ("none", "ignore"):
             return []
+        w = self.waiting.get(cid)
+        if w and kind in ("levels", "move_sl"):
+            age = time.time() - w["t"]
+            if age <= LEVELS_WAIT and reply_id in (None, w["msg_id"]):
+                self.waiting.pop(cid, None)
+                r2, why = complete_signal(w["r"], r)
+                if why:
+                    return [f"livelli per il segnale senza SL non validi ({why}): non apro niente"]
+                key = self.db.new(channel, cid, w["msg_id"], w["text"] + "\n" + text, r2)
+                return ["segnale completato con SL e TP del messaggio dopo"] + await self.open_signal(r2, s, key)
+            if kind == "levels" and age <= 1800:
+                return ["livelli arrivati troppo tardi per il segnale senza SL: non apro e non tocco altre operazioni"]
+        if kind == "levels":
+            # livelli senza segnale in attesa: nuovo SL (e nuovo TP, se è uno solo) del segnale aperto
+            out = await self.process(dict(r, kind="move_sl", new_sl=r["sl"]), s, cid, channel, msg_id, reply_id,
+                                     text, edited)
+            if len(r.get("tps") or []) == 1:
+                out += await self.process(dict(r, kind="move_tp", new_tp=r["tps"][0], tp_n=None), s, cid, channel,
+                                          msg_id, reply_id, text, edited)
+            return out
         dup = self._duplicate(fingerprint(r, cid, reply_id), s, edited)
         if dup:
             return [dup]
@@ -499,6 +527,21 @@ class Engine:
             if not s["follow_move_sl" if kind == "move_sl" else "follow_move_tp"]:
                 return [f"'nuovo {what}' del canale disattivato nelle impostazioni"]
             level = r["new_sl"] if kind == "move_sl" else r["new_tp"]
+            if kind == "move_sl" and level is None and r.get("sl_tp_n"):
+                # «Move SL to TP1»: il prezzo del TP1 del segnale a cui appartengono le posizioni
+                out, groups = [], {}
+                for k_, it in targets:
+                    key = self.db.key_for(it["ticket"], it.get("comment", ""))
+                    tps = ((self.db.get(key) or {}).get("tps") or []) if key is not None else []
+                    n = r["sl_tp_n"]
+                    if len(tps) >= n:
+                        groups.setdefault(float(tps[n - 1]), []).append((k_, it))
+                    else:
+                        out.append(f"#{it['ticket']}: «SL al TP{n}» ignorato (il segnale non ha il TP{n})")
+                for lv, its in groups.items():
+                    out += await self.process(dict(r, new_sl=lv, sl_tp_n=None), s, cid, channel, msg_id, reply_id,
+                                              text, edited)
+                return out or ["«SL al TP» ignorato: nessun segnale con quel TP"]
             items = targets
             if kind == "move_tp" and r.get("tp_n"):
                 # «TP2 a …»: la seconda posizione del segnale (una per ogni TP, in ordine di apertura)

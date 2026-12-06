@@ -40,6 +40,10 @@ PROMO = [m(i, "JOIN OUR VIP https://t.me/xxx PROMO 50%", days_ago=i * 0.2) for i
 # canale vero che firma ogni segnale con la pubblicità del VIP (prima veniva scartato per sbaglio)
 SIGNED = [m(i, f"XAUUSD BUY {2000 + i}\nSL {1990 + i}\nTP {2010 + i}\n\nJoin our VIP 👉 t.me/goldvip", days_ago=i * 0.5)
           for i in range(1, 20)] + [m(40 + i, "Buongiorno! Entra nel VIP https://t.me/+abc", days_ago=i) for i in range(5)]
+# canale che manda «XAUUSD BUY NOW» e SL/TP nel messaggio dopo
+TWO = [x for i in range(1, 15) for x in (m(300 + 2 * i, "XAUUSD BUY NOW", days_ago=i * 0.5),
+                                          m(301 + 2 * i, f"SL {1990 + i}\nTP {2010 + i}\nTP {2020 + i}",
+                                            days_ago=i * 0.5 - 60 / 86400))]
 FEW = GOOD[:3]
 OLD = [m(i, f"XAUUSD BUY {2000 + i} SL 1990 TP 2010", days_ago=10 + i) for i in range(1, 15)]
 
@@ -53,7 +57,7 @@ class FakeTG:
         self.users = {"menzionato": chan(-104, "Menzionato", "menzionato")}
         self.msgs = {-1: [m(1, "Seguite anche @menzionato e t.me/tradingbot per i bot")],
                      -2: [m(1, "ciao", fwd=types.SimpleNamespace(from_id=types.SimpleNamespace(channel_id=105)))],
-                     -101: GOOD, -103: PROMO, -104: FEW, -105: OLD, -106: SIGNED}
+                     -101: GOOD, -103: PROMO, -104: FEW, -105: OLD, -106: SIGNED, -108: TWO}
         for k, kw in enumerate(HU.KEYWORDS):
             self.search[kw] = [chan(-200 - k, f"Ricerca {k}")]
             self.msgs[-200 - k] = GOOD
@@ -170,6 +174,8 @@ async def run():
     check(sc == 0 and "fermo" in why, "canale fermo: scartato", why)
     sc, why = await h.quick_check({"id": -106})
     check(sc > 0, "segnali firmati «Join our VIP t.me/…»: non è pubblicità", why)
+    sc, why = await h.quick_check({"id": -108})
+    check(sc > 0, "canale con SL e TP nel messaggio dopo il segnale: va bene", why)
     sc, why = await h.quick_check({"id": -107})
     check(sc < 0, "errore passeggero di Telegram: non è un difetto del canale", why)
     h.mark(-107, "skipped", why=why)

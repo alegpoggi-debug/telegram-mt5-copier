@@ -263,12 +263,17 @@ class Hunter:
         if now - max(t for t, _ in texts) > 7 * 86400:
             return 0.0, "fermo da più di una settimana"
         sig = with_sl = known = promo_n = 0
-        for _t, text in texts:
-            r = parse_message(text, s, None)
+        texts.sort(key=lambda x: x[0])
+        reads = [parse_message(text, s, None) for _t, text in texts]
+        for i, (_t, text) in enumerate(texts):
+            r = reads[i]
             kind = r.get("kind")
             if kind == "signal":
                 sig += 1
-                with_sl += r.get("sl") is not None
+                # «GOLD BUY NOW» e SL/TP nel messaggio dopo: conta come segnale con SL (la copia li unisce)
+                nxt = reads[i + 1] if i + 1 < len(reads) else {}
+                with_sl += r.get("sl") is not None or (nxt.get("kind") in ("levels", "move_sl") and
+                                                        texts[i + 1][0] - texts[i][0] <= 180)
                 known += bool(r.get("symbol") and eng.resolve_symbol(r["symbol"]))
             elif kind in ("none", "ignore", None) and PROMO.search(text):
                 promo_n += 1        # pubblicità vera: i segnali firmati «Join VIP t.me/…» non contano

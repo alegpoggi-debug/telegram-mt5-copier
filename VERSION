@@ -1,12 +1,28 @@
-3.46
-Novità:
+3.47
+Novità — lettore dei messaggi molto migliorato (provato su oltre 200 modi diversi di scrivere segnali e istruzioni):
+- Legge i formati dei canali nuovi: lettere «decorate» (𝗕𝗨𝗬 𝟮𝟯𝟰𝟱), emoji al posto delle parole (🎯 2350 = TP, 🛑 2338 =
+  SL), frecce e manine (TP1 ➡️ 2360, SL 👉 2375), TP tutti su una riga («TP: 2350 - 2355 - 2360», «Targets: 2350,
+  2355», «TP1 2360 TP2 2355»), fascia scritta in tanti modi (2345/2342, 2345~2342, 2345 2342, @2365 & 2370), prezzo
+  prima della direzione («XAUUSD 2345 BUY») o sulla riga dopo, «BUYSTOP»/«SELLLIMIT» attaccati, virgole (1,0850 ·
+  65,000 · 2348,2352,2360), note tra parentesi accanto ai livelli «(50 pips)» che non vengono più scambiate per TP,
+  più lingue (venta, venda, achat, vente, kaufen…).
+- Segnali in due messaggi: molti canali scrivono «GOLD BUY NOW» e poi SL e TP nel messaggio dopo. Ora il programma
+  aspetta 3 minuti i livelli e apre con quelli (se non arrivano non apre niente; se arrivano tardi non tocca altre
+  operazioni). Anche il Radar fa lo stesso, così le simulazioni corrispondono alla copia vera.
+- «Move SL to TP1» / «Sposta lo SL al TP1»: lo SL va al prezzo del TP1 del segnale.
+- Più istruzioni riconosciute: «Take 50% profit», «Secure profits», «Book some profit», «Put SL at entry»,
+  «SL: entry», «Limit order cancelled», «TP2 hit», «Close your buy»…
+- Più sicurezza: non scambia per segnali i risultati («…TP hit ✅✅», «Yesterday XAUUSD BUY… +150 pips»), le analisi e
+  le ipotesi («may buy if it breaks 2350», «wait for 2370 then sell») e i racconti.
+- Le analisi del Radar fatte prima vengono segnalate come da rifare (lettura migliorata).
+Il ponte in MetaTrader non va aggiornato: tutto funziona con quello della 3.42.
+
+Nella 3.46:
 - I canali scartati prima che arrivasse «Migliora impostazioni» si riprovano per primi alla prossima ricerca:
   quelli bocciati dal Radar con le tue impostazioni, i «quasi buoni» e anche quelli che hai scartato tu con
   «Non mi interessa». Se con impostazioni su misura diventano buoni te li ripropone; quelli che avevi scartato tu
   e che nemmeno su misura cambiano non te li ripropone. Quelli poco onesti restano scartati (l'onestà non cambia
   con le impostazioni).
-Il ponte in MetaTrader non va aggiornato: tutto funziona con quello della 3.42.
-
 Nella 3.45:
 - Cerca canali + «Migliora impostazioni»: se un canale non guadagna con le TUE impostazioni ma è onesto e ha
   abbastanza segnali, il cacciatore prova da solo «Migliora impostazioni». Se con impostazioni su misura diventa
