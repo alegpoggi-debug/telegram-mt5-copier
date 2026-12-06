@@ -29,7 +29,11 @@ log = logging.getLogger(__name__)
 PATH = DATA_DIR / "cacciatore.json"
 FORGET_REJECTED = 90 * 86400
 RETRY_SKIPPED = 7 * 86400          # canali non letti per un errore passeggero (limiti di Telegram…): riprovati dopo
-STATE_V = 2                        # 2: controllo veloce più giusto → i canali scartati da quello vecchio si riprovano
+STATE_V = 3                        # 2: controllo veloce più giusto → i canali scartati da quello vecchio si riprovano
+                                   # 3: arriva «Migliora impostazioni» → si riprovano quelli bocciati dal Radar
+# motivi del Radar che dipendono dalle impostazioni (con impostazioni su misura il canale può diventare buono);
+# «poco onesto» no: l'onestà non cambia con le impostazioni
+SETTINGS_WHY = ("avrebbe perso", "vince solo", "guadagno più piccolo", "troppo poche operazioni")
 KEYWORDS = ["gold signals", "xauusd signals", "forex signals", "segnali forex", "segnali oro", "segnali trading",
             "gold vip", "xauusd vip", "forex vip signals", "scalping gold", "gold scalping signals", "señales forex",
             "señales oro", "sinais forex", "sinais ouro", "forex signale", "signaux forex", "signaux or",
@@ -59,7 +63,25 @@ class Hunter:
             self.state["seen"] = {k: v for k, v in self.state["seen"].items()
                                   if not (v.get("status") == "rejected" and
                                           any(w in (v.get("why") or "") for w in ("pubblicità", "non leggibile")))}
+        if self.state.get("v", 1) < 3:
+            # i canali bocciati dal Radar con le TUE impostazioni (o che hai scartato vedendo quei risultati) si
+            # riprovano per primi, anche con «Migliora impostazioni»
+            retry = self.state.setdefault("retry", {})
+            for k, v in list(self.state["seen"].items()):
+                why = v.get("why") or ""
+                user_no = v.get("status") == "rejected" and why == "non ti interessa"
+                by_radar = v.get("status") == "rejected" and v.get("stage") != "quick" and \
+                    any(w in why for w in SETTINGS_WHY)
+                near = v.get("status") == "proposed" and v.get("near")
+                if (user_no or by_radar or near) and not v.get("cfg") and k.lstrip("-").isdigit():
+                    retry[k] = {"id": int(k), "name": v.get("name") or k, "username": v.get("username"),
+                                "source": "scartato prima, riprovato con «Migliora impostazioni»", "retry": True,
+                                "user_no": user_no}
+                    del self.state["seen"][k]
+        self.state.setdefault("retry", {})
+        if self.state.get("v", 1) < STATE_V:
             self.state["v"] = STATE_V
+            self.save()
         self.running = False
 
     def save(self):
@@ -89,6 +111,8 @@ class Hunter:
         return False
 
     def mark(self, cid: int, status: str, **info):
+        if status != "skipped":                  # non letto per un errore passeggero: resta da riprovare
+            self.state.get("retry", {}).pop(str(cid), None)
         d = self.state["seen"].setdefault(str(cid), {})
         d.update(info, status=status, t=time.time())
         self.save()
@@ -199,14 +223,23 @@ class Hunter:
         pick = (fol[start:] + fol[:start])[:6]              # ogni volta da canali diversi
         self.state["from"] = start + 6
         out: dict = {}
+        for k, c in list(self.state.get("retry", {}).items()):     # da riprovare: per primi
+            if c["id"] in self.followed():
+                self.state["retry"].pop(k, None)
+            elif k in self.state["seen"] and not self.is_new(c["id"]):
+                continue                         # errore passeggero da poco: si riprova tra qualche giorno
+            else:
+                out[c["id"]] = dict(c)
+        n_retry = len(out)
         await self.from_similar(out, pick)
-        n_sim = len(out)
+        n_sim = len(out) - n_retry
         await self.from_mentions(out, pick[:4])
-        n_men = len(out) - n_sim
+        n_men = len(out) - n_sim - n_retry
         words = await self.from_search(out)
-        n_src = len(out) - n_sim - n_men
+        n_src = len(out) - n_sim - n_men - n_retry
         self.save()
-        return list(out.values()), {"simili": n_sim, "menzionati": n_men, "ricerca": n_src, "parole": words}
+        return list(out.values()), {"simili": n_sim, "menzionati": n_men, "ricerca": n_src, "parole": words,
+                                    "riprovati": n_retry}
 
     # ---------------------------------------------------------------- controllo veloce
     async def quick_check(self, cand: dict, days: int = 30) -> tuple[float, str]:
@@ -345,7 +378,7 @@ class Hunter:
             progress("Cerco canali nuovi (simili ai tuoi, nominati dai tuoi, ricerca di Telegram)…")
             cands, sources = await self.candidates()
             order = {"simile": 0, "inoltrato": 1, "nominato": 1, "ricerca": 2}
-            cands.sort(key=lambda c: order.get(c["source"].split()[0], 3))
+            cands.sort(key=lambda c: -1 if c.get("retry") else order.get(c["source"].split()[0], 3))
             checked, reasons = [], {}
             for i, c in enumerate(cands[:max_checks]):
                 progress(f"Controllo veloce {i + 1}/{min(len(cands), max_checks)}: {c['name']}…")
@@ -361,7 +394,7 @@ class Hunter:
                 else:
                     checked.append((score, c, why))
                 await asyncio.sleep(0.5)                    # con calma: Telegram non ama le raffiche
-            checked.sort(key=lambda x: -x[0])
+            checked.sort(key=lambda x: (not x[1].get("retry"), -x[0]))      # quelli da riprovare per primi
             found, tested, almost = [], [], []
             tailored = 0
             from . import improve
@@ -396,6 +429,9 @@ class Hunter:
                     self.mark(c["id"], "proposed", name=c["name"], source=c["source"], username=c.get("username"),
                               why=tl["why"], near=True, cfg=tl["cfg"])
                     almost.append((c, rep, tl["why"]))
+                elif c.get("user_no"):
+                    # l'avevi scartato tu e nemmeno su misura cambia niente: non te lo ripropongo
+                    self.mark(c["id"], "rejected", name=c["name"], why="non ti interessa", source=c["source"])
                 elif ok:
                     self.mark(c["id"], "proposed", name=c["name"], source=c["source"], username=c.get("username"))
                     found.append((c, rep))
@@ -404,9 +440,10 @@ class Hunter:
                               why=bad, near=True)
                     almost.append((c, rep, bad))
                 else:
-                    self.mark(c["id"], "rejected", name=c["name"], why=bad, source=c["source"], stage="radar")
                     if tl is not None:
                         bad = tl["why"]
+                    self.mark(c["id"], "rejected", name=c["name"], why=bad, source=c["source"], stage="radar",
+                              tried_tailor=tl is not None)
                     reasons[f"col Radar: {bad}"] = reasons.get(f"col Radar: {bad}", 0) + 1
                     try:
                         (R.RADAR_DIR / f"canale_{c['id']}.json").unlink(missing_ok=True)
@@ -458,7 +495,8 @@ def summary_text(res: dict) -> str:
     lines = ["🔎 <b>Cacciatore di canali</b>",
              f"Canali nuovi trovati: {res['candidates']} (simili ai tuoi {src.get('simili', 0)}, nominati dai tuoi "
              f"{src.get('menzionati', 0)}, ricerca {src.get('ricerca', 0)}"
-             + (f": «{'», «'.join(src.get('parole') or [])}»" if src.get("parole") else "") + ")",
+             + (f": «{'», «'.join(src.get('parole') or [])}»" if src.get("parole") else "")
+             + (f"; scartati prima e riprovati {src['riprovati']}" if src.get("riprovati") else "") + ")",
              f"Controllati: {res['checked']} · provati col Radar: {res['tested']} · buoni: {len(res['found'])}"]
     if res.get("tailored"):
         good_t = sum(1 for c, _r in res["found"] if (c.get("tailored") or {}).get("ok"))

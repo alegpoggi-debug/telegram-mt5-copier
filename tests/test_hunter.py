@@ -183,8 +183,26 @@ async def run():
                           "-503": {"status": "rejected", "why": "non ti interessa", "t": time.time()}}}
     (TMP / "vecchio.json").write_text(json.dumps(old_state))
     hv = HU.Hunter(eng, TMP / "vecchio.json")
-    check(hv.is_new(-501) and not hv.is_new(-502) and not hv.is_new(-503),
-          "scartati per la «pubblicità» sbagliata: si riprovano; gli altri no")
+    check(hv.is_new(-501), "scartati per la «pubblicità» sbagliata: si riprovano")
+    # bocciati dal Radar con le TUE impostazioni (o scartati da te vedendo quei risultati): si riprovano per primi,
+    # anche con «Migliora impostazioni»; quelli poco onesti o scartati dal controllo veloce no
+    st2 = {"v": 2, "seen": {
+        "-601": {"status": "rejected", "why": "avrebbe perso", "stage": "radar", "name": "Perdente", "t": time.time()},
+        "-602": {"status": "rejected", "why": "non ti interessa", "name": "Buttato", "username": "buttato",
+                 "t": time.time()},
+        "-603": {"status": "rejected", "why": "poco onesto (30/100)", "stage": "radar", "t": time.time()},
+        "-604": {"status": "rejected", "why": "pochi segnali (3 in 30 giorni)", "stage": "quick", "t": time.time()},
+        "-605": {"status": "proposed", "why": "vince solo il 45%", "near": True, "name": "Quasi", "t": time.time()},
+        "-606": {"status": "rejected", "why": "vince solo il 40%", "name": "Vecchio 3.43", "t": time.time()}}}
+    (TMP / "v2.json").write_text(json.dumps(st2))
+    h2v = HU.Hunter(eng, TMP / "v2.json")
+    check(set(h2v.state["retry"]) == {"-601", "-602", "-605", "-606"} and not h2v.is_new(-603) and not h2v.is_new(-604),
+          "da riprovare: bocciati dal Radar, scartati da te, quasi buoni", h2v.state["retry"])
+    check(h2v.state["retry"]["-602"]["user_no"] and h2v.state["retry"]["-602"]["username"] == "buttato",
+          "ricorda che l'avevi scartato tu")
+    check(h2v.state["retry"]["-601"]["name"] == "Perdente" and h2v.state["v"] == HU.STATE_V, "nome ricordato")
+    check(set(HU.Hunter(eng, TMP / "v2.json").state["retry"]) == {"-601", "-602", "-605", "-606"},
+          "riaprendo il programma la lista resta (e non si rifà la conversione)")
     # parole dai nomi dei tuoi canali
     eng.settings.update({"tg_channels": [{"id": -1, "name": "Mio Oro"}, {"id": -9, "name": "Gold Pips Academy VIP"}]})
     check("gold pips" in h.own_words(), "ricerca anche con le parole dei tuoi canali", h.own_words())
@@ -235,6 +253,46 @@ async def run():
                           "almost": [({"id": 1}, r, why)], "reasons": {"quasi solo pubblicità": 3, "fermo": 1}})
     check("Scartati: 3 quasi solo pubblicità · 1 fermo" in st and "Quasi buoni: 1" in st
           and "Nessuno avrebbe" not in st, "riassunto con motivi e quasi buoni", st)
+
+    # ---- canali scartati prima: riprovati per primi (anche con «Migliora impostazioni»)
+    import json
+    st_r = {"v": 2, "seen": {
+        "-601": {"status": "rejected", "why": "avrebbe perso", "stage": "radar", "name": "Perdente", "t": time.time()},
+        "-602": {"status": "rejected", "why": "non ti interessa", "name": "Buttato", "t": time.time()},
+        "-607": {"status": "rejected", "why": "non ti interessa", "name": "Buttato buono", "t": time.time()}}}
+    (TMP / "retry.json").write_text(json.dumps(st_r))
+    for x in (-601, -602, -607):
+        eng.tg.msgs[x] = GOOD
+    hr = HU.Hunter(eng, TMP / "retry.json")
+    hr._peer_id = lambda chat: chat.id
+    hr.state["kw"] = 0
+    tried_r = []
+
+    async def tailor_r(c, rep):
+        tried_r.append(c["id"])
+        if c["id"] == -602:
+            return {"ok": True, "why": "", "cfg": {"multi_tp_mode": "last"}, "money": 200.0, "dd": 40.0, "n": 25,
+                    "winrate": 60.0, "currency": "EUR", "changes": []}
+        return {"ok": False, "why": "perde anche con impostazioni su misura"}
+    hr.tailor = tailor_r
+    scan_before = R.scan
+
+    async def scan_r(engine, cid, name, days, progress=None):
+        return rep_for(cid, good=cid == -607)          # -607: buono già con le tue impostazioni (l'avevi scartato tu)
+    R.scan = scan_r
+    cands_r, src_r = await hr.candidates()
+    check([c["id"] for c in cands_r[:3]] == [-601, -602, -607] and src_r["riprovati"] == 3,
+          "i canali da riprovare vengono per primi", [c["id"] for c in cands_r[:4]])
+    res_r = await hr.run(max_tests=3)
+    R.scan = scan_before
+    check(sorted(tried_r) == [-602, -601], "riprovati con «Migliora impostazioni»", tried_r)
+    check([c["id"] for c, _r in res_r["found"]] == [-602], "scartato prima, buono su misura: riproposto", res_r["found"])
+    check(hr.state["seen"]["-607"]["why"] == "non ti interessa" and hr.state["seen"]["-607"]["status"] == "rejected",
+          "scartato da te e su misura non cambia niente: non te lo ripropongo")
+    check(hr.state["seen"]["-601"]["status"] == "rejected" and not hr.state["retry"], "lista dei da riprovare svuotata")
+    check("scartati prima e riprovati 3" in HU.summary_text(res_r), "riassunto", HU.summary_text(res_r))
+    for x in (-601, -602, -607):
+        del eng.tg.msgs[x]
 
     # ---- canali che non vanno con le TUE impostazioni: prova «Migliora impostazioni»
     radar_before = list(eng.settings.get().get("radar_channels") or [])
