@@ -44,7 +44,9 @@ KINDS = ("signal", "levels", "breakeven", "move_sl", "move_tp", "close", "partia
 MANAGE = ("levels", "breakeven", "move_sl", "move_tp", "close", "partial", "cancel", "add_entry")
 KW_IGNORE = "contiene una parola da ignorare"
 
-GEMINI_DEFAULT = ["gemini-2.5-flash", "gemini-2.5-flash-lite", "gemini-flash-latest", "gemini-flash-lite-latest"]
+# dal 1° dicembre 2026 i modelli 2.5 non sono più dati alle chiavi nuove: prima i nomi che puntano sempre all'ultimo
+GEMINI_DEFAULT = ["gemini-flash-latest", "gemini-flash-lite-latest", "gemini-3.5-flash-lite", "gemini-2.5-flash",
+                  "gemini-2.5-flash-lite"]
 OPENAI_DEFAULT = ["gpt-4.1-mini", "gpt-5-mini", "gpt-4o-mini"]
 _GEMINI_BAD = ("image", "tts", "audio", "live", "embedding", "aqa", "learnlm", "thinking", "native", "robotics",
                "computer", "vision", "veo", "imagen", "lyria", "research", "pro", "nano", "-8b")
@@ -170,8 +172,9 @@ def _gemini_reset() -> float:
 
 
 def gemini_rank(names) -> list[str]:
-    """Modelli Gemini adatti (veloci, con richieste gratuite), dal migliore: stabili prima delle anteprime, i più
-    nuovi prima, «flash» prima di «flash-lite»."""
+    """Modelli Gemini adatti (veloci, con richieste gratuite), dal migliore: i più nuovi prima (Google toglie i
+    vecchi alle chiavi nuove), a parità di versione stabili prima delle anteprime e «flash» prima di «flash-lite»;
+    in fondo i nomi «-latest»."""
     good = []
     for n in names:
         n = str(n).split("/")[-1]
@@ -182,7 +185,7 @@ def gemini_rank(names) -> list[str]:
         v = float(ver.group(1)) if ver else 0.5
         prev = 1 if ("preview" in low or "exp" in low) else 0
         dated = 1 if re.search(r"-\d{2,}$|-\d{2}-\d{4}$", low) else 0
-        good.append(((prev, -v, "lite" in low, dated, len(low)), n))
+        good.append(((-v, prev, "lite" in low, dated, len(low)), n))
     return [n for _k, n in sorted(good)]
 
 
@@ -566,6 +569,8 @@ class AIReader:
         self.history: collections.deque = collections.deque(maxlen=40)
         self._was_down = False
         self._refused_logged = None
+        self.trace: list = []               # motivi dell'ultimo tentativo, modello per modello
+        self.last_error = ""
 
     # ------------------------------------------------------------ stato
     @staticmethod
@@ -601,9 +606,13 @@ class AIReader:
             return "warn", f"In pausa fino alle {when} ({self.pause_why}): intanto il programma legge da solo"
         extra = f" · {self.calls_today} letture oggi" if self.calls_today else ""
         model = f" ({self.last_model})" if self.last_model else ""
+        if self.last_error:
+            return "warn", (f"Attivo con {name}{model}, ma l'ultima lettura non è riuscita ({self.last_error[:160]}): "
+                            "per quel messaggio ha letto il programma")
         return "ok", f"Attivo con {name}{model}: lavora insieme al programma{extra}"
 
     def _pause(self, seconds: float, why: str):
+        self.fails = 0                      # finita la pausa si riparte da capo
         until = time.time() + seconds
         if until > self.pause_until:
             self.pause_until, self.pause_why = until, why
@@ -662,7 +671,7 @@ class AIReader:
                 raise KeyError_(_err_text(data) or f"errore {code}")
         except NetError:
             pass
-        self.models = (found or (GEMINI_DEFAULT if prov == "gemini" else OPENAI_DEFAULT))[:5]
+        self.models = (found or (GEMINI_DEFAULT if prov == "gemini" else OPENAI_DEFAULT))[:6]
         self._models_for = (prov, key)
         self.model_pause = {}
         self._drop = {}
@@ -671,11 +680,14 @@ class AIReader:
     def _body(self, prov: str, model: str, user: str) -> dict:
         drop = self._drop.get(model, set())
         if prov == "gemini":
-            gen = {"temperature": 0, "responseMimeType": "application/json", "maxOutputTokens": 2048}
+            gen = {"responseMimeType": "application/json", "maxOutputTokens": 2048}
+            old = re.match(r"gemini-[12]\.", model)
+            if old:
+                gen["temperature"] = 0              # dai modelli 3 in poi Google chiede di lasciarla com'è (1)
             if "thinking" not in drop:
                 if "2.5" in model:
                     gen["thinkingConfig"] = {"thinkingBudget": 0}
-                elif re.search(r"gemini-[3-9]", model):
+                elif not old:
                     gen["thinkingConfig"] = {"thinkingLevel": "minimal"}
             return {"systemInstruction": {"parts": [{"text": SYSTEM}]},
                     "contents": [{"role": "user", "parts": [{"text": user}]}], "generationConfig": gen}
@@ -726,8 +738,12 @@ class AIReader:
                         return "retry", ""
             return "next", f"richiesta non accettata ({msg[:80]})"
         if code in (403, 404):
-            self.model_pause[model] = time.time() + 6 * 3600     # modello non disponibile per questa chiave
-            return "next", "modello non disponibile"
+            # modello ritirato o non dato a questa chiave (es. i 2.5 alle chiavi nuove): si usa il prossimo
+            if "new users" in low or "no longer" in low or "deprecat" in low:
+                self.model_pause[model] = time.time() + 7 * 86400
+                return "next", "ritirato da Google per le chiavi nuove"
+            self.model_pause[model] = time.time() + 6 * 3600
+            return "next", f"non disponibile per questa chiave ({code})"
         if code == 429:
             if prov == "openai" and ("insufficient_quota" in low or "billing" in low or "quota" in low):
                 return "stop", "credito OpenAI finito (ricaricalo sul sito di OpenAI)"
@@ -741,8 +757,11 @@ class AIReader:
             return "next", "richieste gratuite finite per ora"
         return "next", f"errore del servizio ({code})"
 
-    async def ask(self, text: str, ctx: dict, s: dict) -> dict | None:
-        """Chiede all'AI la lettura del messaggio. None = l'AI non c'è o non ha risposto (vale il lettore)."""
+    async def ask(self, text: str, ctx: dict, s: dict, timeout: float = TIMEOUT,
+                  budget: float = BUDGET) -> dict | None:
+        """Chiede all'AI la lettura del messaggio. None = l'AI non c'è o non ha risposto (vale il lettore).
+        In self.trace restano i motivi modello per modello (per capire subito cosa non va)."""
+        self.trace = []
         if not self.available(s):
             return None
         prov, key = self._cfg(s)
@@ -751,6 +770,7 @@ class AIReader:
             await self._discover(prov, key)
         except KeyError_:
             self._key_refused(prov, key)
+            self.trace.append(("chiave", "rifiutata"))
             return None
         user = build_prompt(text, ctx)
         tried, last = 0, ""
@@ -759,44 +779,67 @@ class AIReader:
             models = [s["ai_model"]] + [m for m in models if m != s["ai_model"]]
         for model in models:
             retries = 0
+            verdict, out, used = "budget", "tempo finito", 0.0
             while True:
-                left = BUDGET - (time.time() - start)
+                left = budget - (time.time() - start)
                 if left < 1.5:
                     break
+                used = min(timeout, left)
                 try:
-                    verdict, out = await self._one(prov, key, model, user, min(TIMEOUT, left))
+                    verdict, out = await self._one(prov, key, model, user, used)
                 except NetError as e:
                     verdict, out = "net", str(e)
                 if verdict == "retry" and retries < 2:
                     retries += 1
                     continue
                 break
+            if verdict == "budget":
+                break
             tried += 1
             if verdict == "ok":
                 data = _parse_json(out)
                 if data is None:
                     last = "risposta non leggibile"
+                    self.trace.append((model, last))
                     continue
                 self._count()
                 self._ok(model, int((time.time() - start) * 1000))
+                self.last_error = ""
                 return data
             if verdict == "stop":
+                self.trace.append((model, out))
                 if self.bad_key == (prov, key):
                     self._key_refused(prov, key)
                 else:
                     self._pause(3600, out)
+                self.last_error = out
                 return None
             if verdict == "net":
+                if "timed out" in out.lower() or "tempo" in out.lower() or "timeout" in out.lower():
+                    if used < timeout - 0.01:
+                        break                           # finito il tempo per questo messaggio, non è colpa sua
+                    # modello troppo lento in questo momento: lo lascio riposare e provo il prossimo
+                    self.model_pause[model] = time.time() + 900
+                    last = f"troppo lento (più di {timeout:.0f} s)"
+                    self.trace.append((model, last))
+                    self.fails += 1
+                    if self.fails >= 3:
+                        self._pause(FAIL_PAUSE, "non risponde")
+                        break
+                    continue
                 self.fails += 1
-                last = "nessuna risposta"
+                last = f"nessuna connessione ({out[:80]})"
+                self.trace.append((model, last))
                 if self.fails >= 2:
                     self._pause(FAIL_PAUSE, "non risponde")
                 break                                   # rete giù: inutile provare altri modelli adesso
             last = out
+            self.trace.append((model, out))
         if self.models and all(self.model_pause.get(m, 0) > time.time() for m in self.models):
             self._pause(min(self.model_pause.values()) - time.time(), last or "richieste finite")
-        elif tried and last:
-            log.info("lettore AI: %s", last)
+        if self.trace:
+            self.last_error = "; ".join(f"{m}: {w}" for m, w in self.trace)
+            log.info("lettore AI: %s", self.last_error)
         return None
 
     async def review(self, r: dict, text: str, s: dict, ctx: dict, broker_symbols=None) -> tuple[dict, str | None]:
@@ -838,15 +881,17 @@ class AIReader:
                                                "positions": 2, "pending": 0, "text": "GOLD BUY NOW 2345 SL 2338"}],
                "recent": [], "symbols": ["XAUUSD"]}
         saved = (self.pause_until, self.pause_why, self._was_down)
-        self.pause_until, self.pause_why = 0.0, ""
+        self.pause_until, self.pause_why, self.fails = 0.0, "", 0
         t0 = time.time()
-        a = await self.ask("Ragazzi mettete lo SL a pareggio adesso 🔒", ctx, s)
+        # alla prova si aspetta di più (la prima risposta può essere lenta) e si provano tutti i modelli
+        a = await self.ask("Ragazzi mettete lo SL a pareggio adesso 🔒", ctx, s, timeout=25, budget=70)
         if a is None:
-            why = self.pause_why or "nessuna risposta"
+            why = "\n".join(f"• {m}: {w}" for m, w in self.trace) or f"• {self.pause_why or 'nessuna risposta'}"
             self.pause_until, self.pause_why, self._was_down = saved
+            self.fails = 0
             if self.bad_key == (prov, key):
                 raise ValueError("la chiave è stata rifiutata: controlla di averla copiata tutta")
-            raise ValueError(f"l'AI non ha risposto ({why})")
+            raise ValueError(f"l'AI non ha risposto. Ecco cosa è successo con ogni modello:\n{why}")
         reading, _bad = to_reading(a, "Ragazzi mettete lo SL a pareggio adesso", s, None, ctx)
         got = describe(reading) if reading else "risposta non usabile"
         return f"Funziona ✓  Modello {self.last_model}, risposta in {time.time() - t0:.1f} s.\n" \

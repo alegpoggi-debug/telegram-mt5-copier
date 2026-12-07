@@ -59,9 +59,11 @@ def A(**kw):
 def pure():
     check(gemini_rank(["models/gemini-2.5-flash", "models/gemini-2.5-flash-lite", "models/gemini-2.5-pro",
                        "models/gemini-2.0-flash", "models/gemini-2.5-flash-image-preview", "models/embedding-001",
-                       "models/gemini-3-flash-preview", "models/gemini-2.5-flash-preview-tts"])
-          == ["gemini-2.5-flash", "gemini-2.5-flash-lite", "gemini-2.0-flash", "gemini-3-flash-preview"],
-          "Gemini: modelli veloci e gratuiti, stabili prima, niente pro/immagini/voce")
+                       "models/gemini-3-flash-preview", "models/gemini-2.5-flash-preview-tts", "models/gemini-3.8-flash",
+                       "models/gemini-3.5-flash-lite", "models/gemini-flash-latest", "models/gemini-3.8-pro"])
+          == ["gemini-3.8-flash", "gemini-3.5-flash-lite", "gemini-3-flash-preview", "gemini-2.5-flash",
+              "gemini-2.5-flash-lite", "gemini-2.0-flash", "gemini-flash-latest"],
+          "Gemini: prima i modelli più nuovi (i vecchi non li danno alle chiavi nuove), niente pro/immagini/voce")
     check(openai_rank(["gpt-4o", "gpt-4o-mini", "gpt-4.1-mini", "gpt-5-mini", "gpt-4o-mini-2024-07-18",
                        "gpt-4o-mini-tts", "o3-mini", "gpt-6-mini"])[:4]
           == ["gpt-4.1-mini", "gpt-5-mini", "gpt-4o-mini", "gpt-6-mini"], "ChatGPT: modelli mini, veloci ed economici")
@@ -262,13 +264,23 @@ async def reader_alone():
     check(a is not None and any("di nuovo attivo" in t for _l, t in eng.logs), "riprende da solo e lo scrive")
 
     # --- errori di rete: dopo 2 di fila pausa di 5 minuti
-    http.fail = lambda url, body: NetError("timed out") if ":generateContent" in url else None
+    http.fail = lambda url, body: NetError("[Errno 61] Connection refused") if ":generateContent" in url else None
     await ai.ask("Move SL to entry", {"trades": []}, s)
     check(ai.available(s), "un errore di rete: si riprova al messaggio dopo")
     await ai.ask("Move SL to entry", {"trades": []}, s)
     check(not ai.available(s) and 250 < ai.pause_until - time.time() <= 300, "due errori di fila: 5 minuti di pausa")
     http.fail = None
     ai.pause_until = 0
+
+    # --- modello troppo lento: riposa 15 minuti e si usa il prossimo
+    http.fail = lambda url, body: NetError("timed out") if "gemini-2.5-flash:" in url else None
+    a = await ai.ask("Move SL to entry", {"trades": []}, s)
+    check(a is not None and 800 < ai.model_pause["gemini-2.5-flash"] - time.time() <= 900 and ai.available(s),
+          "modello troppo lento: si passa al prossimo, il primo riposa 15 minuti", ai.trace)
+    check(ai.status(s)[0] == "ok", "dopo una lettura riuscita lo stato torna «attivo»")
+    http.fail = None
+    ai.model_pause.clear()
+    ai.fails = 0
 
     # --- «pensiero» non accettato dal modello: riprova senza
     def no_thinking(url, body):
@@ -312,6 +324,36 @@ async def reader_alone():
         if url.endswith("/chat/completions") else None
     a = await ai2.ask("Move SL to entry", {"trades": []}, so)
     check(a is None and not ai2.available(so) and "credito" in ai2.pause_why, "credito OpenAI finito: pausa e avviso")
+
+    # --- chiave nuova (dicembre 2026): i 2.5 sono nell'elenco ma «non più disponibili»; si usano i 3.x
+    ai4 = AIReader(eng)
+    http4 = FakeHTTP()
+    http4.models = ["models/gemini-2.5-flash", "models/gemini-2.5-flash-lite", "models/gemini-3.5-flash-lite",
+                    "models/gemini-3.8-flash"]
+    gone = {"error": {"code": 404, "status": "NOT_FOUND", "message": "This model models/gemini-2.5-flash is no "
+                      "longer available to new users. Please update your code to use a newer model."}}
+    http4.fail = lambda url, body: (404, gone) if "gemini-2.5" in url and ":generateContent" in url else None
+    ai4.http = http4
+    a = await ai4.ask("Move SL to entry", {"trades": []}, s)
+    url, _h, body = http4.asks()[0]
+    gen = body["generationConfig"]
+    check(a is not None and "gemini-3.8-flash:" in url and "temperature" not in gen and
+          gen["thinkingConfig"] == {"thinkingLevel": "minimal"},
+          "modelli 3.x: il più nuovo per primo, senza temperatura (come chiede Google), «pensiero» minimo", (url, gen))
+    http4.fail = lambda url, body: (404, gone) if ":generateContent" in url else None
+    ai4._models_for = None
+    try:
+        await ai4.test("gemini", s["ai_key"])
+        msg = ""
+    except ValueError as e:
+        msg = str(e)
+    check("gemini-3.8-flash: ritirato" in msg and "gemini-2.5-flash: ritirato" in msg,
+          "«Collega» che non riesce: dice cosa è successo con ogni modello", msg)
+    http4.fail = lambda url, body: NetError("timed out") if "3.8" in url else None
+    ai4._models_for = None
+    res = await ai4.test("gemini", s["ai_key"])
+    check("Funziona" in res and "gemini-3.5-flash-lite" in res, "«Collega»: se il primo modello è lento usa il "
+          "prossimo", res)
 
     # --- prova della chiave dalla pagina
     ai3 = AIReader(eng)

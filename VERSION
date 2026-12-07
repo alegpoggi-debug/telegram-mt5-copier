@@ -1,4 +1,15 @@
-3.49
+3.50
+Lettore AI: ora funziona anche con le chiavi Gemini nuove.
+- Da dicembre Google ha tolto i modelli Gemini 2.5 a chi crea una chiave adesso: il programma usava proprio quelli
+  per primi, e con una chiave nuova risultava «non risponde». Ora usa per primi i modelli più nuovi (Gemini 3.8
+  Flash, 3.5 Flash-Lite…) e li imposta come chiede Google per i modelli 3, così rispondono subito.
+- Se un modello è lento o non disponibile passa da solo al successivo, invece di fermarsi.
+- «Collega» aspetta di più alla prima prova e, se non riesce, ti dice modello per modello cosa è successo (ritirato,
+  troppo lento, richieste finite, chiave rifiutata…). Anche la pagina del Lettore AI mostra il motivo se l'ultima
+  lettura non è riuscita.
+- Tutto il resto è come prima: senza AI o se l'AI non risponde, il programma legge da solo.
+
+Nella 3.49 (Lettore AI):
 Novità — Lettore AI: un'intelligenza artificiale che lavora INSIEME al programma per leggere i messaggi dei canali.
 Si attiva in Impostazioni → Lettore AI (l'ultima voce del menu): scegli Google Gemini (gratis) o ChatGPT, incolli la
 chiave e premi «Collega» (la pagina spiega i 3 passaggi per avere la chiave e la prova subito).

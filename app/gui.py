@@ -2050,7 +2050,7 @@ class SettingsDialog(QDialog):
                                 + ("inizia con «sk-»." if prov == "openai" else "inizia con «AIza»."))
             return
         try:
-            res = _busy(lambda: self.engine.call(self.engine.ai.test(prov, key), timeout=45))
+            res = _busy(lambda: self.engine.call(self.engine.ai.test(prov, key), timeout=100))
         except Exception as e:
             if QMessageBox.question(self, "Lettore AI", f"Prova non riuscita: {e}\n\nSalvare lo stesso la chiave? "
                                     "Il programma riproverà da solo; intanto legge i messaggi da solo.") \
