@@ -87,7 +87,7 @@ def main():
     check(a["name"] == "Mario Rossi" and a["company"] == "IC Markets Ltd" and a["leverage"] == 500
           and a["margin"] == 11.5 and a["profit"] == 1.5 and new_st["ea_version"] == 210, "ponte nuovo: nome, leva…", a)
     src = (Path(__file__).resolve().parent.parent / "mt5/TelegramBridge.mq5").read_text()
-    check('"SHOT"' in src and "ChartScreenShot" in src and "ACCOUNT_NAME" in src and "ver|210" in src
+    check('"SHOT"' in src and "ChartScreenShot" in src and "ACCOUNT_NAME" in src and "ver|211" in src and "ORDER_TIME_EXPIRATION" in src
           and src.count("{") == src.count("}") and src.count("(") == src.count(")"), "il ponte sa fare gli screenshot")
     print(f"TUTTI I {len(PASSED)} TEST DELLA RICERCA DI METATRADER SUPERATI")
 

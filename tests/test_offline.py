@@ -5,6 +5,8 @@ Eseguire con:  python -m tests.test_offline
 """
 import asyncio
 import collections
+import datetime as dt
+import time
 import json
 import os
 import sys
@@ -145,8 +147,11 @@ class UI:
         self.last = st
 
 
-def msg(mid, text, reply=None):
-    return types.SimpleNamespace(id=mid, message=text, reply_to_msg_id=reply)
+def msg(mid, text, reply=None, ago=None):
+    m = types.SimpleNamespace(id=mid, message=text, reply_to_msg_id=reply)
+    if ago is not None:                     # quanti secondi fa il canale l'ha mandato
+        m.date = dt.datetime.fromtimestamp(time.time() - ago, dt.timezone.utc)
+    return m
 
 
 async def main():
@@ -169,8 +174,8 @@ async def main():
         eng.state = eng.bridge.read_state()
         eng._track_day()
 
-    async def send(mid, text, reply=None, cid=CID, edited=False):
-        await eng._handle(msg(mid, text, reply), cid, edited)
+    async def send(mid, text, reply=None, cid=CID, edited=False, ago=None):
+        await eng._handle(msg(mid, text, reply, ago), cid, edited)
         await refresh()
 
     async def reset(**kw):
@@ -567,6 +572,52 @@ async def main():
     await reset(default_symbol="XAUUSD")
     await send(162, "BUY 2000 SL 1990 TP 2010")
     check(len(eng.my_positions()) == 1, "simbolo predefinito")
+
+    # ---------------------------------------------------------- 26. segnali in ritardo, messaggi modificati, scadenze
+    await reset()
+    await send(170, "BUY GOLD 2000 SL 1990 TP 2010", ago=20 * 60)
+    check(not eng.my_positions() and any("ritardo" in t for _, t in ui.logs[-3:]),
+          "segnale arrivato 20 minuti dopo: non aperto", ui.logs[-2:])
+    await send(171, "BUY GOLD 2000 SL 1990 TP 2010", ago=60)
+    check(len(eng.my_positions()) == 1, "segnale di 1 minuto fa: aperto")
+    await reset(fixed_lot=0.1)
+    await send(172, "BUY GOLD 2000 SL 1990 TP 2010", ago=5)
+    await send(173, "Close 50% now", reply=172, ago=2)
+    check(eng.my_positions()[0]["volume"] == 0.05, "chiusura metà", eng.my_positions())
+    await send(173, "Close 50% now guys", reply=172, edited=True, ago=60)
+    check(eng.my_positions()[0]["volume"] == 0.05 and any("già stata eseguita" in t for _, t in ui.logs[-3:]),
+          "messaggio modificato: la chiusura parziale non si ripete", eng.my_positions())
+    await send(174, "Move SL to 1995", reply=172, ago=2)
+    check(eng.my_positions()[0]["sl"] == 1995, "nuovo SL")
+    await send(174, "SL to BE now", reply=172, edited=True, ago=30)
+    check(abs(eng.my_positions()[0]["sl"] - 2000.1) < 1e-6, "modificato in un'istruzione diversa: eseguita",
+          eng.my_positions())
+    await send(175, "Close all", edited=True, ago=3 * 3600)
+    check(len(eng.my_positions()) == 1 and any("modificato dal canale" in t for _, t in ui.logs[-3:]),
+          "messaggio di 3 ore fa modificato: non chiude", ui.logs[-2:])
+    # «chiudete» arrivato in ritardo: non tocca il segnale aperto dopo
+    await reset()
+    await send(176, "BUY GOLD 2000 SL 1990 TP 2010", ago=10)
+    await send(177, "Close all", ago=40 * 60)
+    check(len(eng.my_positions()) == 1 and any("nessuna operazione" in t for _, t in ui.logs[-3:]),
+          "istruzione di 40 minuti fa: non chiude il segnale più nuovo", ui.logs[-2:])
+    await send(178, "Close all", ago=5)
+    check(not eng.my_positions(), "istruzione appena arrivata: chiude")
+    # ordine pendente: scaduto → cancellato anche se MetaTrader gli ha tolto la scadenza
+    await reset(order_type_mode="as_signal", pending_expiry_min=30)
+    await send(179, "BUY LIMIT GOLD 1995 SL 1985 TP 2010", ago=5)
+    o = eng.my_orders()
+    check(len(o) == 1, "ordine pendente", o)
+    k = eng.db.key_for(o[0]["ticket"], o[0]["comment"])
+    exp = eng.db.get(k)["expiry"][str(o[0]["ticket"])]
+    check(abs(exp - (time.time() + 1800)) < 60, "scadenza ricordata", exp)
+    await eng._auto_manage()
+    await refresh()
+    check(len(eng.my_orders()) == 1, "prima della scadenza resta")
+    eng.db.get(k)["expiry"][str(o[0]["ticket"])] = time.time() - 60
+    await eng._auto_manage()
+    await refresh()
+    check(not eng.my_orders(), "dopo la scadenza: cancellato")
 
     # stato serializzabile per l'interfaccia
     json.dumps(eng.status_snapshot(), default=str)

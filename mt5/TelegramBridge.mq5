@@ -6,7 +6,7 @@
 //| state.txt (conto, posizioni, ordini) e ogni minuto symbols.txt.  |
 //+------------------------------------------------------------------+
 #property copyright "Telegram MT5 Agent"
-#property version   "2.10"
+#property version   "2.11"
 
 #include <Trade\Trade.mqh>
 
@@ -444,7 +444,10 @@ void DoModify()
          price = NormalizeDouble(np, digits);
       double newSl = (sl < 0) ? OrderGetDouble(ORDER_SL) : NormalizeDouble(sl, digits);
       double newTp = (tp < 0) ? OrderGetDouble(ORDER_TP) : NormalizeDouble(tp, digits);
-      bool sent = trade.OrderModify(ticket, price, newSl, newTp, ORDER_TIME_GTC, 0);
+      // la scadenza dell'ordine resta quella di prima (prima diventava «senza scadenza»)
+      ENUM_ORDER_TYPE_TIME tt = (ENUM_ORDER_TYPE_TIME)OrderGetInteger(ORDER_TYPE_TIME);
+      datetime exp = (datetime)OrderGetInteger(ORDER_TIME_EXPIRATION);
+      bool sent = trade.OrderModify(ticket, price, newSl, newTp, tt, exp);
       TakeTradeResult(sent);
       return;
      }
@@ -542,7 +545,7 @@ void WriteState()
                    DoubleToString(AccountInfoDouble(ACCOUNT_MARGIN), 2) + "|" +
                    DoubleToString(AccountInfoDouble(ACCOUNT_MARGIN_LEVEL), 2) + "|" +
                    DoubleToString(AccountInfoDouble(ACCOUNT_PROFIT), 2) + "\n");
-   FileWriteString(fh, "ver|210\n");
+   FileWriteString(fh, "ver|211\n");
    FileWriteString(fh, "time|" + TimeToString(TimeLocal(), TIME_DATE | TIME_SECONDS) + "\n");
 
    string syms[];

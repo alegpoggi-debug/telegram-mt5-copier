@@ -1,5 +1,31 @@
-3.47
-Novità — lettore dei messaggi molto migliorato (provato su oltre 200 modi diversi di scrivere segnali e istruzioni):
+3.48
+Novità — controllo generale del programma e lettore ancora più preciso (provato su 280 messaggi difficili nuovi,
+in più lingue, oltre a tutti quelli di prima):
+- Frasi al negativo: «Don't close your trades yet», «Non chiudete ancora», «Never move SL to entry», «No breakeven
+  yet» prima potevano essere eseguite come «chiudete» / «SL a pareggio». Ora non fanno niente. In «Don't close,
+  move SL to 2350» esegue solo lo spostamento dello SL.
+- Non scambia più per istruzioni frasi come «Close friends only», «We are close to TP1», «TP 2350 is very close»,
+  «Breakeven is important…» (consigli generali), «Buy signal coming in 5 minutes».
+- Nuove letture: SL e TP in pips («SL: 30 pips», calcolati sul prezzo vero di MetaTrader), «Buy above 2350» /
+  «Sell below 2340» (ordine stop: entra solo se il prezzo ci arriva; se ci è già passato e non ha superato il TP,
+  entra subito), «Close half and move SL to 2350» (fa entrambe le cose), «Move SL to +20 pips» (pareggio con 20 pips
+  bloccati), «Close 1/2», «Close 1/3», «Close gold at 2350» (= TP a 2350), «Exit gold», «Tp1. 2350», «SL2338»
+  attaccati, emoji tra la parola e il prezzo («SL 📉 2338»), «Entry 2: …» (seconda entrata, non la prima),
+  spagnolo, francese, portoghese e arabo (anche le cifre arabe ٢٣٤٥).
+- Il Radar legge allo stesso modo (le analisi fatte prima vengono segnalate come da rifare).
+Bug corretti:
+- Un segnale arrivato con più di 15 minuti di ritardo (Mac in stop, Telegram scollegato) non viene più aperto a un
+  prezzo ormai diverso; un'istruzione arrivata in ritardo non tocca le operazioni aperte dopo.
+- Se il canale modifica un messaggio già eseguito («Close 50%» corretto per un errore di battitura), l'istruzione
+  non viene più ripetuta (prima chiudeva un'altra metà). Un messaggio vecchio modificato dopo ore non viene eseguito
+  come nuovo.
+- Ordini pendenti: se un «nuovo SL» del canale li modificava, MetaTrader gli toglieva la scadenza e potevano
+  aprirsi giorni dopo. Ora il programma li cancella da solo alla scadenza.
+- Se il file delle impostazioni si rovina (Mac spento di colpo), non riparti più da zero: vengono riprese da una
+  copia di riserva (canali, accesso a Telegram e parole chiave restano).
+Il ponte in MetaTrader funziona com'è; se lo reinstalli (versione 2.11) tiene anche lui la scadenza degli ordini.
+
+Nella 3.47 (lettore molto migliorato):
 - Legge i formati dei canali nuovi: lettere «decorate» (𝗕𝗨𝗬 𝟮𝟯𝟰𝟱), emoji al posto delle parole (🎯 2350 = TP, 🛑 2338 =
   SL), frecce e manine (TP1 ➡️ 2360, SL 👉 2375), TP tutti su una riga («TP: 2350 - 2355 - 2360», «Targets: 2350,
   2355», «TP1 2360 TP2 2355»), fascia scritta in tanti modi (2345/2342, 2345~2342, 2345 2342, @2365 & 2370), prezzo
@@ -15,8 +41,6 @@ Novità — lettore dei messaggi molto migliorato (provato su oltre 200 modi div
 - Più sicurezza: non scambia per segnali i risultati («…TP hit ✅✅», «Yesterday XAUUSD BUY… +150 pips»), le analisi e
   le ipotesi («may buy if it breaks 2350», «wait for 2370 then sell») e i racconti.
 - Le analisi del Radar fatte prima vengono segnalate come da rifare (lettura migliorata).
-Il ponte in MetaTrader non va aggiornato: tutto funziona con quello della 3.42.
-
 Nella 3.46:
 - I canali scartati prima che arrivasse «Migliora impostazioni» si riprovano per primi alla prossima ricerca:
   quelli bocciati dal Radar con le tue impostazioni, i «quasi buoni» e anche quelli che hai scartato tu con

@@ -220,6 +220,17 @@ def main():
           "aggiornamento: parole chiave nuove senza perdere le personalizzazioni", st["kw_move_sl"][:60])
     f.write_text(json.dumps({"kw_move_sl": "SPOSTA SOLO QUESTO"}))
     check(SettingsStore(f).get()["kw_move_sl"] == "SPOSTA SOLO QUESTO", "parole chiave cambiate da te: restano")
+    # file delle impostazioni rovinato: si riprende l'ultima copia buona (canali e accesso non si perdono)
+    import json
+    d = Path(tempfile.mkdtemp())
+    p = d / "settings.json"
+    SettingsStore(p).update({"tg_api_id": "123", "tg_channels": [{"id": 1, "name": "A"}]})
+    SettingsStore(p)
+    p.write_text('{"tg_api_id": "12')
+    st = SettingsStore(p)
+    check(st["tg_api_id"] == "123" and st["tg_channels"][0]["name"] == "A" and
+          (d / "settings.rovinato.json").exists() and json.loads(p.read_text())["tg_api_id"] == "123",
+          "impostazioni rovinate: recuperate dalla copia buona")
     print(f"TUTTI I {len(PASSED)} TEST GENERALI DELLE IMPOSTAZIONI SUPERATI")
 
 

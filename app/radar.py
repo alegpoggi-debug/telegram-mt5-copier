@@ -91,6 +91,7 @@ class RSignal:
     spark: list = field(default_factory=list)   # miniatura del grafico: [[tempo, prezzo], …]
     parent: int | None = None    # entrata in più («aggiungi un'entrata a …»): il messaggio del segnale di partenza
     tp_pips: list = field(default_factory=list)   # «TP: 100/200 PIPS»: distanze dall'entrata (1 pip = 10 punti)
+    sl_pips: float | None = None                  # «SL: 30 pips»: distanza dall'entrata
 
 
 @dataclass
@@ -147,7 +148,8 @@ def save_report(rep: Report):
 
 # versione della lettura dei segnali: le analisi fatte con una lettura più vecchia vanno rifatte («Aggiorna»)
 # 2 = 3.40: TP in pips, più TP con «/», errori di battitura negli SL/TP, protezione dai messaggi non istruzioni
-READER = 3
+# 4 = 3.48: frasi al negativo, SL in pips, «buy above», «SL a +20 pips», metà + nuovo SL, più lingue
+READER = 4
 
 _REPORTS: dict = {}            # analisi già lette: si rileggono dal disco solo se il file cambia
 _REPORTS_LOCK = threading.Lock()
@@ -419,6 +421,8 @@ def simulate_signal(sig: RSignal, bars: list, events: list, s: dict, spread: flo
 
     # ---- SL / TP come farebbe il programma
     sl = None if s["reverse"] else sig.sl
+    if sl is None and sig.sl_pips and not s["reverse"]:
+        sl = entry_p - side * sig.sl_pips * 10 * pt
     if sl is None:
         if s["no_sl_mode"] == "default" or s["reverse"]:
             sl = entry_p - side * s["default_sl_points"] * pt
@@ -627,7 +631,13 @@ def simulate_signal(sig: RSignal, bars: list, events: list, s: dict, spread: flo
             if pb is None:
                 pb, pj = bars[j][1], j
             exit_px = pb if buy else pb + sp(pj)  # chiusura a mercato nel momento del messaggio
-            if kind == "breakeven":
+            if kind == "breakeven" and prm:              # «SL a +20 pips»: pareggio con un guadagno bloccato
+                lv = entry_p + side * prm * 10 * pt
+                if level_ok("move_sl", buy, pb if buy else pb + sp(pj), lv):
+                    for sub in subs:
+                        if sub["open"] > 0 and (sub["sl"] is None or (lv - sub["sl"]) * side > 0):
+                            sub["sl"] = lv
+            elif kind == "breakeven":
                 to_be()
             elif kind == "move_sl":
                 if level_ok(kind, buy, pb if buy else pb + sp(pj), prm):
@@ -824,7 +834,7 @@ def analyze(messages: list[dict], s: dict, resolve, rates_for, spreads: dict | N
                 otype = "market"
             sig = RSignal(m["id"], m["t"], sym or r["symbol"], side, otype, r["entry"], r.get("entry2"),
                           r["sl"], list(r["tps"]), m["text"][:500], edited=bool(m.get("edited")),
-                          tp_pips=list(r.get("tp_pips") or []))
+                          tp_pips=list(r.get("tp_pips") or []), sl_pips=r.get("sl_pips"))
             if not sym:
                 sig.status = "ignorato: simbolo non trovato sul broker"
             else:
@@ -835,7 +845,8 @@ def analyze(messages: list[dict], s: dict, resolve, rates_for, spreads: dict | N
             by_msg[m["id"]] = sig
             rm.note = "segnale"
             waiting = None
-            if r["sl"] is None and s["no_sl_mode"] == "ignore" and not s["reverse"] and not sig.status:
+            if r["sl"] is None and not r.get("sl_pips") and s["no_sl_mode"] == "ignore" and not s["reverse"] \
+                    and not sig.status:
                 waiting = (sig, m["t"], r)
                 rm.note = "segnale senza SL: aspetta i livelli"
             continue
@@ -896,7 +907,7 @@ def analyze(messages: list[dict], s: dict, resolve, rates_for, spreads: dict | N
             continue
         evs = []
         if kind == "breakeven":
-            evs.append(("breakeven", None))
+            evs.append(("breakeven", r.get("be_offset_pips")))
         elif kind == "move_tp" and r.get("new_tp") is not None:
             evs.append(("move_tp", (r["new_tp"], r.get("tp_n"))))
         elif kind == "move_sl" and r.get("new_sl") is not None:
@@ -918,6 +929,8 @@ def analyze(messages: list[dict], s: dict, resolve, rates_for, spreads: dict | N
         elif kind == "partial":
             evs.append(("partial", (r.get("percent") or s["partial_percent"],
                                     bool(r.get("also_breakeven")) and s["follow_breakeven"])))
+            if r.get("also_new_sl") is not None and s.get("follow_move_sl", True):
+                evs.append(("move_sl", r["also_new_sl"]))    # «Close half and move SL to 2350»
         elif kind == "cancel":
             evs.append(("cancel", None))
         elif kind == "tp_hit":

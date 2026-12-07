@@ -256,16 +256,36 @@ class SettingsStore:
         self.path = path
         self._lock = threading.Lock()
         self.data = copy.deepcopy(DEFAULTS)
+        backup = path.with_name(path.stem + ".bak.json")
+        saved = None
         if path.exists():
             try:
                 saved = json.loads(path.read_text(encoding="utf-8"))
-                for k, old_default in OLD_DEFAULTS.items():      # parole chiave di base aggiornate
-                    if saved.get(k) == old_default:
-                        saved[k] = DEFAULTS[k]
-                self.data.update({k: v for k, v in saved.items() if k in DEFAULTS})
+                if not isinstance(saved, dict):
+                    raise ValueError("non è un dizionario")
             except (OSError, ValueError):
-                pass
+                # file rovinato (Mac spento di colpo, disco pieno): NON lo sovrascrivo con le impostazioni di base,
+                # lo metto da parte e riprendo l'ultima copia buona (canali, accesso, parole chiave restano)
+                saved = None
+                try:
+                    path.replace(path.with_name(path.stem + ".rovinato.json"))
+                except OSError:
+                    pass
+                try:
+                    saved = json.loads(backup.read_text(encoding="utf-8"))
+                except (OSError, ValueError):
+                    saved = None
+        if isinstance(saved, dict):
+            for k, old_default in OLD_DEFAULTS.items():      # parole chiave di base aggiornate
+                if saved.get(k) == old_default:
+                    saved[k] = DEFAULTS[k]
+            self.data.update({k: v for k, v in saved.items() if k in DEFAULTS})
         self.save()
+        if isinstance(saved, dict):
+            try:                                            # copia buona di riserva, una volta a ogni avvio
+                backup.write_text(json.dumps(self.data, indent=2, ensure_ascii=False), encoding="utf-8")
+            except OSError:
+                pass
 
     def get(self) -> dict:
         with self._lock:

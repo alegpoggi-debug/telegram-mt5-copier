@@ -22,6 +22,21 @@ log = logging.getLogger("engine")
 # nessun limite di scostamento all'esecuzione: l'ordine non viene mai rifiutato per lo slippage
 # (se succede, arriva solo un avviso in Attività)
 NO_SLIPPAGE_LIMIT = 100000
+# segnale arrivato con più di 15 minuti di ritardo (Mac in stop, connessione caduta): il prezzo è già andato,
+# non si apre più. Messaggio vecchio modificato dal canale dopo 30 minuti: non si esegue come nuovo
+LATE_SIGNAL = 15 * 60
+OLD_EDIT = 30 * 60
+
+
+def _msg_age(m) -> float | None:
+    """Secondi passati da quando il canale ha mandato il messaggio (None se non si sa)."""
+    d = getattr(m, "date", None)
+    if d is None:
+        return None
+    try:
+        return max(0.0, time.time() - d.timestamp())
+    except (AttributeError, OverflowError, OSError, ValueError):
+        return None
 
 class SignalDB:
     """Ricorda da quale messaggio Telegram nasce ogni operazione."""
@@ -32,8 +47,16 @@ class SignalDB:
         if path.exists():
             try:
                 self.data = json.loads(path.read_text(encoding="utf-8"))
+                if not isinstance(self.data, dict) or "signals" not in self.data:
+                    raise ValueError("formato sconosciuto")
             except (OSError, ValueError):
-                pass
+                # file rovinato: lo metto da parte e riparto con numeri nuovi (con «1» i messaggi del canale
+                # finirebbero sulle posizioni ancora aperte dei segnali vecchi, che hanno lo stesso numero TG#)
+                try:
+                    path.replace(path.with_name(path.stem + ".rovinato.json"))
+                except OSError:
+                    pass
+                self.data = {"next_key": int(time.time()) % 10_000_000, "signals": {}}
 
     def save(self):
         tmp = self.path.with_suffix(".tmp")
@@ -116,6 +139,9 @@ class Engine:
         self.journal: collections.deque = collections.deque(maxlen=80)   # ultimi messaggi e cosa ne è stato
         # segnali arrivati senza Stop Loss («GOLD BUY NOW»): aspettano SL e TP nel messaggio dopo del canale
         self.waiting: dict = {}
+        # cosa è stato fatto di ogni messaggio (canale, id) → tipo: se il canale lo modifica dopo, un'istruzione già
+        # eseguita («chiudete metà») non si ripete
+        self.done_msgs: collections.OrderedDict = collections.OrderedDict()
         self._phone = None
         self._handlers_added = False
 
@@ -452,16 +478,46 @@ class Engine:
             self.ui.on_log(f"[{channel}] {'messaggio MODIFICATO' if edited else 'nuovo messaggio'}:\n{text}", "msg")
             r = parse_message(text, s, self.broker_symbols())
             self.ui.on_log(f"Lettura: {describe(r)}", "ai")
-            try:
-                results = await self.process(r, s, cid, channel, m.id, getattr(m, "reply_to_msg_id", None), text, edited)
-            except Exception as e:
-                log.exception("errore elaborazione")
-                results = [f"errore: {e}"]
+            age = _msg_age(m)
+            if age is not None:
+                r["_t"] = time.time() - age            # quando il canale l'ha mandato
+            skip = self._skip_reason(r, cid, m.id, age, edited)
+            if skip:
+                results = [skip]
+            else:
+                try:
+                    results = await self.process(r, s, cid, channel, m.id, getattr(m, "reply_to_msg_id", None), text,
+                                                 edited)
+                except Exception as e:
+                    log.exception("errore elaborazione")
+                    results = [f"errore: {e}"]
+                if r["kind"] not in ("none", "ignore"):
+                    self.done_msgs[(cid, m.id)] = r["kind"]
+                    while len(self.done_msgs) > 2000:
+                        self.done_msgs.popitem(last=False)
             for x in results:
                 self.ui.on_log(f"  → {x}", "trade")
             # diario degli ultimi messaggi (solo lettura: serve all'assistente per rispondere ai «perché?»)
             self.journal.append({"t": time.time(), "channel": channel, "text": text[:600], "kind": r.get("kind"),
                                  "reading": describe(r), "results": list(results), "edited": edited})
+
+    def _skip_reason(self, r, cid, msg_id, age, edited) -> str | None:
+        """Messaggi da non eseguire: segnali arrivati molto in ritardo, istruzioni già eseguite che il canale ha
+        solo corretto, messaggi vecchi modificati dopo tanto tempo."""
+        kind = r["kind"]
+        if kind in ("none", "ignore"):
+            return None
+        if not edited:
+            if age is not None and age > LATE_SIGNAL and kind in ("signal", "add_entry"):
+                return (f"segnale arrivato con {age / 60:.0f} minuti di ritardo (Mac in stop o connessione caduta?): "
+                        "il prezzo nel frattempo è cambiato, non lo apro")
+            return None
+        if kind != "signal" and self.done_msgs.get((cid, msg_id)) == kind:
+            return "messaggio modificato dal canale: l'istruzione era già stata eseguita, non la ripeto"
+        if age is not None and age > OLD_EDIT and not (kind == "signal" and self.db.by_message(cid, msg_id)[0]):
+            return (f"messaggio di {age / 60:.0f} minuti fa modificato dal canale: non lo eseguo come se fosse "
+                    "nuovo")
+        return None
 
     async def process(self, r, s, cid, channel, msg_id, reply_id, text, edited) -> list[str]:
         kind = r["kind"]
@@ -477,7 +533,7 @@ class Engine:
             if dup:
                 return [dup]
             self.waiting.pop(cid, None)              # un segnale nuovo prende il posto di quello in attesa
-            if r["sl"] is None and s["no_sl_mode"] == "ignore" and not s["reverse"]:
+            if r["sl"] is None and not r.get("sl_pips") and s["no_sl_mode"] == "ignore" and not s["reverse"]:
                 # «GOLD BUY NOW»: molti canali mandano SL e TP subito dopo, in un altro messaggio
                 self.waiting[cid] = {"t": time.time(), "r": dict(r), "msg_id": msg_id, "text": text}
                 return [f"segnale senza Stop Loss: aspetto {LEVELS_WAIT // 60} minuti che il canale mandi SL e TP "
@@ -509,7 +565,7 @@ class Engine:
         dup = self._duplicate(fingerprint(r, cid, reply_id), s, edited)
         if dup:
             return [dup]
-        targets = self._targets(cid, reply_id, r.get("symbol"), s)
+        targets = self._targets(cid, reply_id, r.get("symbol"), s, before=r.get("_t"))
         pos = [t for t in targets if t[0] == "pos"]
         ords = [t for t in targets if t[0] == "ord"]
         if kind == "cancel":
@@ -521,7 +577,8 @@ class Engine:
         if kind == "breakeven":
             if not s["follow_breakeven"]:
                 return ["'SL a pareggio' del canale disattivato nelle impostazioni"]
-            return await self.breakeven([p[1]["ticket"] for p in pos])
+            off = int(round(r["be_offset_pips"] * 10)) if r.get("be_offset_pips") else None   # «SL a +20 pips»
+            return await self.breakeven([p[1]["ticket"] for p in pos], offset_points=off)
         if kind in ("move_sl", "move_tp"):
             what = "SL" if kind == "move_sl" else "TP"
             if not s["follow_move_sl" if kind == "move_sl" else "follow_move_tp"]:
@@ -575,6 +632,20 @@ class Engine:
                 await asyncio.sleep(1.2)
                 self.state = self.bridge.read_state() if self.bridge else self.state
                 out += await self.breakeven([p[1]["ticket"] for p in pos])
+            elif r.get("also_new_sl") is not None and s["follow_move_sl"]:
+                # «Close half and move SL to 2350»: anche il nuovo SL sulla parte che resta
+                await asyncio.sleep(1.2)
+                self.state = self.bridge.read_state() if self.bridge else self.state
+                lv, ok = r["also_new_sl"], []
+                for _k, it in pos:
+                    _kind, cur = self._find(it["ticket"])
+                    why = level_problem("move_sl", cur or it, lv)
+                    if why:
+                        out.append(f"#{it['ticket']}: nuovo SL {lv:g} ignorato ({why})")
+                    elif cur:
+                        ok.append(it["ticket"])
+                if ok:
+                    out += await self.modify(ok, sl=lv)
             return out
         if kind == "tp_hit":
             act = s["tp_hit_action"]
@@ -663,14 +734,18 @@ class Engine:
         self._seen[fp] = now
         return None
 
-    def _targets(self, cid, reply_id, symbol, s):
-        """Posizioni/ordini a cui si applica un messaggio di gestione."""
+    def _targets(self, cid, reply_id, symbol, s, before=None):
+        """Posizioni/ordini a cui si applica un messaggio di gestione.
+        before = quando il canale ha mandato il messaggio: un'istruzione arrivata in ritardo non tocca le operazioni
+        aperte DOPO (erano di un segnale più nuovo)."""
         items = [("pos", p) for p in self.my_positions()] + [("ord", o) for o in self.my_orders()]
         keyed = []
         for kind, it in items:
             k = self.db.key_for(it["ticket"], it["comment"])
             sig = self.db.get(k) if k else None
             if sig and sig["chat_id"] == cid:
+                if before and _opened_after(sig, before + 120):
+                    continue
                 keyed.append((kind, it, k, sig))
         if reply_id:
             k, _ = self.db.by_message(cid, reply_id)
@@ -781,7 +856,10 @@ class Engine:
             sl, tps_in = None, []  # con segnali invertiti SL/TP del canale non hanno senso: uso quelli predefiniti
         else:
             tps_in = list(r["tps"])
-        if sl is None:
+        if sl is None and r.get("sl_pips") and not s["reverse"]:
+            # «SL: 30 pips»: distanza dall'entrata (1 pip = 10 punti), calcolata sul prezzo vero dal ponte
+            sl_points = int(round(r["sl_pips"] * 10))
+        elif sl is None:
             if s["no_sl_mode"] == "ignore" and not s["reverse"]:
                 return [], "segnale senza Stop Loss (impostazione: ignora)"
             if s["no_sl_mode"] == "default" or s["reverse"]:
@@ -883,10 +961,14 @@ class Engine:
         err = self._ready(s, opening=True)
         if err:
             return [f"NON eseguito: {err}"]
+        out = []
+        if not s["dry_run"] and orders and orders[0]["otype"] in ("LIMIT", "STOP"):
+            note = await self._pending_passed(orders, s)
+            if note:
+                out.append(note)
         why = await self._entry_gate(r, orders[0], s)
         if why:
-            return [f"NON eseguito: {why}"]
-        out = []
+            return out + [f"NON eseguito: {why}"]
         # prezzo un attimo prima dell'invio: serve solo per avvisare se l'esecuzione è peggiore (non annulla nulla)
         expected = None
         if not s["dry_run"] and orders and orders[0]["otype"] == "MARKET":
@@ -910,6 +992,8 @@ class Engine:
                 t = int(res.get("ticket") or 0)
                 if key:
                     self.db.add_ticket(key, t)
+                    if o["otype"] != "MARKET" and o.get("expiry_min"):
+                        self._remember_expiry(key, t, o["expiry_min"])
                 out.append(f"APERTO {desc} → ticket {t}, lotti {res.get('volume')}, prezzo {res.get('price')}")
                 self._slippage_alert(o, expected, res.get("price"), s)
             else:
@@ -920,6 +1004,29 @@ class Engine:
             except Exception:
                 log.exception("notifica di apertura")
         return out
+
+    async def _pending_passed(self, orders, s) -> str | None:
+        """Ordine pendente il cui prezzo è già stato superato («buy above 2350» col prezzo già a 2352, «buy limit 2340»
+        col prezzo già a 2338): MetaTrader lo rifiuterebbe. Se il prezzo è ancora tra lo SL e il primo TP si entra a
+        mercato (la condizione del canale è già avverata), altrimenti si lascia com'è."""
+        o = orders[0]
+        q = await self._quote(o["symbol"])
+        if not q:
+            return None
+        bid, ask, _pt = q
+        buy = o["side"] == "BUY"
+        px = ask if buy else bid
+        p = o["price"]
+        passed = (px >= p) if (buy and o["otype"] == "STOP") or (not buy and o["otype"] == "LIMIT") else (px <= p)
+        if not passed:
+            return None
+        sl, tp = o.get("sl") or 0, min((x["tp"] for x in orders if x.get("tp")), default=0, key=lambda v: abs(v - px))
+        inside = (not sl or (bid > sl if buy else ask < sl)) and (not tp or (ask < tp if buy else bid > tp))
+        if not inside:
+            return None
+        for x in orders:
+            x.update(otype="MARKET", price=0, expiry_min=0, max_dist=s["max_entry_distance_points"])
+        return f"prezzo {px:g} già oltre {p:g} ({o['otype'].lower()}): entro a mercato"
 
     def _slippage_alert(self, order, expected, filled, s):
         """Avviso (solo notifica) se l'operazione è stata aperta a un prezzo peggiore di quello di un attimo prima."""
@@ -1141,11 +1248,37 @@ class Engine:
             for x in await self.cancel([o["ticket"]]):
                 self.ui.on_log(f"  → {x}", "trade")
 
+    def _remember_expiry(self, key, ticket, minutes):
+        """Scadenza di un ordine pendente, ricordata anche qui: se un «nuovo SL» del canale lo modifica, il ponte
+        2.10 di MetaTrader gli toglie la scadenza (l'ordine resterebbe aperto per sempre)."""
+        sig = self.db.get(key)
+        if sig is None or not ticket:
+            return
+        sig.setdefault("expiry", {})[str(ticket)] = time.time() + float(minutes) * 60
+        self.db.save()
+
+    async def _expire_pending(self):
+        """Ordini pendenti oltre la loro scadenza (con 30 secondi di margine): li cancella."""
+        now = time.time()
+        for o in self.my_orders():
+            k = self.db.key_for(o["ticket"], o["comment"])
+            exp = ((self.db.get(k) or {}).get("expiry") or {}).get(str(o["ticket"])) if k else None
+            if not exp or now < exp + 30 or now - self._last_modify.get(-o["ticket"], 0) < 60:
+                continue
+            self._last_modify[-o["ticket"]] = now          # un tentativo al minuto, non a ogni secondo
+            self.ui.on_log(f"Ordine pendente #{o['ticket']} scaduto: lo cancello", "ok")
+            for x in await self.cancel([o["ticket"]]):
+                self.ui.on_log(f"  → {x}", "trade")
+
     async def _auto_manage(self):
         try:
             await self._cancel_orphan_adds()
         except Exception:
             log.exception("entrate in più")
+        try:
+            await self._expire_pending()
+        except Exception:
+            log.exception("scadenza ordini")
         positions = {p["ticket"]: p for p in self.my_positions()}
         # 1) TP preso su una posizione → pareggio sulle altre dello stesso segnale
         if self._prev_positions:
@@ -1233,6 +1366,13 @@ def level_problem(kind: str, it: dict, level: float) -> str | None:
     if kind == "move_tp" and ((side == "buy" and level <= ref) or (side == "sell" and level >= ref)):
         return f"dalla parte sbagliata del prezzo {ref:g}"
     return None
+
+
+def _opened_after(sig: dict, ts: float) -> bool:
+    try:
+        return dt.datetime.fromisoformat(sig["time"]).timestamp() > ts
+    except (KeyError, TypeError, ValueError):
+        return False
 
 
 def _base(sym: str) -> str:
