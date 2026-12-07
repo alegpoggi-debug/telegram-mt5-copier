@@ -13,6 +13,7 @@ from pathlib import Path
 
 from .bridge import Bridge, BridgeError, find_common_files_dir
 from .config import DATA_DIR
+from . import ai_reader
 from .parser import LEVELS_WAIT, complete_signal, describe, entry_window, find_duplicate, fingerprint, parse_message
 from .settings import SettingsStore, for_channel, split_words
 
@@ -122,6 +123,8 @@ class Engine:
         self.honesty = HonestyWatch(self)   # canali che cancellano/modificano i segnali persi o dicono TP falsi
         from .hunter import Hunter
         self.hunter = Hunter(self)          # cerca canali nuovi, li prova col Radar e propone solo quelli buoni
+        self.ai = ai_reader.AIReader(self)  # Lettore AI: lavora insieme al lettore (solo se c'è una chiave)
+        self._turns: dict = {}              # turno di ogni canale: i suoi messaggi si eseguono nell'ordine di arrivo
         self.db = SignalDB(DATA_DIR / "signals.json")
         self.bridge: Bridge | None = None
         self.tg = None
@@ -148,7 +151,8 @@ class Engine:
     # ================================================================ avvio
     def start(self):
         ready = threading.Event()
-        threading.Thread(target=self._run, args=(ready,), daemon=True).start()
+        self._thread = threading.Thread(target=self._run, args=(ready,), daemon=True)
+        self._thread.start()
         ready.wait(5)
 
     def _run(self, ready):
@@ -468,38 +472,134 @@ class Engine:
         text = (m.message or "").strip()
         if not text:
             return
-        async with self.lock:
+        if not edited:
+            ids = self.recent_ids.setdefault(cid, collections.deque(maxlen=50))
+            if m.id in ids:
+                return
+            ids.append(m.id)
+        # turno del canale: se un messaggio aspetta il Lettore AI, quelli dopo dello STESSO canale lo aspettano
+        # (restano nell'ordine giusto); gli altri canali non aspettano niente
+        prev = self._turns.get(cid)
+        me = (asyncio.Event(), asyncio.Event())          # (è il suo turno di esecuzione, ha finito)
+        self._turns[cid] = me
+        try:
+            if prev is not None:
+                await prev[0].wait()
             s = self.settings_for(cid)
-            channel = self.channels.get(cid, str(cid))
-            if not edited:
-                if m.id in self.recent_ids.setdefault(cid, collections.deque(maxlen=50)):
-                    return
-                self.recent_ids[cid].append(m.id)
-            self.ui.on_log(f"[{channel}] {'messaggio MODIFICATO' if edited else 'nuovo messaggio'}:\n{text}", "msg")
             r = parse_message(text, s, self.broker_symbols())
-            self.ui.on_log(f"Lettura: {describe(r)}", "ai")
-            age = _msg_age(m)
-            if age is not None:
-                r["_t"] = time.time() - age            # quando il canale l'ha mandato
-            skip = self._skip_reason(r, cid, m.id, age, edited)
-            if skip:
-                results = [skip]
-            else:
+            first, note = r, None
+            if self._ai_wanted(r, text, s, cid, m, edited):
+                if prev is not None:
+                    await prev[1].wait()                 # l'AI deve vedere anche ciò che ha fatto il messaggio prima
+                r, note = await self.ai.review(r, text, s, self._ai_context(cid, m, s), self.broker_symbols())
+            async with self.lock:
+                me[0].set()
+                await self._execute(m, cid, edited, text, s, first, r, note)
+        finally:
+            me[0].set()
+            me[1].set()
+            if self._turns.get(cid) is me:
+                del self._turns[cid]
+
+    async def _execute(self, m, cid, edited, text, s, first, r, note):
+        """Esegue il messaggio già letto (dal lettore e, se serve, dal Lettore AI)."""
+        channel = self.channels.get(cid, str(cid))
+        self.ui.on_log(f"[{channel}] {'messaggio MODIFICATO' if edited else 'nuovo messaggio'}:\n{text}", "msg")
+        self.ui.on_log(f"Lettura: {describe(first)}", "ai")
+        if note:
+            self.ui.on_log(f"Lettore AI: {note}", "ai")
+            if r.get("ai") in ("fix", "found", "veto"):
+                self.ui.on_log(f"Lettura finale: {describe(r)}", "ai")
+        age = _msg_age(m)
+        if age is not None:
+            r["_t"] = time.time() - age            # quando il canale l'ha mandato
+        skip = self._skip_reason(r, cid, m.id, age, edited)
+        if skip:
+            results = [skip]
+        else:
+            try:
+                results = await self.process(r, s, cid, channel, m.id, getattr(m, "reply_to_msg_id", None), text,
+                                             edited)
+            except Exception as e:
+                log.exception("errore elaborazione")
+                results = [f"errore: {e}"]
+            if r["kind"] not in ("none", "ignore"):
+                self.done_msgs[(cid, m.id)] = r["kind"]
+                while len(self.done_msgs) > 2000:
+                    self.done_msgs.popitem(last=False)
+        for x in results:
+            self.ui.on_log(f"  → {x}", "trade")
+        # diario degli ultimi messaggi (solo lettura: serve all'assistente per rispondere ai «perché?»)
+        self.journal.append({"t": time.time(), "channel": channel, "text": text[:600], "kind": r.get("kind"),
+                             "reading": describe(r) + (f" · Lettore AI: {note}" if note else ""),
+                             "results": list(results), "edited": edited, "cid": cid, "msg_id": m.id})
+
+    # ---------------------------------------------------------------- Lettore AI
+    def _channel_signals(self, cid) -> dict:
+        """Segnali del canale con posizioni o ordini ancora aperti: numero del segnale → dati per l'AI."""
+        out = {}
+        items = [("pos", p) for p in self.my_positions()] + [("ord", o) for o in self.my_orders()]
+        for kind, it in items:
+            k = self.db.key_for(it["ticket"], it.get("comment", ""))
+            sig = self.db.get(k) if k else None
+            if not sig or sig.get("chat_id") != cid:
+                continue
+            t = out.get(k)
+            if t is None:
                 try:
-                    results = await self.process(r, s, cid, channel, m.id, getattr(m, "reply_to_msg_id", None), text,
-                                                 edited)
-                except Exception as e:
-                    log.exception("errore elaborazione")
-                    results = [f"errore: {e}"]
-                if r["kind"] not in ("none", "ignore"):
-                    self.done_msgs[(cid, m.id)] = r["kind"]
-                    while len(self.done_msgs) > 2000:
-                        self.done_msgs.popitem(last=False)
-            for x in results:
-                self.ui.on_log(f"  → {x}", "trade")
-            # diario degli ultimi messaggi (solo lettura: serve all'assistente per rispondere ai «perché?»)
-            self.journal.append({"t": time.time(), "channel": channel, "text": text[:600], "kind": r.get("kind"),
-                                 "reading": describe(r), "results": list(results), "edited": edited})
+                    opened = dt.datetime.fromisoformat(sig["time"]).strftime("%d/%m %H:%M")
+                except (KeyError, TypeError, ValueError):
+                    opened = "?"
+                t = out[k] = {"id": k, "symbol": sig.get("symbol") or it["symbol"], "side": sig.get("side"),
+                              "entry": sig.get("entry"), "sl": None, "tps": list(sig.get("tps") or []),
+                              "opened": opened, "positions": 0, "pending": 0, "text": sig.get("text", "")}
+            t["positions" if kind == "pos" else "pending"] += 1
+            if t["sl"] is None and it.get("sl"):
+                t["sl"] = it["sl"]                     # SL di adesso (il canale può averlo già spostato)
+            if t["entry"] is None:
+                t["entry"] = it.get("price_open") or it.get("price")
+        return out
+
+    def _ai_wanted(self, r, text, s, cid, m, edited) -> bool:
+        """Serve la seconda lettura dell'AI? Mai senza chiave, mai per i segnali completi (si aprono subito)."""
+        try:
+            if not self.ai.available(s):
+                return False
+            age = _msg_age(m)
+            if age is not None and age > ai_reader.OLD_MESSAGE:
+                return False                           # messaggi recuperati in ritardo: niente richieste
+            if edited and (cid, m.id) in self.done_msgs:
+                return False
+            w = self.waiting.get(cid)
+            waiting = bool(w) and time.time() - w["t"] <= LEVELS_WAIT
+            return ai_reader.worth_asking(r, text, s, bool(self._channel_signals(cid)), waiting)
+        except Exception as e:  # noqa: BLE001 - il Lettore AI non deve mai fermare la copia
+            log.warning("lettore AI: %s", e)
+            return False
+
+    def _ai_context(self, cid, m, s) -> dict:
+        """Quello che serve all'AI per capire il messaggio: operazioni aperte del canale, segnale che aspetta SL e
+        TP, messaggio a cui risponde, ultimi messaggi del canale."""
+        sigs = sorted(self._channel_signals(cid).values(), key=lambda x: -x["id"])[:8]
+        ctx = {"channel": self.channels.get(cid, str(cid)), "trades": sigs,
+               "symbols": {x["symbol"] for x in sigs if x.get("symbol")}}
+        if s.get("default_symbol"):
+            ctx["symbols"].add(s["default_symbol"].strip().upper())
+        w = self.waiting.get(cid)
+        if w and time.time() - w["t"] <= LEVELS_WAIT:
+            ctx["waiting"] = {"text": w["text"], "ago": int(time.time() - w["t"])}
+            if w["r"].get("symbol"):
+                ctx["symbols"].add(w["r"]["symbol"])
+        mine = [j for j in self.journal if j.get("cid") == cid]
+        ctx["recent"] = [(dt.datetime.fromtimestamp(j["t"]).strftime("%H:%M"), j["text"]) for j in mine[-6:]]
+        reply_id = getattr(m, "reply_to_msg_id", None)
+        if reply_id:
+            _k, sig = self.db.by_message(cid, reply_id)
+            if sig:
+                ctx["reply"] = sig.get("text", "")
+            else:
+                ctx["reply"] = next((j["text"] for j in reversed(mine) if j.get("msg_id") == reply_id), None)
+        return ctx
 
     def _skip_reason(self, r, cid, msg_id, age, edited) -> str | None:
         """Messaggi da non eseguire: segnali arrivati molto in ritardo, istruzioni già eseguite che il canale ha
@@ -565,7 +665,7 @@ class Engine:
         dup = self._duplicate(fingerprint(r, cid, reply_id), s, edited)
         if dup:
             return [dup]
-        targets = self._targets(cid, reply_id, r.get("symbol"), s, before=r.get("_t"))
+        targets = self._targets(cid, reply_id, r.get("symbol"), s, before=r.get("_t"), keys=r.get("_ai_keys"))
         pos = [t for t in targets if t[0] == "pos"]
         ords = [t for t in targets if t[0] == "ord"]
         if kind == "cancel":
@@ -734,10 +834,12 @@ class Engine:
         self._seen[fp] = now
         return None
 
-    def _targets(self, cid, reply_id, symbol, s, before=None):
+    def _targets(self, cid, reply_id, symbol, s, before=None, keys=None):
         """Posizioni/ordini a cui si applica un messaggio di gestione.
         before = quando il canale ha mandato il messaggio: un'istruzione arrivata in ritardo non tocca le operazioni
-        aperte DOPO (erano di un segnale più nuovo)."""
+        aperte DOPO (erano di un segnale più nuovo).
+        keys = segnali scelti dal Lettore AI («chiudete il sell», «SL a pareggio sul primo»); ["all"] = il messaggio
+        dice proprio «tutte»."""
         items = [("pos", p) for p in self.my_positions()] + [("ord", o) for o in self.my_orders()]
         keyed = []
         for kind, it in items:
@@ -751,8 +853,14 @@ class Engine:
             k, _ = self.db.by_message(cid, reply_id)
             if k:
                 return [(a, b) for a, b, kk, _ in keyed if kk == k]
+        if keys and keys != ["all"]:
+            chosen = [x for x in keyed if x[2] in keys]
+            if chosen:
+                return [(a, b) for a, b, _, _ in chosen]
         if symbol:
             keyed = [x for x in keyed if _base(x[1]["symbol"]).startswith(_base(symbol)[:6])] or keyed
+        if keys == ["all"]:
+            return [(a, b) for a, b, _, _ in keyed]
         if s["updates_target"] == "last_signal" and keyed:
             last = max(x[2] for x in keyed)
             keyed = [x for x in keyed if x[2] == last]
@@ -1340,6 +1448,7 @@ class Engine:
     def test_message(self, text: str, settings: dict) -> str:
         r = parse_message(text, settings, self.broker_symbols())
         lines = [describe(r)]
+        r = self._test_ai(r, text, settings, lines)
         if r["kind"] == "signal" and r["symbol"]:
             orders, why = self.plan_signal(r, dict(settings, dry_run=True, paused=False))
             if why:
@@ -1347,6 +1456,31 @@ class Engine:
             for o in orders:
                 lines.append("Verrebbe inviato: " + _desc(o))
         return "\n".join(lines)
+
+    def _test_ai(self, r, text, settings, lines):
+        """«Prova un messaggio» con il Lettore AI acceso: cosa ne pensa l'AI (come se ci fossero operazioni aperte)."""
+        if not self.ai.available(settings) or self.loop is None or not self.loop.is_running() or \
+                threading.current_thread() is getattr(self, "_thread", None):
+            return r
+        if not ai_reader.worth_asking(r, text, settings, True, False):
+            lines.append("Lettore AI: non serve per questo messaggio (segnale completo e chiaro: si apre subito, "
+                         "senza aspettare l'AI)" if r["kind"] == "signal" else
+                         "Lettore AI: non serve per questo messaggio (niente di operativo)")
+            return r
+        ctx = {"channel": "prova", "trades": [], "recent": [], "symbols": set()}
+        try:
+            r2, note = self.call(self.ai.review(r, text, settings, ctx, self.broker_symbols()), timeout=20)
+        except Exception as e:  # noqa: BLE001
+            lines.append(f"Lettore AI: non ha risposto ({e}); vale la lettura del programma")
+            return r
+        if not note:
+            lines.append("Lettore AI: non ha risposto (" + (self.ai.pause_why or "nessuna risposta")
+                         + "); vale la lettura del programma")
+            return r
+        lines.append(f"Lettore AI: {note}")
+        if r2.get("ai") in ("fix", "found", "veto"):
+            lines.append(f"Lettura finale: {describe(r2)}")
+        return r2
 
 
 def level_problem(kind: str, it: dict, level: float) -> str | None:

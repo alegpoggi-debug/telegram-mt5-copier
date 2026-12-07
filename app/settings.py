@@ -133,6 +133,11 @@ DEFAULTS = {
     "protect_chatter": True,         # commenti, racconti, domande, risultati e pubblicità non sono mai istruzioni
     "tp_hit_action": "nothing",
     "tp_hit_partial_percent": 50,
+    # Lettore AI: lavora insieme al lettore del programma (solo se c'è una chiave; senza, il programma legge da solo)
+    "ai_enabled": True,
+    "ai_provider": "gemini",          # "gemini" (Google, gratis) oppure "openai" (ChatGPT)
+    "ai_key": "",
+    "ai_model": "",                   # vuoto = sceglie da solo il modello migliore disponibile
     **DEFAULT_KEYWORDS,
 }
 

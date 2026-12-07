@@ -264,9 +264,9 @@ def main():
     d = gui.SettingsDialog(win, eng, "Trading")
     d.show()
     n_top = len([w for w in QApplication.topLevelWidgets() if w.isVisible()])
-    d.nav.setCurrentRow(d.nav.count() - 1)
+    d.nav.setCurrentRow(d.PAGES.index("Radar"))
     QTest.qWait(100)
-    check(d.nav.item(d.nav.count() - 1).text() == "Radar" and d.stack.currentWidget() is d.radar
+    check(d.nav.item(d.PAGES.index("Radar")).text() == "Radar" and d.stack.currentWidget() is d.radar
           and isinstance(d.radar, radar_ui.RadarPanel) and d.radar.isVisible(), "voce Radar: pagina a destra")
     check(len([w for w in QApplication.topLevelWidgets() if w.isVisible()]) == n_top, "nessuna finestra in più")
     scr_w = QApplication.primaryScreen().availableGeometry().width()
@@ -549,6 +549,66 @@ def main():
     check("→" in win.log.toPlainText(), "pulsanti operazioni")
     win.show_update({"version": "9.9", "notes": "Novità di prova"})
     check(win.update_box.isVisible() and "9.9" in win.update_lbl.text(), "avviso aggiornamento")
+
+    # ---------------------------------------------------- Lettore AI (in fondo al menu)
+    class FakeAI:
+        def __init__(self):
+            self.calls, self.bad = [], False
+
+        def __call__(self, url, headers, body, timeout):
+            self.calls.append(url)
+            if self.bad:
+                return 400, {"error": {"code": 400, "message": "API key not valid.", "status": "INVALID_ARGUMENT"}}
+            if url.endswith("/models?pageSize=1000"):
+                return 200, {"models": [{"name": "models/gemini-2.5-flash",
+                                         "supportedGenerationMethods": ["generateContent"]}]}
+            ans = {"is_instruction": True, "type": "breakeven", "reason": "ordine di mettere lo SL all'entrata",
+                   "targets": []}
+            return 200, {"candidates": [{"content": {"parts": [{"text": json.dumps(ans)}]}}]}
+    fake_ai = FakeAI()
+    eng.ai.http = fake_ai
+    d = gui.SettingsDialog(win, eng, "Lettore AI")
+    d.show()
+    QTest.qWait(100)
+    check(d.nav.item(d.nav.count() - 1).text() == "Lettore AI" and d.PAGES[d.stack.currentIndex()] == "Lettore AI",
+          "Lettore AI: ultima voce del menu delle impostazioni")
+    check("nessuna chiave" in d.lbl_ai_state.text() and not d.has_unsaved(), "senza chiave: spento, il programma va da solo")
+    d.cb_ai_prov.setCurrentIndex(1)
+    check("sk-" in d.lbl_ai_steps.text(), "ChatGPT: le istruzioni per la chiave cambiano")
+    d.cb_ai_prov.setCurrentIndex(0)
+    check("AIza" in d.lbl_ai_steps.text(), "Gemini: istruzioni per la chiave gratuita")
+    fake_ai.bad = True
+    d.ed_ai_key.setText("AIzaSBAGLIATA-chiave-di-prova-0000")
+    check(d.has_unsaved(), "chiave incollata e non salvata: lo sa")
+    ANSWER["q"] = QMessageBox.No
+    d.ai_connect()
+    check(not eng.settings["ai_key"], "chiave rifiutata e «non salvare»: non salvata")
+    ANSWER["q"] = QMessageBox.Yes
+    fake_ai.bad = False
+    d.ed_ai_key.setText("AIzaFINTA-chiave-di-prova-123456")
+    d.ai_connect()
+    check(eng.settings["ai_key"] == "AIzaFINTA-chiave-di-prova-123456" and eng.settings["ai_provider"] == "gemini"
+          and MSGS[-1][0] == "info" and "Funziona" in MSGS[-1][1], "«Collega»: prova la chiave e la salva", MSGS[-1:])
+    check("Attivo" in d.lbl_ai_state.text() and not d.has_unsaved(), "stato: attivo", d.lbl_ai_state.text())
+    d.sw_ai.click()
+    check(eng.settings["ai_enabled"] is False and "Spento" in d.lbl_ai_state.text(), "interruttore: spento subito")
+    d.sw_ai.click()
+    check(eng.settings["ai_enabled"] is True, "interruttore: acceso")
+    d.nav.setCurrentRow(d.PAGES.index("Prova un messaggio"))
+    d.test_in.setPlainText("Proteggete il profitto: portate lo stop sul prezzo di ingresso")
+    d.run_test()
+    check("Lettore AI" in d.test_out.text() and "pareggio" in d.test_out.text(),
+          "«Prova un messaggio»: mostra anche cosa capisce l'AI", d.test_out.text())
+    d.nav.setCurrentRow(d.PAGES.index("Lettore AI"))
+    QTest.qWait(50)
+    check("pareggio" in d.lbl_ai_hist.text(), "ultime decisioni dell'AI nella pagina", d.lbl_ai_hist.text())
+    d.resize(940, 660)
+    QTest.qWait(100)
+    d.grab().save(str(TMP / "set_Lettore_AI_attivo.png"))
+    d.ai_disconnect()
+    check(not eng.settings["ai_key"] and "nessuna chiave" in d.lbl_ai_state.text(), "«Scollega la chiave»")
+    d.reject()
+    eng.ai.history.clear()
 
     # screenshot per controllo visivo
     win.update_status(dict(eng.status_snapshot(), positions=fake_pos, today_pl=12.4))

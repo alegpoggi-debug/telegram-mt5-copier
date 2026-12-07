@@ -7,7 +7,7 @@ import threading
 import time
 from pathlib import Path
 
-from PySide6.QtCore import QEvent, QObject, QPoint, QPointF, QRectF, QSize, Qt, QTime, QUrl, Signal
+from PySide6.QtCore import QEvent, QObject, QPoint, QPointF, QRectF, QSize, Qt, QTime, QTimer, QUrl, Signal
 from PySide6.QtGui import QColor, QDesktopServices, QPainter, QPixmap
 from PySide6.QtWidgets import (
     QAbstractButton, QAbstractItemView, QApplication, QComboBox, QDialog, QDoubleSpinBox, QFileDialog, QFrame,
@@ -943,7 +943,7 @@ class ChannelSettingsDialog(QDialog):
 
 
 class SettingsDialog(QDialog):
-    PAGES = ["Telegram", "MetaTrader", "Trading", "Prova un messaggio", "Notifiche", "Radar"]
+    PAGES = ["Telegram", "MetaTrader", "Trading", "Prova un messaggio", "Notifiche", "Radar", "Lettore AI"]
 
     def __init__(self, parent, engine, start_page=None, embedded=False):
         super().__init__(parent)
@@ -974,6 +974,13 @@ class SettingsDialog(QDialog):
         self.radar = RadarPanel(engine)
         QListWidgetItem("Radar", self.nav)
         self.stack.addWidget(self.radar)
+        QListWidgetItem("Lettore AI", self.nav)             # in fondo al menu
+        self.stack.addWidget(self._scroll(self._page_ai()))
+        self._ai_timer = QTimer(self)
+        self._ai_timer.setInterval(3000)
+        self._ai_timer.timeout.connect(lambda: self._ai_refresh() if self.PAGES[self.stack.currentIndex()] ==
+                                       "Lettore AI" else None)
+        self._ai_timer.start()
         self.nav.currentRowChanged.connect(self._go)
         idx = self.PAGES.index(start_page) if start_page in self.PAGES else 0
         self.nav.setCurrentRow(idx)
@@ -1011,6 +1018,8 @@ class SettingsDialog(QDialog):
             return True
         if self.ed_mt5_dir.text().strip() != (self.s.get("mt5_dir") or ""):
             return True
+        if self._ai_key_changed():
+            return True
         api_id, api_hash = self.ed_api_id.text().strip(), self.ed_api_hash.text().strip()
         return bool(api_id) and (api_id, api_hash) != (str(self.s.get("tg_api_id") or ""), self.s.get("tg_api_hash") or "")
 
@@ -1039,6 +1048,8 @@ class SettingsDialog(QDialog):
             self.radar.reload_channels()
             win = self.window()
             _fit_to_screen(win, max(win.width(), 1240), max(win.height(), 820))
+        if self.PAGES[i] == "Lettore AI":
+            self._ai_refresh()
         if self.PAGES[i] == "Telegram" and self.engine.tg_authorized and not self._loaded_chats:
             self._loaded_chats = True
             self.load_channels(quiet=True)
@@ -1906,6 +1917,165 @@ class SettingsDialog(QDialog):
         self.s.update(vals)
         self._notify_refresh()
 
+    # ------------------------------------------------------------ Lettore AI
+    AI_SITES = {"gemini": "https://aistudio.google.com/app/apikey", "openai": "https://platform.openai.com/api-keys"}
+
+    def _page_ai(self):
+        s = self.s
+        w, lay = self._page("Lettore AI", "Un'intelligenza artificiale lavora insieme al lettore del programma: rilegge "
+                                          "le istruzioni dei canali e i messaggi dubbi, capisce se sono istruzioni vere "
+                                          "o solo commenti, cosa fare e su quale operazione. Se non metti nessuna "
+                                          "chiave, o se l'AI smette di rispondere, il programma legge da solo come "
+                                          "sempre, senza fermarsi.")
+        c1, l1 = _card(spacing=10)
+        l1.addWidget(_label("LA TUA CHIAVE", "section"))
+        self.lbl_ai_state = _label("", "h2", wrap=True)
+        l1.addWidget(self.lbl_ai_state)
+        self.cb_ai_prov = QComboBox()
+        self.cb_ai_prov.addItem("Google Gemini — gratis", "gemini")
+        self.cb_ai_prov.addItem("ChatGPT (OpenAI) — a consumo, frazioni di centesimo", "openai")
+        self.cb_ai_prov.setCurrentIndex(1 if s.get("ai_provider") == "openai" else 0)
+        self.cb_ai_prov.currentIndexChanged.connect(lambda _i: self._ai_steps())
+        self._row(l1, "Servizio", "Gemini è gratis (con un limite di richieste al giorno). ChatGPT usa il credito "
+                  "del tuo account OpenAI.", self.cb_ai_prov)
+        self.lbl_ai_steps = _label("", "muted", wrap=True)
+        l1.addWidget(self.lbl_ai_steps)
+        row = QHBoxLayout()
+        self.ed_ai_key = QLineEdit(s.get("ai_key", ""))
+        self.ed_ai_key.setEchoMode(QLineEdit.Password)
+        self.ed_ai_key.setPlaceholderText("Incolla qui la chiave")
+        row.addWidget(self.ed_ai_key, 1)
+        self.btn_ai_show = _btn("Mostra", self._ai_toggle_show, "ghost")
+        row.addWidget(self.btn_ai_show)
+        row.addWidget(_btn("Apri il sito", lambda: QDesktopServices.openUrl(
+            QUrl(self.AI_SITES.get(self.cb_ai_prov.currentData(), self.AI_SITES["gemini"]))), "ghost"))
+        row.addWidget(_btn("Collega", self.ai_connect, "primary"))
+        l1.addLayout(row)
+        lay.addWidget(c1)
+
+        c2, l2 = _card(spacing=12)
+        l2.addWidget(_label("COME LAVORA", "section"))
+        self.sw_ai = Switch(s.get("ai_enabled", True))
+        self.sw_ai.toggled.connect(self._ai_switch)
+        self._row(l2, "Usa il Lettore AI", "Spento, o senza chiave, il programma legge i messaggi da solo.", self.sw_ai)
+        l2.addWidget(_label(
+            "• <b>Istruzioni</b> («mettete a pareggio», «chiudete metà», «spostate lo SL a…», «chiudete il sell»): "
+            "l'AI capisce cosa fare e su quale operazione aperta del canale.<br>"
+            "• <b>Messaggi normali</b> (risultati, commenti, domande, analisi, pubblicità, «non chiudete ancora»): "
+            "l'AI li riconosce e non viene eseguito niente.<br>"
+            "• <b>Segnali completi e chiari</b>: si aprono subito, senza aspettare l'AI (nessun secondo perso).<br>"
+            "• <b>Sicurezza</b>: ogni prezzo usato dall'AI deve essere scritto nel messaggio; i limiti, i filtri e le "
+            "tue impostazioni valgono sempre.<br>"
+            "• <b>Se l'AI non risponde</b> (internet, limite gratuito finito, chiave sbagliata): il programma continua "
+            "da solo e l'AI riprende da sola appena torna disponibile.<br>"
+            "• <b>Privacy</b>: all'AI arriva solo il testo dei messaggi dei canali copiati e i dati delle operazioni di "
+            "quel canale (simbolo, BUY/SELL, prezzi). Niente conto, niente password. La chiave resta su questo Mac.",
+            "muted", wrap=True))
+        btns = QHBoxLayout()
+        btns.addStretch(1)
+        self.btn_ai_off = _btn("Scollega la chiave", self.ai_disconnect, "ghost")
+        btns.addWidget(self.btn_ai_off)
+        l2.addLayout(btns)
+        lay.addWidget(c2)
+
+        c3, l3 = _card(spacing=8)
+        l3.addWidget(_label("ULTIME DECISIONI DELL'AI", "section"))
+        self.lbl_ai_hist = _label("", "muted", wrap=True)
+        self.lbl_ai_hist.setTextInteractionFlags(Qt.TextSelectableByMouse)
+        l3.addWidget(self.lbl_ai_hist)
+        lay.addWidget(c3)
+        lay.addStretch(1)
+        self._ai_steps()
+        self._ai_refresh()
+        return w
+
+    def _ai_steps(self):
+        if self.cb_ai_prov.currentData() == "openai":
+            txt = ("1. Premi «Apri il sito»: si apre la pagina delle chiavi di OpenAI (entra con il tuo account)<br>"
+                   "2. Serve un po' di credito (Settings → Billing): ogni messaggio letto costa una frazione di "
+                   "centesimo. L'abbonamento ChatGPT Plus è separato e non vale per le chiavi<br>"
+                   "3. Premi «Create new secret key», copia la chiave (inizia con «sk-»), incollala qui sotto e premi "
+                   "«Collega»")
+        else:
+            txt = ("1. Premi «Apri il sito»: si apre Google AI Studio (entra con il tuo account Google, è gratis)<br>"
+                   "2. Premi «Create API key» («Crea chiave API») e conferma il progetto proposto<br>"
+                   "3. Copia la chiave (inizia con «AIza»), incollala qui sotto e premi «Collega»<br>"
+                   "Il limite gratuito è di un certo numero di letture al giorno: l'AI legge solo le istruzioni e i "
+                   "messaggi dubbi, e se il limite finisce il programma continua da solo fino al giorno dopo.")
+        self.lbl_ai_steps.setText(txt)
+
+    def _ai_toggle_show(self):
+        hidden = self.ed_ai_key.echoMode() == QLineEdit.Password
+        self.ed_ai_key.setEchoMode(QLineEdit.Normal if hidden else QLineEdit.Password)
+        self.btn_ai_show.setText("Nascondi" if hidden else "Mostra")
+
+    def _ai_key_changed(self) -> bool:
+        key = self.ed_ai_key.text().strip()
+        return bool(key) and (key, self.cb_ai_prov.currentData()) != (self.s.get("ai_key") or "",
+                                                                       self.s.get("ai_provider") or "gemini")
+
+    def _ai_refresh(self):
+        st = self.engine.settings.get()
+        level, text = self.engine.ai.status(st)
+        color = {"ok": GREEN, "warn": AMBER}.get(level, MUTED)
+        self.lbl_ai_state.setText(_pill(color, html.escape(text)))
+        self.btn_ai_off.setVisible(bool(st.get("ai_key")))
+        try:
+            hist = list(self.engine.ai.history)[-8:][::-1]
+        except RuntimeError:                         # il motore l'ha appena aggiornata: riprovo al giro dopo
+            return
+        if not hist:
+            self.lbl_ai_hist.setText("Ancora nessuna. Qui vedi cosa ha deciso l'AI sugli ultimi messaggi "
+                                     "(trovi tutto anche in Attività).")
+            return
+        rows = []
+        for h in hist:
+            when = dt.datetime.fromtimestamp(h["t"]).strftime("%H:%M")
+            txt = " ".join(h["text"].split())
+            txt = txt if len(txt) <= 90 else txt[:89] + "…"
+            rows.append(f"<b>{when}</b> · {html.escape(h.get('channel') or '')} · «{html.escape(txt)}»<br>"
+                        f"&nbsp;&nbsp;→ <b>{html.escape(h.get('reading') or '')}</b> · {html.escape(h['note'])}")
+        self.lbl_ai_hist.setText("<br>".join(rows))
+
+    def _ai_switch(self, on):
+        self.engine.settings.update({"ai_enabled": bool(on)})
+        self.s["ai_enabled"] = bool(on)
+        self._ai_refresh()
+
+    def ai_connect(self):
+        key = self.ed_ai_key.text().strip()
+        prov = self.cb_ai_prov.currentData()
+        if len(key) < 20 or " " in key:
+            QMessageBox.warning(self, "Lettore AI", "Incolla la chiave intera: "
+                                + ("inizia con «sk-»." if prov == "openai" else "inizia con «AIza»."))
+            return
+        try:
+            res = _busy(lambda: self.engine.call(self.engine.ai.test(prov, key), timeout=45))
+        except Exception as e:
+            if QMessageBox.question(self, "Lettore AI", f"Prova non riuscita: {e}\n\nSalvare lo stesso la chiave? "
+                                    "Il programma riproverà da solo; intanto legge i messaggi da solo.") \
+                    != QMessageBox.Yes:
+                return
+            res = None
+        vals = {"ai_key": key, "ai_provider": prov, "ai_enabled": True}
+        self.engine.settings.update(vals)
+        self.s.update(vals)
+        self.sw_ai.blockSignals(True)
+        self.sw_ai.setChecked(True)
+        self.sw_ai.blockSignals(False)
+        self._ai_refresh()
+        if res:
+            QMessageBox.information(self, "Lettore AI", f"{res}\n\nDa adesso l'AI lavora insieme al programma.")
+
+    def ai_disconnect(self):
+        if QMessageBox.question(self, "Lettore AI", "Togliere la chiave? Il programma leggerà i messaggi da solo.") \
+                != QMessageBox.Yes:
+            return
+        self.engine.settings.update({"ai_key": ""})
+        self.s["ai_key"] = ""
+        self.ed_ai_key.clear()
+        self._ai_refresh()
+
     def _page_test(self):
         w, lay = self._page("Prova un messaggio", "Incolla un messaggio del canale: vedi come viene letto e cosa verrebbe "
                                                     "eseguito con le impostazioni attuali. Non viene inviato nulla.")
@@ -1936,7 +2106,7 @@ class SettingsDialog(QDialog):
         if not text:
             return
         try:
-            self.test_out.setText(self.engine.test_message(text, self.current_values()))
+            self.test_out.setText(_busy(lambda: self.engine.test_message(text, self.current_values())))
         except Exception as e:
             self.test_out.setText(f"Errore: {e}")
 
@@ -1949,6 +2119,9 @@ class SettingsDialog(QDialog):
         vals["tg_channels"] = self._checked_channels()
         vals["radar_channels"] = self._radar_list()
         vals["mt5_dir"] = self.ed_mt5_dir.text().strip()
+        if self._ai_key_changed():                   # chiave del Lettore AI incollata ma non ancora collegata
+            vals["ai_key"] = self.ed_ai_key.text().strip()
+            vals["ai_provider"] = self.cb_ai_prov.currentData()
         # limiti collegati, così non bloccano mai le scelte qui sopra
         if (vals["max_lot_per_trade"], vals["max_open_trades"]) != (self.s["max_lot_per_trade"], self.s["max_open_trades"]):
             vals["max_total_lots"] = max(self.s["max_total_lots"],
