@@ -1469,7 +1469,7 @@ class Engine:
             return r
         ctx = {"channel": "prova", "trades": [], "recent": [], "symbols": set()}
         try:
-            r2, note = self.call(self.ai.review(r, text, settings, ctx, self.broker_symbols()), timeout=20)
+            r2, note = self.call(self.ai.review(r, text, settings, ctx, self.broker_symbols()), timeout=40)
         except Exception as e:  # noqa: BLE001
             lines.append(f"Lettore AI: non ha risposto ({e}); vale la lettura del programma")
             return r

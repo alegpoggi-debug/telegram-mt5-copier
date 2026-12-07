@@ -34,8 +34,10 @@ log = logging.getLogger(__name__)
 GEMINI = "https://generativelanguage.googleapis.com/v1beta"
 OPENAI = "https://api.openai.com/v1"
 PROVIDERS = {"gemini": "Google Gemini", "openai": "ChatGPT (OpenAI)"}
-TIMEOUT = 6.0           # secondi per una risposta
-BUDGET = 8.0            # al massimo per un messaggio, anche provando un altro modello
+TIMEOUT = 8.0           # secondi per la risposta di un modello di cui non si sa ancora quanto è veloce
+BUDGET = 14.0           # al massimo per un messaggio, anche provando un altro modello
+MAX_WAIT = 12.0         # anche per un modello lento non si aspetta di più (le operazioni non devono aspettare)
+FAST = 5.0              # modelli che rispondono entro 5 s: nell'ordine migliore; quelli più lenti dopo, i più veloci prima
 FAIL_PAUSE = 300        # dopo 2 errori di rete di fila: 5 minuti di pausa (i messaggi non aspettano)
 OLD_MESSAGE = 30 * 60   # messaggi arrivati molto in ritardo (Mac in stop): non si chiede all'AI
 
@@ -571,6 +573,7 @@ class AIReader:
         self._refused_logged = None
         self.trace: list = []               # motivi dell'ultimo tentativo, modello per modello
         self.last_error = ""
+        self.speed: dict[str, float] = {}   # secondi che ci mette di solito ogni modello a rispondere
 
     # ------------------------------------------------------------ stato
     @staticmethod
@@ -606,6 +609,8 @@ class AIReader:
             return "warn", f"In pausa fino alle {when} ({self.pause_why}): intanto il programma legge da solo"
         extra = f" · {self.calls_today} letture oggi" if self.calls_today else ""
         model = f" ({self.last_model})" if self.last_model else ""
+        if self.last_model in self.speed:
+            model = f" ({self.last_model}, risponde in ~{self.speed[self.last_model]:.1f} s)"
         if self.last_error:
             return "warn", (f"Attivo con {name}{model}, ma l'ultima lettura non è riuscita ({self.last_error[:160]}): "
                             "per quel messaggio ha letto il programma")
@@ -635,6 +640,26 @@ class AIReader:
             self._was_down = False
             self.pause_until, self.pause_why = 0.0, ""
             self._log(f"Lettore AI di nuovo attivo ({model})", "ok")
+
+    def _speed(self, model: str, secs: float):
+        old = self.speed.get(model)
+        self.speed[model] = secs if old is None else old * 0.6 + secs * 0.4
+
+    def _limit(self, model: str) -> float:
+        """Quanto aspettare questo modello: quanto ci mette di solito, con un margine (mai oltre MAX_WAIT)."""
+        sp = self.speed.get(model)
+        if sp is None:
+            return TIMEOUT
+        return min(MAX_WAIT, max(5.0, sp * 1.6 + 2))
+
+    def _order(self, models: list) -> list:
+        """I modelli veloci (o non ancora provati) nell'ordine migliore; quelli lenti dopo, dal più veloce."""
+        def k(item):
+            i, m = item
+            sp = self.speed.get(m)
+            slow = sp is not None and sp > FAST
+            return (slow, sp if slow else 0.0, i)
+        return [m for _i, m in sorted(enumerate(models), key=k)]
 
     def _key_refused(self, prov: str, key: str):
         self.bad_key = (prov, key)
@@ -688,7 +713,8 @@ class AIReader:
                 if "2.5" in model:
                     gen["thinkingConfig"] = {"thinkingBudget": 0}
                 elif not old:
-                    gen["thinkingConfig"] = {"thinkingLevel": "minimal"}
+                    # il minimo possibile; se il modello non lo accetta «low» (senza niente penserebbe a lungo)
+                    gen["thinkingConfig"] = {"thinkingLevel": "low" if "minimal" in drop else "minimal"}
             return {"systemInstruction": {"parts": [{"text": SYSTEM}]},
                     "contents": [{"role": "user", "parts": [{"text": user}]}], "generationConfig": gen}
         body = {"model": model, "messages": [{"role": "system", "content": SYSTEM}, {"role": "user", "content": user}],
@@ -729,7 +755,8 @@ class AIReader:
             param = ((data.get("error") or {}).get("param") or "") if isinstance(data.get("error"), dict) else ""
             drop = self._drop.setdefault(model, set())
             if prov == "gemini" and "thinking" in low and "thinking" not in drop:
-                drop.add("thinking")
+                level = ((body.get("generationConfig") or {}).get("thinkingConfig") or {}).get("thinkingLevel")
+                drop.add("minimal" if level == "minimal" else "thinking")
                 return "retry", ""
             if prov == "openai":
                 for p in ("temperature", "reasoning_effort", "response_format"):
@@ -757,11 +784,13 @@ class AIReader:
             return "next", "richieste gratuite finite per ora"
         return "next", f"errore del servizio ({code})"
 
-    async def ask(self, text: str, ctx: dict, s: dict, timeout: float = TIMEOUT,
-                  budget: float = BUDGET) -> dict | None:
+    async def ask(self, text: str, ctx: dict, s: dict, timeout: float | None = None,
+                  budget: float | None = None) -> dict | None:
         """Chiede all'AI la lettura del messaggio. None = l'AI non c'è o non ha risposto (vale il lettore).
+        Senza timeout ogni modello si aspetta quanto ci mette di solito (con margine) e si usa prima il più veloce.
         In self.trace restano i motivi modello per modello (per capire subito cosa non va)."""
         self.trace = []
+        budget = BUDGET if budget is None else budget
         if not self.available(s):
             return None
         prov, key = self._cfg(s)
@@ -774,17 +803,19 @@ class AIReader:
             return None
         user = build_prompt(text, ctx)
         tried, last = 0, ""
-        models = [m for m in self.models if self.model_pause.get(m, 0) <= time.time()]
+        models = self._order([m for m in self.models if self.model_pause.get(m, 0) <= time.time()])
         if s.get("ai_model") and s["ai_model"] in self.models:
             models = [s["ai_model"]] + [m for m in models if m != s["ai_model"]]
         for model in models:
             retries = 0
-            verdict, out, used = "budget", "tempo finito", 0.0
+            verdict, out, used, t1 = "budget", "tempo finito", 0.0, time.time()
+            lim = self._limit(model) if timeout is None else timeout
             while True:
                 left = budget - (time.time() - start)
                 if left < 1.5:
                     break
-                used = min(timeout, left)
+                used = min(lim, left)
+                t1 = time.time()
                 try:
                     verdict, out = await self._one(prov, key, model, user, used)
                 except NetError as e:
@@ -794,6 +825,8 @@ class AIReader:
                     continue
                 break
             if verdict == "budget":
+                if not self.trace:
+                    self.trace.append((model, "tempo finito per questo messaggio"))
                 break
             tried += 1
             if verdict == "ok":
@@ -803,6 +836,7 @@ class AIReader:
                     self.trace.append((model, last))
                     continue
                 self._count()
+                self._speed(model, time.time() - t1)
                 self._ok(model, int((time.time() - start) * 1000))
                 self.last_error = ""
                 return data
@@ -816,11 +850,14 @@ class AIReader:
                 return None
             if verdict == "net":
                 if "timed out" in out.lower() or "tempo" in out.lower() or "timeout" in out.lower():
-                    if used < timeout - 0.01:
+                    if used < lim - 0.01:
+                        if not self.trace:
+                            self.trace.append((model, f"tempo finito per questo messaggio ({used:.0f} s)"))
                         break                           # finito il tempo per questo messaggio, non è colpa sua
                     # modello troppo lento in questo momento: lo lascio riposare e provo il prossimo
                     self.model_pause[model] = time.time() + 900
-                    last = f"troppo lento (più di {timeout:.0f} s)"
+                    self.speed[model] = max(self.speed.get(model, 0.0), lim)
+                    last = f"troppo lento (più di {lim:.0f} s)"
                     self.trace.append((model, last))
                     self.fails += 1
                     if self.fails >= 3:
@@ -851,6 +888,9 @@ class AIReader:
             log.warning("lettore AI: %s", e)
             a = None
         if a is None:
+            if self.trace:                  # ci ha provato ma non ha risposto: lo si vede in Attività
+                why = "; ".join(f"{m}: {w}" for m, w in self.trace)[:200]
+                return r, f"non ha risposto ({why}): vale la lettura del programma"
             return r, None
         try:
             out, note = merge(r, a, text, s, broker_symbols, ctx)
@@ -894,8 +934,38 @@ class AIReader:
             raise ValueError(f"l'AI non ha risposto. Ecco cosa è successo con ogni modello:\n{why}")
         reading, _bad = to_reading(a, "Ragazzi mettete lo SL a pareggio adesso", s, None, ctx)
         got = describe(reading) if reading else "risposta non usabile"
-        return f"Funziona ✓  Modello {self.last_model}, risposta in {time.time() - t0:.1f} s.\n" \
-               f"Messaggio di prova «Ragazzi mettete lo SL a pareggio adesso» → {got}"
+        first = self.last_model
+        took = self.speed.get(first, time.time() - t0)
+        if took > FAST:
+            # il primo modello è lento: provo gli altri, nel lavoro si userà il più veloce
+            user = build_prompt("Ragazzi mettete lo SL a pareggio adesso 🔒", ctx)
+            for m in [m for m in self.models if m != first and self.model_pause.get(m, 0) <= time.time()][:2]:
+                await self._probe(prov, key, m, user, min(25.0, took))
+        use = next((m for m in self._order(self.models) if m in self.speed and
+                    self.model_pause.get(m, 0) <= time.time()), first)
+        sp = self.speed.get(use, took)
+        msg = f"Funziona ✓  Modello {use}, risponde in {sp:.1f} s."
+        if use != first:
+            msg += f" ({first} ci metteva {took:.1f} s: si usa il più veloce.)"
+            self.last_model = use
+        if sp > MAX_WAIT:
+            msg += (f"\nAdesso Google risponde lentamente: per non far aspettare le operazioni, se l'AI non risponde "
+                    f"entro {MAX_WAIT:.0f} s legge il programma (riprova «Collega» più tardi).")
+        return msg + f"\nMessaggio di prova «Ragazzi mettete lo SL a pareggio adesso» → {got}"
+
+    async def _probe(self, prov: str, key: str, model: str, user: str, timeout: float):
+        """Misura quanto ci mette un modello (alla prova della chiave). Niente se non risponde bene."""
+        for _ in range(3):
+            t1 = time.time()
+            try:
+                verdict, out = await self._one(prov, key, model, user, timeout)
+            except NetError:
+                return
+            if verdict == "retry":
+                continue
+            if verdict == "ok" and _parse_json(out) is not None:
+                self._speed(model, time.time() - t1)
+            return
 
 
 class KeyError_(Exception):

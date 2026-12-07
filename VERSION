@@ -1,4 +1,18 @@
-3.50
+3.51
+Lettore AI: se «Collega» funzionava ma poi l'AI «non rispondeva», ora risponde.
+- Il motivo: alla prova «Collega» l'AI veniva aspettata fino a 25 secondi, nel lavoro normale (e in «Prova un
+  messaggio») solo 6. Se Gemini ci metteva di più, per il programma «non rispondeva».
+- Ora il programma impara quanto ci mette ogni modello a rispondere e lo aspetta il giusto (al massimo 12 secondi
+  per modello, 14 per un messaggio): così non si arrende troppo presto e le operazioni non restano ad aspettare.
+- Usa per primo il modello più veloce: alla prova «Collega», se il primo è lento, prova anche gli altri e ti dice
+  quale userà e in quanti secondi risponde. Lo vedi anche nella pagina del Lettore AI («risponde in ~N s»).
+- Se un modello non accetta il «pensiero» minimo usa quello basso, invece di toglierlo del tutto (senza, i modelli
+  nuovi pensano a lungo e diventano lenti).
+- Se l'AI non risponde a un messaggio, in Attività e in «Prova un messaggio» c'è scritto perché, modello per
+  modello; per quel messaggio vale la lettura del programma, come sempre.
+- I segnali completi e chiari continuano ad aprirsi subito, senza aspettare l'AI.
+
+Nella 3.50 (chiavi Gemini nuove):
 Lettore AI: ora funziona anche con le chiavi Gemini nuove.
 - Da dicembre Google ha tolto i modelli Gemini 2.5 a chi crea una chiave adesso: il programma usava proprio quelli
   per primi, e con una chiave nuova risultava «non risponde». Ora usa per primi i modelli più nuovi (Gemini 3.8

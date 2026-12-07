@@ -176,6 +176,8 @@ class FakeHTTP:
         self.models = ["models/gemini-2.5-flash", "models/gemini-2.5-flash-lite"]
         self.fail = None            # funzione(url, body) → (codice, json) o eccezione, per simulare errori
         self.delay = {}             # testo → secondi di attesa
+        self.model_delay = {}       # pezzo del nome del modello → secondi di attesa
+        self.timeouts = []          # quanto si è aspettato ogni richiesta all'AI
         self.lock = threading.Lock()
 
     def __call__(self, url, headers, body, timeout):
@@ -191,6 +193,10 @@ class FakeHTTP:
             return 200, {"models": [{"name": n, "supportedGenerationMethods": ["generateContent"]} for n in self.models]}
         if url.endswith("/models"):
             return 200, {"data": [{"id": "gpt-4.1-mini"}, {"id": "gpt-4o-mini"}]}
+        self.timeouts.append(timeout)
+        for part, secs in self.model_delay.items():
+            if part in url:
+                time.sleep(secs)
         prompt = (body["contents"][0]["parts"][0]["text"] if "contents" in body else body["messages"][1]["content"])
         msg = prompt.split('NEW MESSAGE:\n"""\n', 1)[1].rsplit('\n"""', 1)[0]
         time.sleep(self.delay.get(msg, 0))
@@ -354,6 +360,63 @@ async def reader_alone():
     res = await ai4.test("gemini", s["ai_key"])
     check("Funziona" in res and "gemini-3.5-flash-lite" in res, "«Collega»: se il primo modello è lento usa il "
           "prossimo", res)
+
+    # --- velocità: ogni modello si aspetta quanto ci mette di solito (con margine); il più veloce per primo
+    ai5 = AIReader(eng)
+    check(ai5._limit("gemini-3.8-flash") == ai_reader.TIMEOUT == 8.0, "modello mai provato: si aspetta fino a 8 s")
+    ai5.speed = {"gemini-3.8-flash": 7.0, "gemini-3.5-flash-lite": 1.5}
+    check(ai5._order(["gemini-3.8-flash", "gemini-3.5-flash-lite", "gemini-2.0-flash"]) ==
+          ["gemini-3.5-flash-lite", "gemini-2.0-flash", "gemini-3.8-flash"], "un modello lento va dopo quelli veloci")
+    check(ai5._limit("gemini-3.8-flash") == ai_reader.MAX_WAIT == 12.0 and ai5._limit("gemini-3.5-flash-lite") == 5.0,
+          "lento: si aspetta al massimo 12 s; veloce: 5 s (se si blocca si passa subito al prossimo)")
+    ai5.speed = {"gemini-3.8-flash": 3.0, "gemini-3.5-flash-lite": 1.0}
+    check(ai5._order(["gemini-3.8-flash", "gemini-3.5-flash-lite"]) == ["gemini-3.8-flash", "gemini-3.5-flash-lite"],
+          "tutti veloci: si usa il migliore")
+    http5 = FakeHTTP()
+    http5.models = ["models/gemini-3.8-flash"]
+    ai5.http = http5
+    ai5.speed = {"gemini-3.8-flash": 6.5}
+    a = await ai5.ask("Move SL to entry", {"trades": []}, s)
+    check(a is not None and abs(http5.timeouts[-1] - 12.0) < 0.2 and ai5.speed["gemini-3.8-flash"] < 6.5,
+          "un modello che ci mette 6,5 s viene aspettato (prima ci si arrendeva dopo 6 s) e la velocità si aggiorna",
+          (http5.timeouts, ai5.speed))
+    check("risponde in ~" in ai5.status(s)[1], "stato: dice in quanto risponde", ai5.status(s))
+
+    def no_minimal(url, body):
+        tc = (body.get("generationConfig") or {}).get("thinkingConfig") if ":generateContent" in url else None
+        if tc and tc.get("thinkingLevel") == "minimal":
+            return 400, {"error": {"code": 400, "message": "Thinking level MINIMAL is not supported for this model."}}
+    http5.fail = no_minimal
+    n = len(http5.asks())
+    a = await ai5.ask("Move SL to entry", {"trades": []}, s)
+    sent = [c[2]["generationConfig"].get("thinkingConfig") for c in http5.asks()[n:]]
+    check(a is not None and sent == [{"thinkingLevel": "minimal"}, {"thinkingLevel": "low"}],
+          "«pensiero» minimo non accettato: usa «low» (senza niente penserebbe a lungo)", sent)
+    http5.fail = lambda url, body: NetError("timed out") if ":generateContent" in url else None
+    r0 = parse_message("Move SL to entry", s)
+    r1, note = await ai5.review(r0, "Move SL to entry", s, {"trades": []})
+    check(r1 is r0 and note and note.startswith("non ha risposto (gemini-3.8-flash: troppo lento") and
+          "vale la lettura del programma" in note, "l'AI non risponde: lo dice (in Attività), vale il programma", note)
+    check(ai5.status(s)[0] == "warn" and "troppo lento" in ai5.status(s)[1], "stato: dice perché non ha risposto")
+    http5.fail = None
+
+    # --- «Collega» con un primo modello lento: prova gli altri e usa il più veloce
+    ai6 = AIReader(eng)
+    http6 = FakeHTTP()
+    http6.models = ["models/gemini-3.8-flash", "models/gemini-3.5-flash-lite"]
+    http6.answers["Ragazzi mettete lo SL a pareggio adesso 🔒"] = A(type="breakeven", reason="ordine ai membri")
+    http6.model_delay = {"gemini-3.8-flash:": 0.4}
+    ai6.http = http6
+    old_fast = ai_reader.FAST
+    ai_reader.FAST = 0.2                    # (nella realtà 5 s: qui si accorcia tutto)
+    try:
+        res = await ai6.test("gemini", s["ai_key"])
+        first = ai6._order(ai6.models)[0]
+    finally:
+        ai_reader.FAST = old_fast
+    check("Modello gemini-3.5-flash-lite" in res and "si usa il più veloce" in res and "pareggio" in res and
+          first == "gemini-3.5-flash-lite" and ai6.last_model == "gemini-3.5-flash-lite",
+          "«Collega»: primo modello lento → misura gli altri e nel lavoro usa il più veloce", res)
 
     # --- prova della chiave dalla pagina
     ai3 = AIReader(eng)
@@ -533,7 +596,21 @@ async def engine():
     check(i_mod < i_open and marks["after"] >= marks["slow"],
           "stesso canale: il messaggio dopo aspetta quello che sta leggendo l'AI (ordine giusto)", order)
 
-    # --- «Prova un messaggio» con il Lettore AI
+    # --- «Prova un messaggio» con il Lettore AI che non risponde: dice perché
+    http.fail = lambda url, body: NetError("timed out") if ":generateContent" in url else None
+    eng.ai.fails, eng.ai.pause_until = 0, 0
+    eng.ai.model_pause.clear()
+    out = await asyncio.to_thread(eng.test_message, "Move SL to entry", eng.settings.get())
+    check("Lettore AI: non ha risposto (gemini-" in out and "troppo lento" in out,
+          "«Prova un messaggio»: se l'AI non risponde dice perché, modello per modello", out)
+    http.fail = None
+    eng.ai.fails, eng.ai.pause_until = 0, 0
+    eng.ai.model_pause.clear()
+    http.answers["Move SL to entry"] = A(type="breakeven", reason="SL all'entrata")
+    out = await asyncio.to_thread(eng.test_message, "Move SL to entry", eng.settings.get())
+    check("Lettore AI: d'accordo" in out, "«Prova un messaggio»: mostra la lettura dell'AI", out)
+
+    # --- «Prova un messaggio» senza chiave
     eng.settings.update({"ai_key": ""})
     check("Lettore AI" not in eng.test_message("Move SL to entry", eng.settings.get()),
           "«Prova un messaggio» senza chiave: come prima")
