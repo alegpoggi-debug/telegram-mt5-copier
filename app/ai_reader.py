@@ -15,6 +15,7 @@ from __future__ import annotations
 import asyncio
 import collections
 import datetime as dt
+import http.client
 import json
 import logging
 import os
@@ -25,6 +26,7 @@ import subprocess
 import sys
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 
 from .parser import _aliases, _sanity, _sw, describe, find_symbol, normalize
@@ -128,7 +130,8 @@ def _esc(v: str) -> str:
 
 def _curl(url, headers, data, timeout):
     """Mac senza certificati per Python: la stessa richiesta con curl di sistema (la chiave passa da stdin)."""
-    cfg = [f'url = "{_esc(url)}"', "silent", "show-error", f"max-time = {int(timeout) + 1}",
+    cfg = [f'url = "{_esc(url)}"', "silent", "show-error", "ipv4", f"connect-timeout = {int(CONNECT_TIMEOUT)}",
+           f"max-time = {int(timeout) + 1}",
            'write-out = "\\n%{http_code}"']
     cfg += [f'header = "{_esc(k)}: {_esc(v)}"' for k, v in headers.items()]
     if data is not None:
@@ -144,13 +147,110 @@ def _curl(url, headers, data, timeout):
     return int(code), _json(body)
 
 
+# ---------------------------------------------------------------- collegamento veloce ai server dell'AI
+# Se a casa la rete «nuova» (IPv6) non funziona bene, Python resta appeso fino alla fine dell'attesa prima di provare
+# quella normale (IPv4): l'AI sembrava «lentissima» (sempre un po' più dell'attesa massima). Qui si prova prima IPv4,
+# ogni indirizzo al massimo pochi secondi, e gli indirizzi si ricordano per qualche minuto.
+CONNECT_TIMEOUT = 4.0
+_DNS: dict = {}
+
+
+def _addresses(host: str, port: int) -> list:
+    now = time.time()
+    hit = _DNS.get((host, port))
+    if hit and hit[0] > now:
+        return hit[1]
+    infos = socket.getaddrinfo(host, port, 0, socket.SOCK_STREAM)
+    infos = sorted(infos, key=lambda i: 0 if i[0] == socket.AF_INET else 1)
+    _DNS[(host, port)] = (now + 600, infos)
+    return infos
+
+
+def _fast_connect(address, timeout=None, source_address=None, *_a, **_k):
+    host, port = address[0], address[1]
+    total = timeout if isinstance(timeout, (int, float)) else None
+    err = None
+    for fam, kind, proto, _cn, sa in _addresses(host, port):
+        sock = None
+        try:
+            sock = socket.socket(fam, kind, proto)
+            sock.settimeout(min(CONNECT_TIMEOUT, total) if total else CONNECT_TIMEOUT)
+            if source_address:
+                sock.bind(source_address)
+            sock.connect(sa)
+            sock.settimeout(total)
+            return sock
+        except OSError as e:
+            err = e
+            if sock is not None:
+                sock.close()
+    _DNS.pop((host, port), None)
+    raise err or OSError(f"nessun indirizzo per {host}")
+
+
+class _HTTPSConn(http.client.HTTPSConnection):
+    def __init__(self, *a, **k):
+        super().__init__(*a, **k)
+        self._create_connection = _fast_connect
+
+
+class _HTTPConn(http.client.HTTPConnection):
+    def __init__(self, *a, **k):
+        super().__init__(*a, **k)
+        self._create_connection = _fast_connect
+
+
+class _HTTPSHandler(urllib.request.HTTPSHandler):
+    def https_open(self, req):
+        return self.do_open(_HTTPSConn, req, context=self._context)
+
+
+class _HTTPHandler(urllib.request.HTTPHandler):
+    def http_open(self, req):
+        return self.do_open(_HTTPConn, req)
+
+
+def net_check(host: str) -> str:
+    """Quanto ci mette il Mac a raggiungere il server dell'AI (indirizzi, IPv4, IPv6): per capire se la lentezza è
+    della rete di casa o del servizio."""
+    out = []
+    t0 = time.perf_counter()
+    try:
+        infos = socket.getaddrinfo(host, 443, 0, socket.SOCK_STREAM)
+    except OSError as e:
+        return f"indirizzo del server non trovato ({e})"
+    out.append(f"indirizzi {time.perf_counter() - t0:.1f} s")
+    for fam, label in ((socket.AF_INET, "IPv4"), (getattr(socket, "AF_INET6", -1), "IPv6")):
+        addrs = [i for i in infos if i[0] == fam]
+        if not addrs:
+            out.append(f"{label} assente")
+            continue
+        t1 = time.perf_counter()
+        sock = None
+        try:
+            sock = socket.socket(fam, socket.SOCK_STREAM)
+            sock.settimeout(CONNECT_TIMEOUT)
+            sock.connect(addrs[0][4])
+            tls = _ssl_ctx().wrap_socket(sock, server_hostname=host)
+            tls.close()
+            sock = None
+            out.append(f"{label} {time.perf_counter() - t1:.1f} s")
+        except OSError as e:
+            out.append(f"{label} non funziona ({type(e).__name__})")
+        finally:
+            if sock is not None:
+                sock.close()
+    return " · ".join(out)
+
+
 def _http(url: str, headers: dict, body, timeout: float):
     """(codice HTTP, risposta JSON). Solleva NetError se il servizio non risponde."""
     data = None if body is None else json.dumps(body).encode("utf-8")
     h = {"Content-Type": "application/json", "User-Agent": "telegram-mt5-copier", **headers}
     req = urllib.request.Request(url, data=data, headers=h, method="GET" if data is None else "POST")
+    opener = urllib.request.build_opener(_HTTPSHandler(context=_ssl_ctx()), _HTTPHandler())
     try:
-        with urllib.request.urlopen(req, timeout=timeout, context=_ssl_ctx()) as r:
+        with opener.open(req, timeout=timeout) as r:
             return r.status, _json(r.read())
     except urllib.error.HTTPError as e:
         return e.code, _json(e.read())
@@ -579,6 +679,7 @@ class AIReader:
         self._slow: set = set()             # modelli a riposo solo perché lenti (nel bot si possono usare)
         self.last_test_speed = 0.0          # secondi della risposta alla prova «Collega»
         self.reader_slow = False            # alla prova «Collega» Google era troppo lento per i messaggi dei canali
+        self.last_net = 0.0                 # secondi dell'ultima richiesta, solo rete e servizio
 
     # ------------------------------------------------------------ stato
     @staticmethod
@@ -749,7 +850,13 @@ class AIReader:
             url, headers = f"{GEMINI}/models/{model}:generateContent", {"x-goog-api-key": key}
         else:
             url, headers = f"{OPENAI}/chat/completions", {"Authorization": f"Bearer {key}"}
-        code, data = await asyncio.to_thread(self.http, url, headers, body, timeout)
+        def call():                 # quanto ci mette davvero la richiesta (senza le attese del programma)
+            t = time.perf_counter()
+            try:
+                return self.http(url, headers, body, timeout)
+            finally:
+                self.last_net = time.perf_counter() - t
+        code, data = await asyncio.to_thread(call)
         if code == 200:
             try:
                 if prov == "gemini":
@@ -933,10 +1040,23 @@ class AIReader:
         self.reader_slow = False
         if self.bad_key == (prov, key):
             self.bad_key = None
+        diag = ""
+        if self.http is _http:      # quanto ci mette il Mac a raggiungere il server (per capire le lentezze)
+            try:
+                host = urllib.parse.urlsplit(GEMINI if prov == "gemini" else OPENAI).hostname or ""
+                diag = "\n• Collegamento dal Mac al server: " + await asyncio.to_thread(net_check, host)
+            except Exception as e:  # noqa: BLE001
+                diag = f"\n• Collegamento dal Mac al server: non misurato ({e})"
         try:
             await self._discover(prov, key)
         except KeyError_ as e:
             raise ValueError(f"la chiave non è valida ({e})") from e
+        try:
+            return await self._test(prov, key, reader, bot) + diag
+        except ValueError as e:
+            raise ValueError(f"{e}{diag}") from e
+
+    async def _test(self, prov: str, key: str, reader: bool, bot: bool) -> str:
         s = {"ai_enabled": True, "ai_bot": True, "ai_provider": prov, "ai_key": key}
         lines = [f"Collegata ✓ con {PROVIDERS[prov]}."]
         why = ""
@@ -959,7 +1079,8 @@ class AIReader:
             raise ValueError("l'AI non ha risposto. Ecco cosa è successo con ogni modello:\n"
                              + (why or f"• {bwhy}"))
         if ans:
-            b_line = f"funziona ✓ (risponde in {took:.0f} s)."
+            b_line = (f"funziona ✓ (risponde in {took:.1f} s; la richiesta a {PROVIDERS[prov]} "
+                      f"{self.last_net:.1f} s).")
             if not bot:
                 b_line += " Per usarla accendi «Usa l'AI nel bot di Telegram» qui sotto."
         else:

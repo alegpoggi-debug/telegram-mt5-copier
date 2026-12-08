@@ -648,8 +648,79 @@ async def engine():
           "«Prova un messaggio» senza chiave: come prima")
 
 
+def network():
+    """Collegamento vero (server locale): prima IPv4, così una rete IPv6 che non funziona non fa aspettare."""
+    import http.server
+    import socket as S
+
+    class H(http.server.BaseHTTPRequestHandler):
+        def _ok(self):
+            n = int(self.headers.get("Content-Length") or 0)
+            body = json.loads(self.rfile.read(n) or b"{}") if n else {}
+            out = json.dumps({"ok": True, "got": body, "key": self.headers.get("x-goog-api-key")}).encode()
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(out)))
+            self.end_headers()
+            self.wfile.write(out)
+        do_GET = do_POST = _ok
+
+        def log_message(self, *a):
+            pass
+    srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), H)
+    port = srv.server_address[1]
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    real = S.getaddrinfo
+    asked = []
+    tried = []
+
+    def fake_gai(host, port_, *a, **k):
+        if host == "ai.prova":
+            asked.append(host)
+            # come un Mac con IPv6 «rotto»: Google dà per primo l'indirizzo IPv6 (qui non risponde nessuno)
+            return [(S.AF_INET6, S.SOCK_STREAM, 6, "", ("::1", port_, 0, 0)),
+                    (S.AF_INET, S.SOCK_STREAM, 6, "", ("127.0.0.1", port_))]
+        return real(host, port_, *a, **k)
+    real_sock = S.socket
+
+    class Spy(real_sock):
+        def connect(self, addr):
+            tried.append(self.family)
+            return super().connect(addr)
+    S.getaddrinfo, ai_reader.socket.socket = fake_gai, Spy
+    saved_proxy = {k: os.environ.pop(k) for k in list(os.environ) if k.lower() in ("http_proxy", "https_proxy",
+                                                                                    "all_proxy", "no_proxy")}
+    try:
+        ai_reader._DNS.clear()
+        t0 = time.time()
+        code, data = ai_reader._http(f"http://ai.prova:{port}/v1/models/x:generateContent", {"x-goog-api-key": "K"},
+                                     {"q": "ciao"}, 10)
+        check(code == 200 and data["got"] == {"q": "ciao"} and data["key"] == "K" and time.time() - t0 < 3
+              and tried[0] == S.AF_INET, "richiesta vera: prima IPv4, subito (niente attesa per IPv6)", (data, tried))
+        code, _d = ai_reader._http(f"http://ai.prova:{port}/v1/models", {}, None, 10)
+        check(code == 200 and asked == ["ai.prova"], "indirizzi ricordati: la seconda richiesta non li richiede",
+              asked)
+        ai_reader._DNS.clear()
+        ai_reader._DNS[("ai.prova", port)] = (time.time() + 600, [
+            (S.AF_INET, S.SOCK_STREAM, 6, "", ("127.0.0.1", 1)),          # indirizzo che non risponde
+            (S.AF_INET, S.SOCK_STREAM, 6, "", ("127.0.0.1", port))])
+        code, _d = ai_reader._http(f"http://ai.prova:{port}/v1/models", {}, None, 10)
+        check(code == 200, "un indirizzo non risponde: passa subito al successivo")
+        import ssl
+        c = ai_reader._HTTPSConn("example.com", 443, timeout=3, context=ssl.create_default_context())
+        check(c._create_connection is ai_reader._fast_connect, "anche le richieste sicure (https) usano IPv4 prima")
+        check("IPv4" in ai_reader.net_check("ai.prova") and "IPv6" in ai_reader.net_check("ai.prova"),
+              "prova del collegamento: dice come va IPv4 e IPv6", ai_reader.net_check("ai.prova"))
+    finally:
+        S.getaddrinfo, ai_reader.socket.socket = real, real_sock
+        os.environ.update(saved_proxy)
+        ai_reader._DNS.clear()
+        srv.shutdown()
+
+
 def main():
     pure()
+    network()
     asyncio.run(reader_alone())
     asyncio.run(engine())
     print(f"TUTTI I {len(PASSED)} TEST DEL LETTORE AI SUPERATI")

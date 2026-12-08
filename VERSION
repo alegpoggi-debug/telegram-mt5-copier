@@ -1,4 +1,14 @@
-3.53
+3.54
+Lettore AI: collegamento a Google più veloce e affidabile.
+- Il motivo più probabile della «lentezza»: quando la rete di casa ha il collegamento IPv6 che non funziona bene,
+  il programma restava fermo a provarlo fino alla fine dell'attesa (25-40 secondi) e solo dopo usava quello normale.
+  Per questo l'AI risultava sempre «troppo lenta», qualunque attesa si mettesse.
+- Ora per l'AI si usa prima il collegamento normale (IPv4), ogni tentativo dura al massimo 4 secondi e l'indirizzo
+  di Google si ricorda per qualche minuto. Il resto del programma non cambia.
+- «Collega» ora mostra anche una riga «Collegamento dal Mac al server» con i tempi (IPv4 e IPv6) e, per il bot,
+  quanto ci ha messo la richiesta a Google: se c'è ancora un problema si vede subito dove.
+
+Nella 3.53 («Collega» anche con Google lento):
 Lettore AI: «Collega» collega la chiave anche quando Google è lento.
 - Prima, se Google rispondeva lentamente, «Collega» diceva che era troppo lenta e la pagina la mostrava «Spenta»,
   anche se nel bot di Telegram avrebbe funzionato.
