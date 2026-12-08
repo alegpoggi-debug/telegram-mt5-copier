@@ -1,4 +1,14 @@
-3.54
+3.55
+«Cerca canali nuovi» e Radar più veloci, con gli stessi risultati.
+- Controllo veloce dei canali trovati: 3 alla volta invece di uno alla volta (ognuno legge solo gli ultimi
+  messaggi del canale, con una piccola pausa per non disturbare Telegram).
+- Radar sui canali migliori: mentre il programma analizza un canale (prezzi, simulazione, «Migliora impostazioni»),
+  scarica già i messaggi di quello dopo. Da Telegram si scarica sempre un canale alla volta, come prima.
+- Prezzi passati da MetaTrader: 4 giorni alla volta invece di uno (MetaTrader li prepara tutti nello stesso giro,
+  la copia dei segnali non rallenta). Vale anche per il Radar normale.
+- Stessi canali, stessi controlli, stessi calcoli: cambia solo l'attesa.
+
+Nella 3.54 (collegamento a Google):
 Lettore AI: collegamento a Google più veloce e affidabile.
 - Il motivo più probabile della «lentezza»: quando la rete di casa ha il collegamento IPv6 che non funziona bene,
   il programma restava fermo a provarlo fino alla fine dell'attesa (25-40 secondi) e solo dopo usava quello normale.

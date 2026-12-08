@@ -216,9 +216,24 @@ async def run():
 
     # ---- giro completo (Radar finto: i canali della ricerca 0 e 2 sono buoni, gli altri no)
     scanned = []
+    with_hist = []
+    active, peak = [0], [0]
+    real_read = R.read_history
 
-    async def fake_scan(engine, cid, name, days, progress=lambda t: None):
+    async def read_spy(engine, cid, days):          # quanti canali si scaricano insieme da Telegram
+        active[0] += 1
+        peak[0] = max(peak[0], active[0])
+        try:
+            await asyncio.sleep(0.05)
+            return await real_read(engine, cid, days)
+        finally:
+            active[0] -= 1
+    R.read_history = read_spy
+
+    async def fake_scan(engine, cid, name, days, progress=lambda t: None, history=None):
         scanned.append(cid)
+        with_hist.append(history is not None)
+        await asyncio.sleep(0.1)                     # analisi: intanto si scarica il canale dopo
         if cid == -203:                              # quasi buono: guadagna ma vince poco
             r = rep_for(cid)
             r.stats.update(winrate=45.0)
@@ -229,6 +244,9 @@ async def run():
     res = await h.run(max_tests=3)
     found = [c["id"] for c, _r in res["found"]]
     check(res["tested"] == 3 and len(scanned) == 3, "Radar solo sui migliori 3", scanned)
+    check(all(with_hist) and peak[0] == 1, "messaggi del canale dopo scaricati mentre analizza questo, uno alla volta",
+          (with_hist, peak))
+    R.read_history = real_read
     check(found and set(found) <= {-101, -200, -202}, "propone solo quelli che avrebbero guadagnato", found)
     check(h.state["seen"]["-103"]["status"] == "rejected", "quelli scartati sono ricordati")
     seen_after = set(h.state["seen"])
@@ -283,7 +301,7 @@ async def run():
     hr.tailor = tailor_r
     scan_before = R.scan
 
-    async def scan_r(engine, cid, name, days, progress=None):
+    async def scan_r(engine, cid, name, days, progress=None, history=None):
         return rep_for(cid, good=cid == -607)          # -607: buono già con le tue impostazioni (l'avevi scartato tu)
     R.scan = scan_r
     cands_r, src_r = await hr.candidates()

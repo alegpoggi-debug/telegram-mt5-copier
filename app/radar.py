@@ -6,6 +6,7 @@ Funziona quindi anche se il computer è rimasto spento: si recupera tutto all'ap
 """
 from __future__ import annotations
 
+import asyncio
 import bisect
 import datetime as dt
 import json
@@ -1208,25 +1209,12 @@ def _edit_utc(m) -> float | None:
         return None
 
 
-async def scan(engine, cid: int, name: str, days: int, progress=lambda text: None) -> Report:
-    """Analizza un canale degli ultimi `days` giorni. Non apre nessuna operazione."""
-    from .chart import fetch
-    s = effective_settings(engine.settings.get(), cid)
-    generated = dt.datetime.now().strftime("%d/%m/%Y %H:%M")
-
-    def fail(msg):
-        return Report(cid, name, days, generated, [], [], {}, [], error=msg)
-
-    if engine.tg is None or not engine.tg_authorized:
-        return fail("Telegram non è collegato: Impostazioni → Telegram → Accedi.")
-    if engine.bridge is None or not engine.mt5_connected():
-        return fail("MetaTrader non è collegato: servono i suoi prezzi storici. Aprilo con TelegramBridge sul grafico.")
-
-    # 1) messaggi del canale (restano su Telegram anche se il computer era spento)
-    progress("Leggo i messaggi del canale…")
+async def read_history(engine, cid: int, days: int) -> tuple[list, list]:
+    """Messaggi del canale degli ultimi `days` giorni: (messaggi con testo dal più vecchio, [(id, ora)] di tutti i
+    messaggi, anche foto e servizio: i buchi sono messaggi cancellati)."""
     since = dt.datetime.now(dt.timezone.utc) - dt.timedelta(days=days)
     raw = []
-    all_ids = []                            # tutti i messaggi (anche foto e servizio): i buchi sono messaggi cancellati
+    all_ids = []
 
     async def read():
         async for m in engine.tg.iter_messages(cid, limit=200000):     # fino a un anno anche per canali molto attivi
@@ -1243,6 +1231,33 @@ async def scan(engine, cid: int, name: str, days: int, progress=lambda text: Non
         all_ids.clear()
         await read()
     raw.reverse()
+    return raw, all_ids
+
+
+PRICE_JOBS = 4      # giorni di prezzi chiesti a MetaTrader insieme (l'EA li sbriga tutti nello stesso giro)
+
+
+async def scan(engine, cid: int, name: str, days: int, progress=lambda text: None, history=None) -> Report:
+    """Analizza un canale degli ultimi `days` giorni. Non apre nessuna operazione. history = messaggi già scaricati
+    con read_history (il cacciatore scarica il canale dopo mentre analizza questo)."""
+    from .chart import fetch
+    s = effective_settings(engine.settings.get(), cid)
+    generated = dt.datetime.now().strftime("%d/%m/%Y %H:%M")
+
+    def fail(msg):
+        return Report(cid, name, days, generated, [], [], {}, [], error=msg)
+
+    if engine.tg is None or not engine.tg_authorized:
+        return fail("Telegram non è collegato: Impostazioni → Telegram → Accedi.")
+    if engine.bridge is None or not engine.mt5_connected():
+        return fail("MetaTrader non è collegato: servono i suoi prezzi storici. Aprilo con TelegramBridge sul grafico.")
+
+    # 1) messaggi del canale (restano su Telegram anche se il computer era spento)
+    progress("Leggo i messaggi del canale…")
+    if history is not None:
+        raw, all_ids = history
+    else:
+        raw, all_ids = await read_history(engine, cid, days)
 
     # 2) simboli usati, spread e dimensione del punto letti da MetaTrader
     symbols = []
@@ -1317,20 +1332,12 @@ async def scan(engine, cid: int, name: str, days: int, progress=lambda text: Non
     total = sum(len(v) for v in need.values())
     bars_by_sym: dict[str, list] = {}
     done_n = 0
-    for sym, day_set in need.items():
-        bars = []
-        for d in sorted(day_set):
-            done_n += 1
-            progress(f"Scarico i prezzi di {sym}: {done_n}/{total} giorni…")
-            if d > today_server:
-                continue
-            path = _cache_path(sym, d)
-            if path.exists() and d < today_server:
-                cached = parse_bars(path.read_text())
-                # con il ponte aggiornato le candele salvate senza spread storico vengono riscaricate
-                if not (precise and cached and len(cached[0]) < 6):
-                    bars += cached
-                    continue
+    jobs = asyncio.Semaphore(PRICE_JOBS)
+
+    async def download(sym, d):
+        """Un giorno di candele da MetaTrader (e salvato sul disco)."""
+        nonlocal precise, done_n
+        async with jobs:
             day_bars = []
             if precise:
                 text, err, _now = await fetch(engine.bridge, {"action": "RATESX", "symbol": sym, "tf": "M1",
@@ -1344,9 +1351,34 @@ async def scan(engine, cid: int, name: str, days: int, progress=lambda text: Non
                 day_bars = parse_bars(text or "")
             weekend = dt.datetime.fromtimestamp(d, dt.timezone.utc).weekday() >= 5
             if d < today_server and (day_bars or weekend):
+                path = _cache_path(sym, d)
                 path.parent.mkdir(parents=True, exist_ok=True)
                 path.write_text("\n".join("|".join(str(v) for v in b) for b in day_bars))
-            bars += day_bars
+            done_n += 1
+            progress(f"Scarico i prezzi di {sym}: {done_n}/{total} giorni…")
+            return day_bars
+
+    for sym, day_set in need.items():
+        bars = []
+        missing = []
+        for d in sorted(day_set):
+            if d > today_server:
+                done_n += 1
+                continue
+            path = _cache_path(sym, d)
+            if path.exists() and d < today_server:
+                cached = parse_bars(path.read_text())
+                # con il ponte aggiornato le candele salvate senza spread storico vengono riscaricate
+                if not (precise and cached and len(cached[0]) < 6):
+                    bars += cached
+                    done_n += 1
+                    continue
+            missing.append(d)
+        if missing:
+            progress(f"Scarico i prezzi di {sym}: {done_n}/{total} giorni…")
+            # i giorni che mancano: alcuni insieme (l'EA risponde a tutti nello stesso giro, la copia non rallenta)
+            for day_bars in await asyncio.gather(*(download(sym, d) for d in missing)):
+                bars += day_bars
         bars.sort(key=lambda b: b[0])
         dedup = []
         for b in bars:

@@ -196,13 +196,20 @@ def texts(since=0, method="sendMessage"):
     return [d["text"] for m, d in SENT[since:] if m == method]
 
 
+def auto(d) -> bool:
+    """Notifica automatica del programma (non una risposta): operazione chiusa o riepilogo della sera (dopo le 22 le
+    prove la vedono arrivare in mezzo)."""
+    t = d.get("text", "")
+    return "<b>Chiusa " in t or "<b>Riepilogo di oggi</b>" in t
+
+
 def reply(text, method="sendMessage"):
     """Scrive al bot e aspetta la risposta. Ritorna (testo, dati)."""
     n = len(SENT)
     write(text)
 
-    def mine(m, d):     # le notifiche automatiche (es. «Chiusa …») possono arrivare in mezzo
-        return m == method and "<b>Chiusa " not in d.get("text", "")
+    def mine(m, d):     # le notifiche automatiche («Chiusa …», il riepilogo della sera) possono arrivare in mezzo
+        return m == method and not auto(d)
     ok = wait_until(lambda: any(mine(m, d) for m, d in SENT[n:]))
     check(ok, f"risposta a «{text}»", [m for m, _ in SENT[n:]])
     m, d = next((m, d) for m, d in SENT[n:] if mine(m, d))
@@ -213,10 +220,9 @@ def replies(text, n_msgs, method="sendMessage"):
     """Scrive al bot e aspetta n risposte (per i messaggi con più domande)."""
     n = len(SENT)
     write(text)
-    ok = wait_until(lambda: len([1 for m, d in SENT[n:] if m == method and "<b>Chiusa " not in d.get("text", "")])
-                    >= n_msgs)
+    ok = wait_until(lambda: len([1 for m, d in SENT[n:] if m == method and not auto(d)]) >= n_msgs)
     check(ok, f"{n_msgs} risposte a «{text}»", [d.get("text", "")[:40] for _m, d in SENT[n:]])
-    return [d.get("text", "") for m, d in SENT[n:] if m == method and "<b>Chiusa " not in d.get("text", "")]
+    return [d.get("text", "") for m, d in SENT[n:] if m == method and not auto(d)]
 
 
 def main():
@@ -436,7 +442,7 @@ def main():
     t, _d = reply("quanto vale il bitcoin?")
     check("non disponibile" in t, "strumento non disponibile: lo dice", t)
     t, _d = reply("il mercato è aperto?")
-    check("mercato" in t, "mercato aperto o chiuso", t)
+    check("mercato" in t or "pausa giornaliera" in t, "mercato aperto o chiuso (o pausa giornaliera dell'oro)", t)
     t, _d = reply("quale canale rende di più?")
     check("Classifica dei canali" in t and t.index("Canale Oro VIP") < t.index("Segnali Pro") and "+29,80 €" in t,
           "classifica dei canali", t)

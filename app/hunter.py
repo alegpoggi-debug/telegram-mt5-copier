@@ -43,6 +43,7 @@ KEYWORDS = ["gold signals", "xauusd signals", "forex signals", "segnali forex", 
 PROMO = re.compile(r"(t\.me/|https?://|\bjoin\b|\bvip\b|\bpromo\b|\bsconto\b|\bdiscount\b|\bpaga\w*\b|\bpayment\b|"
                    r"\bacquista\b|\bbuy now our\b|\bsubscribe\b|\babbonati\b|\babbonamento\b|\bdm me\b|\bcontact\b)",
                    re.I)
+QUICK_JOBS = 3                     # controlli veloci insieme (ognuno legge solo gli ultimi messaggi del canale)
 MENTION = re.compile(r"(?:@|t\.me/)([A-Za-z][A-Za-z0-9_]{4,31})\b")
 
 
@@ -379,15 +380,28 @@ class Hunter:
         if eng.bridge is None or not eng.mt5_connected():
             return {"error": "MetaTrader non è collegato (servono i prezzi passati per il Radar)"}
         self.running = True
+        nxt = None
         try:
             progress("Cerco canali nuovi (simili ai tuoi, nominati dai tuoi, ricerca di Telegram)…")
             cands, sources = await self.candidates()
             order = {"simile": 0, "inoltrato": 1, "nominato": 1, "ricerca": 2}
             cands.sort(key=lambda c: -1 if c.get("retry") else order.get(c["source"].split()[0], 3))
             checked, reasons = [], {}
-            for i, c in enumerate(cands[:max_checks]):
-                progress(f"Controllo veloce {i + 1}/{min(len(cands), max_checks)}: {c['name']}…")
-                score, why = await self.quick_check(c)
+            todo = cands[:max_checks]
+            sem = asyncio.Semaphore(QUICK_JOBS)
+            done = [0]
+
+            async def one(c):
+                # alcuni controlli insieme (ognuno legge solo gli ultimi messaggi), con una piccola pausa: Telegram
+                # non ama le raffiche
+                async with sem:
+                    res = await self.quick_check(c)
+                    await asyncio.sleep(0.3)
+                done[0] += 1
+                progress(f"Controllo veloce {done[0]}/{len(todo)}: {c['name']}…")
+                return res
+            results = await asyncio.gather(*(one(c) for c in todo))
+            for c, (score, why) in zip(todo, results):
                 if score < 0:
                     self.mark(c["id"], "skipped", name=c["name"], why=why, source=c["source"])
                     reasons["non leggibili ora (riprovo tra una settimana)"] = \
@@ -398,16 +412,30 @@ class Hunter:
                     reasons[key] = reasons.get(key, 0) + 1
                 else:
                     checked.append((score, c, why))
-                await asyncio.sleep(0.5)                    # con calma: Telegram non ama le raffiche
             checked.sort(key=lambda x: (not x[1].get("retry"), -x[0]))      # quelli da riprovare per primi
             found, tested, almost = [], [], []
             tailored = 0
             from . import improve
             days = improve.days_for_improve(eng.settings.get())   # 6 mesi: servono anche a «Migliora impostazioni»
-            for score, c, why in checked[:max_tests]:
+            picks = checked[:max_tests]
+
+            def fetch_next(i):
+                # i messaggi del canale dopo si scaricano mentre analizzo questo (sempre uno alla volta da Telegram)
+                if i >= len(picks):
+                    return None
+                return asyncio.ensure_future(R.read_history(eng, picks[i][1]["id"], days))
+            nxt = fetch_next(0)
+            for i, (score, c, why) in enumerate(picks):
                 progress(f"Radar su «{c['name']}» ({len(tested) + 1}/{min(len(checked), max_tests)})…")
+                hist = None
+                if nxt is not None:
+                    try:
+                        hist = await nxt
+                    except Exception as e:      # noqa: BLE001 - lo riprova il Radar e, se serve, lo dice
+                        log.info("cacciatore, messaggi di %s: %s", c["name"], e)
+                nxt = fetch_next(i + 1)
                 try:
-                    rep = await R.scan(eng, c["id"], c["name"], days)
+                    rep = await R.scan(eng, c["id"], c["name"], days, history=hist)
                 except Exception as e:      # noqa: BLE001
                     log.warning("cacciatore, radar %s: %s", c["name"], e)
                     continue
@@ -460,6 +488,11 @@ class Hunter:
                     "tested": len(tested), "found": found, "almost": almost, "reasons": reasons, "tailored": tailored,
                     "waiting": max(0, len(checked) - max_tests) + max(0, len(cands) - max_checks)}
         finally:
+            if nxt is not None:                 # scaricamento avviato e non più servito
+                if not nxt.done():
+                    nxt.cancel()
+                elif not nxt.cancelled():
+                    nxt.exception()
             self.running = False
 
     # ---------------------------------------------------------------- dopo il «sì»
