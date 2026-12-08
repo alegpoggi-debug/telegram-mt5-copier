@@ -591,7 +591,9 @@ def main():
           and MSGS[-1][0] == "info" and "Funziona" in MSGS[-1][1], "«Collega»: prova la chiave e la salva", MSGS[-1:])
     check("Attivo" in d.lbl_ai_state.text() and not d.has_unsaved(), "stato: attivo", d.lbl_ai_state.text())
     d.sw_ai.click()
-    check(eng.settings["ai_enabled"] is False and "Spento" in d.lbl_ai_state.text(), "interruttore: spento subito")
+    check(eng.settings["ai_enabled"] is False and "Collegata" in d.lbl_ai_state.text()
+          and "bot di Telegram" in d.lbl_ai_state.text(),
+          "interruttore: lettura dei canali spenta subito (la chiave resta collegata per il bot)", d.lbl_ai_state.text())
     d.sw_ai.click()
     check(eng.settings["ai_enabled"] is True, "interruttore: acceso")
     check(d.sw_ai_bot.isChecked() and "AI nel bot" in d.lbl_ai_bot.text(), "AI nel bot: interruttore e stato",
@@ -606,7 +608,8 @@ def main():
     d.ai_connect()
     AIR.FAST = saved_fast
     check(eng.settings["ai_enabled"] is False and not d.sw_ai.isChecked() and eng.settings["ai_bot"] is True
-          and "troppo lento" in MSGS[-1][1] and "bot di Telegram" in MSGS[-1][1],
+          and "troppo lento" in MSGS[-1][1] and "Bot di Telegram: funziona" in MSGS[-1][1]
+          and "Collegata" in d.lbl_ai_state.text(),
           "«Collega» con Google lento: lettura dei canali spenta, bot di Telegram sì", MSGS[-1:])
     d.ai_connect()
     check(eng.settings["ai_enabled"] is False and "troppo lento" not in MSGS[-1][1],

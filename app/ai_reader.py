@@ -578,6 +578,7 @@ class AIReader:
         self.speed: dict[str, float] = {}   # secondi che ci mette di solito ogni modello a rispondere
         self._slow: set = set()             # modelli a riposo solo perché lenti (nel bot si possono usare)
         self.last_test_speed = 0.0          # secondi della risposta alla prova «Collega»
+        self.reader_slow = False            # alla prova «Collega» Google era troppo lento per i messaggi dei canali
 
     # ------------------------------------------------------------ stato
     @staticmethod
@@ -608,10 +609,13 @@ class AIReader:
         name = PROVIDERS[prov]
         if not key:
             return "off", "Spento: nessuna chiave — il programma legge i messaggi da solo, come sempre"
-        if not s.get("ai_enabled", True):
-            return "off", "Spento da te — il programma legge i messaggi da solo"
         if self.bad_key == (prov, key):
             return "warn", f"La chiave di {name} è stata rifiutata: il programma legge da solo. Controlla la chiave."
+        if not s.get("ai_enabled", True):
+            if s.get("ai_bot", True):
+                return "ok", (f"Collegata ✓ con {name}: risponde nel bot di Telegram. Sui messaggi dei canali è "
+                              "spenta: li legge il programma da solo, subito")
+            return "off", "Spento da te — il programma legge i messaggi da solo"
         if time.time() < self.pause_until:
             when = dt.datetime.fromtimestamp(self.pause_until).strftime("%H:%M")
             if self.pause_until - time.time() > 20 * 3600:
@@ -917,20 +921,60 @@ class AIReader:
                                  "note": note, "reading": describe(out)})
         return out, note
 
-    async def test(self, provider: str, key: str) -> str:
-        """Prova della chiave dalla pagina delle impostazioni: cerca i modelli e fa leggere un messaggio di esempio."""
+    async def test(self, provider: str, key: str, reader: bool = True, bot: bool = True) -> str:
+        """Prova della chiave dalla pagina delle impostazioni: cerca i modelli, fa leggere un messaggio di esempio
+        (se la lettura dei canali è accesa) e fa rispondere il bot di Telegram. Se Google è lento la chiave si
+        collega lo stesso: nel bot si può aspettare; self.reader_slow dice se per i canali è troppo lento."""
         prov = provider if provider in PROVIDERS else "gemini"
         key = (key or "").strip()
         if not key:
             raise ValueError("incolla prima la chiave")
         self._models_for = None
+        self.reader_slow = False
         if self.bad_key == (prov, key):
             self.bad_key = None
         try:
             await self._discover(prov, key)
         except KeyError_ as e:
             raise ValueError(f"la chiave non è valida ({e})") from e
-        s = {"ai_enabled": True, "ai_provider": prov, "ai_key": key}
+        s = {"ai_enabled": True, "ai_bot": True, "ai_provider": prov, "ai_key": key}
+        lines = [f"Collegata ✓ con {PROVIDERS[prov]}."]
+        why = ""
+        if reader:
+            r_line, why = await self._test_reader(prov, key, s)
+            if self.bad_key == (prov, key):
+                raise ValueError("la chiave è stata rifiutata: controlla di averla copiata tutta")
+        else:
+            r_line = "spenta (interruttore qui sotto): i messaggi dei canali li legge il programma da solo."
+        # il bot di Telegram: qui qualche secondo di attesa non è un problema
+        t0 = time.time()
+        ans, bwhy = await self.chat("Prova di collegamento. Rispondi solo: OK", [("user", "prova")], s,
+                                    timeout=BOT_TIMEOUT, budget=50)
+        took = time.time() - t0
+        if self.bad_key == (prov, key):
+            raise ValueError("la chiave è stata rifiutata: controlla di averla copiata tutta")
+        slow_now = any(w in f"{why} {bwhy}".lower() for w in ("lento", "tempo", "timed out", "timeout"))
+        if ans is None and (r_line is None or not reader) and not slow_now:
+            # non risponde nessun modello e non per lentezza (ritirati, richieste finite…): lo dico
+            raise ValueError("l'AI non ha risposto. Ecco cosa è successo con ogni modello:\n"
+                             + (why or f"• {bwhy}"))
+        if ans:
+            b_line = f"funziona ✓ (risponde in {took:.0f} s)."
+            if not bot:
+                b_line += " Per usarla accendi «Usa l'AI nel bot di Telegram» qui sotto."
+        else:
+            b_line = (f"adesso Google non risponde ({bwhy}). Il bot la usa appena Google torna a rispondere; "
+                      "intanto risponde da solo, come sempre.")
+        if reader and r_line is None:
+            self.reader_slow = True
+            r_line = ("adesso Google è troppo lento (" + "; ".join(w.lstrip("• ") for w in why.split("\n"))[:160]
+                      + "): lì la spengo, così le istruzioni dei canali le legge subito il programma da solo. "
+                      "Puoi riprovare «Collega» più tardi.")
+        return "\n".join(lines + ["• Bot di Telegram: " + b_line, "• Messaggi dei canali: " + r_line])
+
+    async def _test_reader(self, prov: str, key: str, s: dict) -> tuple[str | None, str]:
+        """Prova della lettura dei messaggi dei canali (deve essere veloce). (riga per il messaggio, motivi) oppure
+        (None, motivi) se non ha risposto."""
         ctx = {"channel": "prova", "trades": [{"id": 1, "symbol": "XAUUSD", "side": "buy", "entry": 2345.0,
                                                "sl": 2338.0, "tps": [2350.0, 2355.0], "opened": "10:02",
                                                "positions": 2, "pending": 0, "text": "GOLD BUY NOW 2345 SL 2338"}],
@@ -939,14 +983,12 @@ class AIReader:
         self.pause_until, self.pause_why, self.fails = 0.0, "", 0
         t0 = time.time()
         # alla prova si aspetta di più (la prima risposta può essere lenta) e si provano tutti i modelli
-        a = await self.ask("Ragazzi mettete lo SL a pareggio adesso 🔒", ctx, s, timeout=25, budget=70)
+        a = await self.ask("Ragazzi mettete lo SL a pareggio adesso 🔒", ctx, s, timeout=25, budget=45)
         if a is None:
             why = "\n".join(f"• {m}: {w}" for m, w in self.trace) or f"• {self.pause_why or 'nessuna risposta'}"
             self.pause_until, self.pause_why, self._was_down = saved
             self.fails = 0
-            if self.bad_key == (prov, key):
-                raise ValueError("la chiave è stata rifiutata: controlla di averla copiata tutta")
-            raise ValueError(f"l'AI non ha risposto. Ecco cosa è successo con ogni modello:\n{why}")
+            return None, why
         reading, _bad = to_reading(a, "Ragazzi mettete lo SL a pareggio adesso", s, None, ctx)
         got = describe(reading) if reading else "risposta non usabile"
         first = self.last_model
@@ -960,14 +1002,17 @@ class AIReader:
                     self.model_pause.get(m, 0) <= time.time()), first)
         sp = self.speed.get(use, took)
         self.last_test_speed = sp
+        if use != first:
+            self.last_model = use
+        if sp > FAST:
+            self.reader_slow = True
+            return (f"Google adesso ci mette {sp:.0f} s: troppo lento per i messaggi dei canali (le istruzioni non "
+                    "devono aspettare), quindi lì la spengo e li legge subito il programma da solo. Puoi riprovare "
+                    "«Collega» più tardi."), ""
         msg = f"Funziona ✓  Modello {use}, risponde in {sp:.1f} s."
         if use != first:
             msg += f" ({first} ci metteva {took:.1f} s: si usa il più veloce.)"
-            self.last_model = use
-        if sp > MAX_WAIT:
-            msg += (f"\nAdesso Google risponde lentamente: per non far aspettare le operazioni, se l'AI non risponde "
-                    f"entro {MAX_WAIT:.0f} s legge il programma (riprova «Collega» più tardi).")
-        return msg + f"\nMessaggio di prova «Ragazzi mettete lo SL a pareggio adesso» → {got}"
+        return msg + f" Messaggio di prova «Ragazzi mettete lo SL a pareggio adesso» → {got}", ""
 
     # ------------------------------------------------------------ il bot di Telegram
     def _chat_body(self, prov: str, model: str, system: str, turns: list) -> dict:
@@ -1008,7 +1053,7 @@ class AIReader:
             self._key_refused(prov, key)
             return None, "la chiave è stata rifiutata"
         now = time.time()
-        models = [m for m in self.models if self.model_pause.get(m, 0) <= now or m in self._slow]
+        models = self._order([m for m in self.models if self.model_pause.get(m, 0) <= now or m in self._slow])
         if s.get("ai_model") and s["ai_model"] in models:
             models = [s["ai_model"]] + [m for m in models if m != s["ai_model"]]
         why = []

@@ -1,4 +1,17 @@
-3.52
+3.53
+Lettore AI: «Collega» collega la chiave anche quando Google è lento.
+- Prima, se Google rispondeva lentamente, «Collega» diceva che era troppo lenta e la pagina la mostrava «Spenta»,
+  anche se nel bot di Telegram avrebbe funzionato.
+- Ora «Collega» prova la chiave e la collega sempre (se la chiave è giusta). Poi ti dice cosa succede in ciascun
+  posto:
+  • Bot di Telegram: funziona (e in quanti secondi risponde). Qui può aspettare fino a 40 secondi a domanda.
+  • Messaggi dei canali: se Google è lento lì resta spenta, così le istruzioni dei canali le legge subito il
+    programma da solo. Se l'interruttore dei canali è già spento, «Collega» prova solo il bot ed è più veloce.
+- La pagina mostra «Collegata ✓ … risponde nel bot di Telegram» quando la lettura dei canali è spenta e il bot è
+  acceso (non più «Spento»).
+- Nel bot l'AI usa per primo il modello di Google che risponde più in fretta.
+
+Nella 3.52 (AI nel bot di Telegram):
 Novità — l'AI nel bot di Telegram: risponde alle tue domande con tutti i dati del programma.
 - Si usa la stessa chiave del Lettore AI (Impostazioni → Lettore AI → «Collega»). Nella stessa pagina ci sono due
   interruttori separati: «Usa il Lettore AI sui messaggi dei canali» e «Usa l'AI nel bot di Telegram». Puoi tenere

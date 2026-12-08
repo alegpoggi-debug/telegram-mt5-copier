@@ -198,6 +198,11 @@ class FakeHTTP:
             if part in url:
                 time.sleep(secs)
         prompt = (body["contents"][0]["parts"][0]["text"] if "contents" in body else body["messages"][1]["content"])
+        if 'NEW MESSAGE:\n"""\n' not in prompt:        # il bot di Telegram (domanda libera)
+            self.chats = getattr(self, "chats", 0) + 1
+            if "contents" in body:
+                return 200, {"candidates": [{"content": {"parts": [{"text": "OK"}]}}]}
+            return 200, {"choices": [{"message": {"content": "OK"}}]}
         msg = prompt.split('NEW MESSAGE:\n"""\n', 1)[1].rsplit('\n"""', 1)[0]
         time.sleep(self.delay.get(msg, 0))
         ans = self.answers.get(msg, A(is_instruction=False, type="none", reason="nessuna istruzione"))
@@ -433,6 +438,33 @@ async def reader_alone():
     except ValueError as e:
         ok = "chiave" in str(e)
     check(ok, "«Collega» con una chiave sbagliata: lo dice")
+
+    # --- «Collega» con Google lento: la chiave si collega lo stesso (per il bot), i canali restano al programma
+    ai7 = AIReader(eng)
+    http7 = FakeHTTP()
+    http7.models = ["models/gemini-3.8-flash", "models/gemini-3.5-flash-lite"]
+    http7.fail = lambda url, body: (NetError("timed out") if ":generateContent" in url and
+                                    "NEW MESSAGE" in json.dumps(body) else None)
+    ai7.http = http7
+    res = await ai7.test("gemini", s["ai_key"])
+    check("Collegata ✓" in res and "Bot di Telegram: funziona ✓" in res and "troppo lento" in res
+          and ai7.reader_slow, "«Collega» con Google lento: collegata per il bot, i canali li legge il programma", res)
+    http7.fail = None
+    n = len(http7.asks())
+    res = await ai7.test("gemini", s["ai_key"], reader=False)
+    sent = [json.dumps(c[2]) for c in http7.asks()[n:]]
+    check("Collegata ✓" in res and not ai7.reader_slow and len(sent) == 1 and "NEW MESSAGE" not in sent[0]
+          and "spenta" in res, "lettura dei canali spenta: «Collega» prova solo il bot (subito)", (res, sent))
+    http7.fail = lambda url, body: NetError("timed out") if ":generateContent" in url else None
+    res = await ai7.test("gemini", s["ai_key"])
+    check("Collegata ✓" in res and "non risponde" in res and ai7.reader_slow,
+          "Google non risponde proprio (lento): la chiave è giusta e si collega, il bot risponde da solo", res)
+    http7.fail = None
+    st = dict(s, ai_enabled=False, ai_bot=True)
+    check(ai7.status(st)[0] == "ok" and "bot di Telegram" in ai7.status(st)[1],
+          "lettura dei canali spenta ma bot acceso: «Collegata», non «Spento»", ai7.status(st))
+    st = dict(s, ai_enabled=False, ai_bot=False)
+    check(ai7.status(st)[0] == "off", "tutto spento: «Spento»", ai7.status(st))
 
 
 # =============================================================================== nel programma vero

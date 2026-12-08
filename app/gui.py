@@ -16,7 +16,7 @@ from PySide6.QtWidgets import (
     QTableWidgetItem, QTextEdit, QTimeEdit, QVBoxLayout, QWidget,
 )
 
-from . import ai_reader, updater
+from . import updater
 from .bridge import find_common_files_dir
 from .mt5_install import install_ea
 from .settings import CHANNEL_KEYS
@@ -2085,7 +2085,9 @@ class SettingsDialog(QDialog):
                                 + ("inizia con «sk-»." if prov == "openai" else "inizia con «AIza»."))
             return
         try:
-            res = _busy(lambda: self.engine.call(self.engine.ai.test(prov, key), timeout=100))
+            res = _busy(lambda: self.engine.call(self.engine.ai.test(
+                prov, key, reader=bool(self.s.get("ai_enabled", True)), bot=bool(self.s.get("ai_bot", True))),
+                timeout=150))
         except Exception as e:
             if QMessageBox.question(self, "Lettore AI", f"Prova non riuscita: {e}\n\nSalvare lo stesso la chiave? "
                                     "Il programma riproverà da solo; intanto legge i messaggi da solo.") \
@@ -2095,8 +2097,7 @@ class SettingsDialog(QDialog):
         vals = {"ai_key": key, "ai_provider": prov}
         # gli interruttori restano come li hai messi; se Google adesso è lento, la lettura dei canali si spegne
         # (le istruzioni non devono aspettare), il bot di Telegram invece può usarla lo stesso
-        slow = bool(res) and self.engine.ai.last_test_speed > ai_reader.FAST and self.s.get("ai_enabled", True)
-        if slow:
+        if res and self.engine.ai.reader_slow and self.s.get("ai_enabled", True):
             vals["ai_enabled"] = False
         self.engine.settings.update(vals)
         self.s.update(vals)
@@ -2105,17 +2106,7 @@ class SettingsDialog(QDialog):
         self.sw_ai.blockSignals(False)
         self._ai_refresh()
         if res:
-            where = []
-            if self.s.get("ai_enabled", True):
-                where.append("legge le istruzioni dei canali insieme al programma")
-            if self.s.get("ai_bot", True):
-                where.append("risponde alle tue domande nel bot di Telegram")
-            extra = (f"\n\nGoogle adesso risponde in {self.engine.ai.last_test_speed:.0f} s: troppo lento per i "
-                     "messaggi dei canali (le istruzioni non devono aspettare), quindi lì l'ho spento. Nel bot di "
-                     "Telegram invece la uso: lì qualche secondo non è un problema.") if slow else ""
-            QMessageBox.information(self, "Lettore AI", f"{res}{extra}\n\nDa adesso l'AI "
-                                    + (" e ".join(where) if where else "è collegata ma spenta (accendila qui sotto)")
-                                    + ".")
+            QMessageBox.information(self, "Lettore AI", res)
 
     def ai_disconnect(self):
         if QMessageBox.question(self, "Lettore AI", "Togliere la chiave? Il programma leggerà i messaggi da solo.") \
