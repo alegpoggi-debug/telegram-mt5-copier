@@ -917,6 +917,90 @@ def main():
     press("q:ok:-1")
     check(wait_until(lambda: any("continuo a copiare" in x for x in texts(n))), "pulsante: continua", texts(n))
 
+    # ------------------------------------------------ AI nel bot (Gemini finto: nessuna richiesta vera)
+    from app.ai_reader import NetError
+    asked = []
+
+    class FakeGemini:
+        def __init__(self):
+            self.fail = None
+
+        def __call__(self, url, headers, body, timeout):
+            if url.endswith("/models?pageSize=1000"):
+                return 200, {"models": [{"name": "models/gemini-3.5-flash-lite",
+                                         "supportedGenerationMethods": ["generateContent"]}]}
+            asked.append((url, body, timeout))
+            if self.fail:
+                return self.fail(url, body) if not isinstance(self.fail, Exception) else (_ for _ in ()).throw(
+                    self.fail)
+            q = body["contents"][-1]["parts"][0]["text"]
+            sysmsg = body["systemInstruction"]["parts"][0]["text"]
+            ans = (f"## Ecco\n**Risposta** a «{q}» <script> & co: dati "
+                   f"{'OK' if 'RISULTATI VERI' in sysmsg and 'IMPOSTAZIONI GENERALI' in sysmsg else 'NO'}\n- punto uno")
+            return 200, {"candidates": [{"content": {"parts": [{"text": ans}]}}]}
+    fg = FakeGemini()
+    eng.ai.http = fg
+    t, _d = reply("mi posso fidare di questo canale?")
+    check(not t.startswith("🧠") and not asked, "AI nel bot senza chiave: risponde come sempre, nessuna richiesta", t)
+    eng.settings.update({"ai_key": "AIzaFINTA-chiave-di-prova-123456", "ai_provider": "gemini", "ai_enabled": False})
+    t, _d = reply("mi posso fidare di questo canale?")
+    check(t.startswith("🧠") and "<b>Risposta</b>" in t and "&lt;script&gt; &amp; co" in t and "• punto uno" in t
+          and "<b>Ecco</b>" in t and "dati OK" in t,
+          "domanda libera: risponde l'AI (testo protetto, grassetto, elenchi, con i dati del programma)", t)
+    url, body, tmo = asked[-1]
+    sysmsg = body["systemInstruction"]["parts"][0]["text"]
+    check(f"OPERAZIONI APERTE ({len(ea.positions)})" in sysmsg and "#5002 SELL XAUUSD" in sysmsg and "Ultime operazioni chiuse" in sysmsg and
+          "Demo-Server" not in sysmsg and "Mario Rossi" not in sysmsg and "IC Markets" not in sysmsg and
+          "COSA SA FARE IL BOT" in sysmsg and "chiudi tutto" in sysmsg,
+          "l'AI riceve tutti i dati del programma ma non nome, server o numero del conto",
+          sysmsg[sysmsg.find("DATI DEL PROGRAMMA:"):][:5000])
+    gen = body["generationConfig"]
+    check(tmo >= 39 and gen.get("thinkingConfig") == {"thinkingLevel": "low"} and "responseMimeType" not in gen,
+          "nel bot l'AI può pensare un po' e si aspetta fino a 40 s", (tmo, gen))
+    n = len(asked)
+    t, _d = reply("e il mese scorso?")
+    check(t.startswith("🧠") and len(asked[-1][1]["contents"]) == 3 and len(asked) == n + 1,
+          "seguito della conversazione: l'AI ricorda la domanda di prima", (t, asked[-1][1]["contents"]))
+    real_post = eng.notifier.post
+
+    def picky(token, method, data, timeout=15):     # Telegram che rifiuta la formattazione
+        if method == "sendMessage" and data.get("parse_mode") == "HTML" and data["text"].startswith("🧠"):
+            raise OSError("HTTP Error 400: Bad Request: can't parse entities")
+        return real_post(token, method, data, timeout)
+    eng.notifier.post = picky
+    t, d = reply("AI, e la settimana scorsa?")
+    eng.notifier.post = real_post
+    check(t.startswith("🧠") and "parse_mode" not in d and "**Risposta**" in t,
+          "Telegram rifiuta la formattazione: la risposta arriva lo stesso, come testo semplice", d)
+    n = len(asked)
+    t, _d = reply("com'è andata oggi?")
+    check(not t.startswith("🧠") and len(asked) == n, "domande che il bot sa già: risponde lui, subito e preciso", t)
+    t, _d = reply("conviene ancora questo canale?")
+    check(t.startswith("🧠"), "domande di opinione: risponde l'AI", t)
+    n = len(asked)
+    t, _d = reply("AI, quanto ho fatto oggi?")
+    check(t.startswith("🧠") and "quanto ho fatto oggi?" in t and len(asked) == n + 1,
+          "«AI, …»: la domanda va direttamente all'AI", t)
+    n, nc = len(asked), len(closes())
+    t, d = reply("chiudi tutto")
+    check(not t.startswith("🧠") and len(asked) == n and "y:" in d.get("reply_markup", "") and len(closes()) == nc,
+          "azioni: mai all'AI, il bot chiede conferma come sempre", t)
+    press("n:" + d["reply_markup"].split('"y:')[1].split('"')[0])
+    QTest.qWait(300)
+    check(len(closes()) == nc, "azione annullata: non chiude niente")
+    fg.fail = NetError("timed out")
+    t, _d = reply("mi posso fidare di questo canale?")
+    check(not t.startswith("🧠"), "l'AI non risponde: il bot risponde da solo come sempre", t)
+    ts = replies("AI, conviene?", 2)
+    check(ts[0].startswith("🧠 L'AI non ha risposto") and "lento" in ts[0] and not ts[1].startswith("🧠"),
+          "«AI, …» senza risposta: lo dice e risponde il bot", ts)
+    fg.fail = None
+    eng.settings.update({"ai_bot": False})
+    n = len(asked)
+    t, _d = reply("mi posso fidare di questo canale?")
+    check(not t.startswith("🧠") and len(asked) == n, "interruttore «AI nel bot» spento: come prima", t)
+    eng.settings.update({"ai_bot": True, "ai_key": "", "ai_enabled": True})
+
     # onestà dei canali e cacciatore
     t, _d = reply("quali canali sono disonesti?")
     check("Onestà dei canali" in t, "«canali disonesti»: voto di onestà", t)

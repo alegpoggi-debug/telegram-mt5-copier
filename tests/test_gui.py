@@ -594,6 +594,25 @@ def main():
     check(eng.settings["ai_enabled"] is False and "Spento" in d.lbl_ai_state.text(), "interruttore: spento subito")
     d.sw_ai.click()
     check(eng.settings["ai_enabled"] is True, "interruttore: acceso")
+    check(d.sw_ai_bot.isChecked() and "AI nel bot" in d.lbl_ai_bot.text(), "AI nel bot: interruttore e stato",
+          d.lbl_ai_bot.text())
+    d.sw_ai_bot.click()
+    check(eng.settings["ai_bot"] is False and "spenta" in d.lbl_ai_bot.text(), "AI nel bot: spenta subito",
+          d.lbl_ai_bot.text())
+    d.sw_ai_bot.click()
+    check(eng.settings["ai_bot"] is True, "AI nel bot: riaccesa")
+    from app import ai_reader as AIR
+    saved_fast, AIR.FAST = AIR.FAST, -1.0          # Google «lento»: ogni risposta supera la soglia
+    d.ai_connect()
+    AIR.FAST = saved_fast
+    check(eng.settings["ai_enabled"] is False and not d.sw_ai.isChecked() and eng.settings["ai_bot"] is True
+          and "troppo lento" in MSGS[-1][1] and "bot di Telegram" in MSGS[-1][1],
+          "«Collega» con Google lento: lettura dei canali spenta, bot di Telegram sì", MSGS[-1:])
+    d.ai_connect()
+    check(eng.settings["ai_enabled"] is False and "troppo lento" not in MSGS[-1][1],
+          "«Collega» di nuovo: non riaccende da solo la lettura dei canali", MSGS[-1:])
+    d.sw_ai.click()
+    check(eng.settings["ai_enabled"] is True, "interruttore: riacceso a mano")
     d.nav.setCurrentRow(d.PAGES.index("Prova un messaggio"))
     d.test_in.setPlainText("Proteggete il profitto: portate lo stop sul prezzo di ingresso")
     d.run_test()
@@ -605,6 +624,12 @@ def main():
     d.resize(940, 660)
     QTest.qWait(100)
     d.grab().save(str(TMP / "set_Lettore_AI_attivo.png"))
+    from PySide6.QtWidgets import QScrollArea
+    for sa in d.findChildren(QScrollArea):
+        if sa.isVisible():
+            sa.ensureWidgetVisible(d.sw_ai_bot)
+    QTest.qWait(100)
+    d.grab().save(str(TMP / "set_Lettore_AI_bot.png"))
     d.ai_disconnect()
     check(not eng.settings["ai_key"] and "nessuna chiave" in d.lbl_ai_state.text(), "«Scollega la chiave»")
     d.reject()

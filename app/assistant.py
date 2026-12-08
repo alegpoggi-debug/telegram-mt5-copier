@@ -76,7 +76,10 @@ HELP = ("Scrivimi come scriveresti a una persona, anche con errori o abbreviazio
         "🔔 <b>Notifiche</b>: «riepilogo alle 21», «non mandarmi le notifiche delle chiusure»\n"
         "⚙️ <b>Programma</b>: «tutto ok?», «che lotto uso?», «che versione sei?»\n"
         "🛠 <b>Azioni</b>: «chiudi tutto», «chiudi metà oro», «metti a pareggio», «pausa», «riprendi» "
-        "(chiedo sempre conferma)\n\n"
+        "(chiedo sempre conferma)\n"
+        "🧠 <b>AI</b> (se attiva nell'app, Impostazioni → Lettore AI): le domande libere e di opinione le ragiona "
+        "l'AI con tutti i dati del programma, per esempio «conviene ancora Segnali Pro?», «perché questo mese perdo?». "
+        "Per chiedere direttamente a lei inizia con «AI,»\n\n"
         "Se non sono sicuro di aver capito ti chiedo «Intendevi…?»: dalla tua risposta imparo. Puoi anche dirmi "
         "«ripeti», «non ho capito» o chiedermi «cosa non hai capito?».")
 
@@ -171,6 +174,64 @@ def _ago(seconds: float) -> str:
     return f"{s // 86400} giorni fa"
 
 
+# ============================================================================ AI nel bot
+AI_TTL = 1800               # per quanto l'AI ricorda la conversazione
+AI_SYSTEM = """Sei l'assistente del programma «Telegram MT5 Copier», che gira sul Mac dell'utente: legge i segnali dei
+canali Telegram che l'utente ha scelto e li copia su MetaTrader 5. Ora parli con l'utente nel suo bot di Telegram.
+
+Come rispondere:
+- In italiano, informale e chiaro, come un amico esperto di trading. Breve: di solito 5-15 righe; di più solo se
+  l'utente chiede un'analisi o un elenco.
+- Usa SOLO i DATI DEL PROGRAMMA qui sotto. Non inventare numeri, date, operazioni o canali. Se un dato non c'è dillo
+  chiaramente e, se puoi, spiega dove trovarlo (nell'app o con una frase da scrivere al bot).
+- Distingui sempre i risultati VERI del conto (operazioni chiuse in MetaTrader) dalle SIMULAZIONI del Radar (cosa
+  sarebbe successo copiando un canale sui prezzi veri): non sono la stessa cosa.
+- Il Radar rigioca i messaggi come sono ADESSO nel canale: i segnali cancellati non li vede e quelli modificati li vede
+  già modificati. Con un voto di onestà basso o casi sospetti dal vivo, il risultato del Radar può essere più bello di
+  quello vero: dillo quando conta.
+- Puoi fare calcoli sui dati (somme, medie, percentuali, confronti): falli con attenzione e mostra il conto in breve.
+- Puoi dare la tua opinione su canali e impostazioni in base ai dati, dicendo sempre i rischi e quanto sono affidabili i
+  numeri (pochi dati = poco affidabile). Non prevedere dove andrà il prezzo e non promettere guadagni.
+- Non puoi fare azioni (aprire, chiudere, spostare lo SL, mettere in pausa, cambiare impostazioni). Se l'utente lo
+  chiede, digli la frase esatta da scrivere al bot (vedi COSA SA FARE IL BOT) oppure dove farlo nell'app; le azioni del
+  bot chiedono sempre conferma.
+- Formato per Telegram: testo semplice. Puoi usare **grassetto** ed elenchi che iniziano con «• ». Niente tabelle,
+  niente titoli con #, niente link, niente codice."""
+# «AI, …», «🧠 …», «chiedi all'AI …»: la domanda va direttamente all'AI
+AI_CALL = re.compile(r"^\s*(?:🧠|AI\b|A\.I\.)\s*[,:;.!-]*\s*")
+AI_CALL_I = re.compile(r"^\s*(?:ai\s*[,:]|(?:chiedi|domanda|chiedo)\s+(?:all'?\s*|a\s+)(?:ai|a\.i\.|intelligenza "
+                       r"artificiale|gemini|chatgpt)\b|(?:l')?intelligenza artificiale\s*[,:]|gemini\s*[,:]|"
+                       r"chatgpt\s*[,:])\s*", re.I)
+# domande di opinione e di analisi: le regole danno numeri, l'AI li ragiona
+AI_OPINION = re.compile(
+    r"\b(conviene|converrebbe|conveniva|secondo te|cosa ne pensi|che ne pensi|cosa mi consigli|che mi consigli|"
+    r"consigliami|mi consigli|consiglieresti|vale la pena|ha senso|dovrei|cosa faresti|che faresti|"
+    r"(?:come mai|perche)\b(?:\s+\w+){0,4}?\s+(?:perdo|sto perdendo|non guadagno|guadagno (?:cosi )?poco|va male|vado "
+    r"male|sono in perdita)|e affidabile|e serio|mi posso fidare|e una truffa)\b")
+
+
+def _plain(text: str) -> str:
+    """Testo senza i segni HTML di Telegram."""
+    return html.unescape(re.sub(r"<[^>]+>", "", text))
+
+
+def _ai_html(text: str) -> str:
+    """Risposta dell'AI → HTML sicuro per Telegram: tutto il testo protetto, solo **grassetto** diventa <b>."""
+    t = (text or "").strip().replace("\r", "")
+    t = re.sub(r"^\s{0,3}#{1,6}\s*(.+)$", r"**\1**", t, flags=re.M)          # titoli → grassetto
+    t = re.sub(r"^(\s*)[-*]\s+", r"\1• ", t, flags=re.M)                     # elenchi → •
+    t = html.escape(t, quote=False)
+    t = re.sub(r"\*\*(.+?)\*\*", r"<b>\1</b>", t, flags=re.S)
+    t = re.sub(r"__(.+?)__", r"<b>\1</b>", t)
+    t = t.replace("`", "")
+    if len(t) > 3900:
+        cut = re.sub(r"(&[#a-zA-Z0-9]*|<[^>]*)$", "", t[:3900])           # niente entità o tag a metà
+        if cut.count("<b>") > cut.count("</b>"):
+            cut = cut.rsplit("<b>", 1)[0]
+        t = cut.rstrip() + "…"
+    return t
+
+
 # ============================================================================ assistente
 class Assistant:
     def __init__(self, engine):
@@ -193,6 +254,9 @@ class Assistant:
         self.suggested: dict[str, tuple] = {}   # «Intendevi…?» in attesa di risposta
         self.user_name = None
         self.last_answer = None
+        self.ai_turns: collections.deque = collections.deque(maxlen=8)    # conversazione con l'AI
+        self.ai_time = 0.0
+        self.ai_last_error = ""
         self.learned, self.missed = self._load_memory()
         self.semantic = Semantic(list(_example_pairs()) + [(i, t) for i, t in self.learned])
 
@@ -502,6 +566,15 @@ class Assistant:
 
     # ------------------------------------------------------------ capire e rispondere
     async def on_text(self, text: str):
+        # «AI, …» / «🧠 …»: la domanda va all'AI (se è attiva)
+        call = AI_CALL.match(text) or AI_CALL_I.match(text)
+        if call and self.ai_on():
+            q = text[call.end():].strip() or text
+            if await self.do_ai(q):
+                return
+            await self.say(f"🧠 L'AI non ha risposto ({html.escape(self.ai_last_error or 'nessuna risposta')}): "
+                           "ti rispondo io.")
+            text = q
         first = understand(text)
         # «sì» / «no» scritti invece di premere il pulsante
         if first in ("yes", "no"):
@@ -544,6 +617,12 @@ class Assistant:
             return
         a = analyze(text, names, self.semantic)
         intent = a["intent"]
+        if self.ai_on() and intent not in DANGER and intent not in ("change_settings", "hunt") and (
+                intent in ("unknown", "advice") or _has(clean(text), AI_OPINION.pattern)
+                or (self.ctx.get("intent") == "ai" and time.time() - self.ai_time < 600 and is_follow_up(text))):
+            # domanda libera, di opinione o seguito di una risposta dell'AI: risponde l'AI con tutti i dati
+            if await self.do_ai(text):
+                return
         if intent == "unknown":
             self._record_missed(text)                     # «cosa non hai capito?» le mostra
             if a["suggest"]:
@@ -590,6 +669,235 @@ class Assistant:
         await self.say(_pick("🤔 Non sono sicuro di aver capito. Intendevi…", "🤔 Vuoi dire…",
                              "🤔 Ho capito bene? Intendevi…") + "\n<i>(scegli e la prossima volta lo saprò)</i>",
                        {"inline_keyboard": rows})
+
+    # ------------------------------------------------------------ AI nel bot
+    def ai_on(self, s: dict | None = None) -> bool:
+        s = s or self.engine.settings.get()
+        ai = getattr(self.engine, "ai", None)
+        try:
+            return bool(ai is not None and ai.bot_available(s))
+        except Exception:   # noqa: BLE001
+            return False
+
+    async def do_ai(self, text: str) -> bool:
+        """Domanda libera all'AI, con tutti i dati del programma. False se l'AI non c'è o non ha risposto (allora
+        risponde l'assistente come sempre). L'AI risponde e basta: non fa mai azioni."""
+        s = self.engine.settings.get()
+        if not self.ai_on(s):
+            return False
+        stop = asyncio.Event()
+
+        async def keep_typing():                    # «sta scrivendo…» finché l'AI pensa
+            while not stop.is_set():
+                await self.typing()
+                try:
+                    await asyncio.wait_for(stop.wait(), 4.5)
+                except asyncio.TimeoutError:
+                    pass
+        typer = asyncio.ensure_future(keep_typing())
+        try:
+            data = await self._ai_data()
+            if time.time() - self.ai_time > AI_TTL:
+                self.ai_turns.clear()
+            q = (text or "").strip()[:1500]
+            system = (AI_SYSTEM + "\n\nCOSA SA FARE IL BOT (frasi da scrivergli):\n" + _plain(HELP)
+                      + "\n\nDATI DEL PROGRAMMA:\n" + data)
+            ans, why = await self.engine.ai.chat(system, list(self.ai_turns) + [("user", q)], s)
+        except Exception as e:      # noqa: BLE001 - l'AI non deve mai bloccare il bot
+            log.warning("AI nel bot: %s", e)
+            ans, why = None, str(e)[:120]
+        finally:
+            stop.set()
+            await asyncio.gather(typer, return_exceptions=True)
+        if not ans:
+            self.ai_last_error = why
+            log.info("AI nel bot: %s", why)
+            return False
+        self.ai_last_error = ""
+        self.ai_turns.extend([("user", q), ("assistant", ans[:3000])])
+        self.ai_time = time.time()
+        self.ctx = {"intent": "ai", "time": time.time()}
+        r = await self.say("🧠 " + _ai_html(ans))
+        if not (r or {}).get("ok"):                 # Telegram non ha accettato la formattazione: testo semplice
+            s = self.engine.settings.get()
+            await self._api("sendMessage", {"chat_id": s["notify_chat_id"], "text": ("🧠 " + ans.strip())[:4000],
+                                            "disable_web_page_preview": "true"})
+        return True
+
+    async def _ai_data(self) -> str:
+        """Tutto quello che il programma sa, in testo compatto per l'AI. Niente numero di conto, nome, server o
+        password: solo valuta, saldo e risultati."""
+        from . import optimizer as O, radar as R, updater
+        from .settings import SCHEMA
+        eng = self.engine
+        s = eng.settings.get()
+        st = eng.status_snapshot()
+        L = []
+        now = dt.datetime.now()
+        try:
+            ver = updater.local_version()
+        except Exception:   # noqa: BLE001
+            ver = "?"
+        L.append(f"Adesso: {WEEKDAYS_IT[now.weekday()]} {now:%d/%m/%Y %H:%M} (ora del Mac) · programma versione {ver}")
+        L.append("Stato: MetaTrader " + ("collegato" if st["mt5"] else "NON collegato") + " · Telegram "
+                 + ("collegato" if st["telegram"] else "NON collegato")
+                 + (" · copia dei nuovi segnali IN PAUSA" if st["paused"] else "")
+                 + (" · MODALITÀ PROVA: nessun ordine vero" if st["dry_run"] else ""))
+        acc = st["account"] or {}
+        ccy = acc.get("currency", "EUR")
+        if acc:
+            kind = {0: "demo", 1: "gara", 2: "reale"}.get(acc.get("trade_mode"), "")
+            L.append(f"Conto {kind} in {ccy}: saldo {acc.get('balance')}, equity {acc.get('equity')}, margine libero "
+                     f"{acc.get('free_margin', '?')}, leva {acc.get('leverage', '?')}, risultato di oggi "
+                     f"{round(st['today_pl'], 2) if st['today_pl'] is not None else '?'}")
+        # operazioni aperte
+        pos, orders = st["positions"], st["orders"]
+        L.append(f"\nOPERAZIONI APERTE ({len(pos)}):")
+        for p in pos[:20]:
+            sig = self._signal(p["ticket"], p.get("comment", ""))
+            L.append(f"- #{p['ticket']} {p['side'].upper()} {p['symbol']} {p['volume']} lotti, entrata "
+                     f"{p.get('price_open')}, SL {p.get('sl') or '-'}, TP {p.get('tp') or '-'}, prezzo ora "
+                     f"{p.get('price_current') or '?'}, profitto ora {p.get('profit')} {ccy}, canale "
+                     f"{sig.get('channel') or '?'}")
+        if orders:
+            L.append(f"ORDINI IN ATTESA ({len(orders)}):")
+            for o in orders[:15]:
+                sig = self._signal(o["ticket"], o.get("comment", ""))
+                L.append(f"- {o.get('type')} {o['symbol']} {o.get('volume')} a {o.get('price')}, SL {o.get('sl') or '-'}, "
+                         f"TP {o.get('tp') or '-'}, canale {sig.get('channel') or '?'}")
+        # risultati veri dal conto
+        L.append("\nRISULTATI VERI (operazioni del programma chiuse in MetaTrader, profitti in " + ccy + "):")
+        if not st["mt5"]:
+            L.append("non disponibili: MetaTrader non è collegato")
+        else:
+            try:
+                closed, _e, bnow = await self._trades(days=95)
+                bnow = bnow or int(time.time())
+
+                def agg(items):
+                    w = [c["profit"] for c in items if c["profit"] > 0.005]
+                    lo = [c["profit"] for c in items if c["profit"] < -0.005]
+                    return (f"{len(items)} operazioni, {len(w)} vinte, {len(lo)} perse, totale "
+                            f"{round(sum(c['profit'] for c in items), 2)}"
+                            + (f", vincita media {round(sum(w) / len(w), 2)}" if w else "")
+                            + (f", perdita media {round(sum(lo) / len(lo), 2)}" if lo else ""))
+                for label, kind, n in (("oggi", "today", 0), ("ieri", "day_ago", 1),
+                                       ("questa settimana", "since_monday", 0), ("settimana scorsa", "prev_week", 0),
+                                       ("questo mese", "since_month", 0), ("mese scorso", "prev_month", 0)):
+                    a, b = bounds(kind, n, bnow)
+                    L.append(f"- {label}: " + agg([c for c in closed if a <= c["time"] < b]))
+                L.append("- ultimi 90 giorni: " + agg([c for c in closed if c["time"] >= bnow - 90 * 86400]))
+                by_ch: dict = {}
+                for c in closed:
+                    by_ch.setdefault(c["channel"] or "(canale sconosciuto)", []).append(c)
+                if by_ch:
+                    L.append("Per canale (ultimi 90 giorni):")
+                    for ch, items in sorted(by_ch.items(), key=lambda x: -len(x[1]))[:15]:
+                        L.append(f"- {ch}: " + agg(items))
+                by_sym: dict = {}
+                for c in closed:
+                    by_sym.setdefault(c["symbol"], []).append(c)
+                if by_sym:
+                    L.append("Per strumento (ultimi 90 giorni): " + "; ".join(
+                        f"{k} {len(v)} op. {round(sum(c['profit'] for c in v), 2)}"
+                        for k, v in sorted(by_sym.items(), key=lambda x: -len(x[1]))[:10]))
+                if closed:
+                    L.append("Ultime operazioni chiuse (ora del broker):")
+                    for c in closed[-25:][::-1]:
+                        L.append(f"- {_when(c['time'])} {c['side']} {c['symbol']} {round(c['volume'], 2)} lotti, "
+                                 f"{c['entry_price']} → {round(c['exit_price'], 5)}, {round(c['profit'], 2)} "
+                                 f"({c['tag'] or '-'}), canale {c['channel'] or '?'}")
+            except Exception as e:  # noqa: BLE001
+                L.append(f"non disponibili adesso ({str(e)[:80]})")
+        # canali
+        copied = list(dict.fromkeys(eng.channels.values()))
+        L.append("\nCANALI COPIATI: " + (", ".join(copied) if copied else "nessuno"))
+        radar_ch = [(int(c["id"]), c.get("name", "?")) for c in s.get("radar_channels", []) if c.get("id")]
+        ids = {cid: name for cid, name in eng.channels.items()}
+        for cid, name in radar_ch:
+            ids.setdefault(cid, name)
+        L.append("RADAR (simulazioni sui prezzi veri con le impostazioni attuali: NON sono il conto):")
+        n_rad = 0
+        for cid, name in list(ids.items())[:20]:
+            try:
+                rep = R.load_report(cid)
+            except Exception:   # noqa: BLE001
+                rep = None
+            if not rep or not rep.stats:
+                continue
+            n_rad += 1
+            try:
+                stt, _lab, lot, rccy = self._radar_stats(rep, "")
+            except Exception:   # noqa: BLE001
+                continue
+            closed_n = stt["wins"] + stt["losses"]
+            line = (f"- {name} (analisi del {rep.generated}, ultimi {rep.days} giorni): {stt['signals']} segnali, "
+                    f"{stt['executed']} simulati, {stt['wins']} vinti, {stt['losses']} persi"
+                    + (f", {max(0, stt['executed'] - stt['open'] - closed_n)} pareggi" if stt["executed"] else "")
+                    + (f" ({stt['winrate']}% vinti)" if stt["winrate"] is not None else "")
+                    + f", risultato con {lot} lotti {self._radar_value(stt, rccy)}"
+                    + (f", calo massimo {stt['max_drawdown']}" if stt.get("max_drawdown") is not None else "")
+                    + f", serie peggiore {stt['worst_streak']} persi di fila, doppioni {stt['duplicates']}, "
+                    f"messaggi modificati {stt['edited']}")
+            hon = (rep.stats or {}).get("honesty") or {}
+            if "score" in hon:
+                line += f"; onestà {hon['score']}/100 ({hon.get('verdict', '')})"
+                if hon.get("notes"):
+                    line += ": " + " ".join(hon["notes"][:3])
+            try:
+                data = O.load_result(cid)
+                pick = ((data or {}).get("result") or {}).get("picks", {}).get("consigliata")
+                if pick:
+                    res = data["result"]
+                    pm = pick["m"]["tot"] / max(1e-9, (res.get("weeks") or 1) / 4.345)
+                    line += f"; «Migliora impostazioni» consiglia una combinazione da circa {round(pm, 2)} al mese"
+            except Exception:   # noqa: BLE001
+                pass
+            L.append(line)
+        if not n_rad:
+            L.append("nessun canale analizzato")
+        hon_live = getattr(eng, "honesty", None)
+        if hon_live is not None:
+            rows = []
+            for cid, name in ids.items():
+                try:
+                    ev = hon_live.recent(cid, 30)
+                except Exception:   # noqa: BLE001
+                    ev = []
+                if ev:
+                    kinds = collections.Counter(e.get("kind") for e in ev)
+                    rows.append(f"- {name}: {len(ev)} casi (" + ", ".join(
+                        f"{n} {k}" for k, n in kinds.items()) + "); ultimi: " + "; ".join(
+                        f"{dt.datetime.fromtimestamp(e['t']):%d/%m %H:%M} {e.get('kind')} {e.get('side') or ''} "
+                        f"{e.get('symbol') or ''} {e.get('how') or ''}".strip() for e in ev[-3:]))
+            L.append("ONESTÀ DAL VIVO (ultimi 30 giorni; deleted = segnale cancellato, edited = modificato, fake_tp = "
+                     "«TP preso» falso):" + ("\n" + "\n".join(rows) if rows else " nessun caso"))
+        # ultimi messaggi dai canali
+        items = [j for j in list(getattr(eng, "journal", [])) if not j.get("edited")][-25:]
+        L.append(f"\nULTIMI MESSAGGI DAI CANALI (da quando il programma è acceso, {len(items)}):")
+        for j in reversed(items):
+            txt = " ".join(str(j.get("text", "")).split())[:220]
+            L.append(f"- {dt.datetime.fromtimestamp(j['t']):%d/%m %H:%M} [{j.get('channel')}] «{txt}» → lettura: "
+                     f"{j.get('reading', '')}; fatto: {'; '.join(j.get('results') or []) or 'niente'}")
+        # impostazioni
+        L.append("\nIMPOSTAZIONI GENERALI:")
+        for sec, rows in SCHEMA.items():
+            if sec == "Parole chiave":
+                continue
+            vals = []
+            for k, lab, _kind, opts, _h in rows:
+                v = s.get(k)
+                if isinstance(opts, list) and opts and isinstance(opts[0], tuple):
+                    v = dict(opts).get(v, v)
+                v = " ".join(str(v).split())
+                vals.append(f"{lab}: {v[:60]}")
+            L.append(f"- {sec}: " + "; ".join(vals))
+        over = s.get("channel_overrides") or {}
+        if over:
+            L.append("Impostazioni personalizzate per canale: " + "; ".join(
+                f"{eng.channels.get(int(cid), cid) if str(cid).lstrip('-').isdigit() else cid}: "
+                + ", ".join(f"{k}={v}" for k, v in o.items()) for cid, o in over.items() if o))
+        return "\n".join(L)[:60000]
 
     # ------------------------------------------------------------ chiacchiere
     def _hello(self) -> str:

@@ -38,6 +38,8 @@ TIMEOUT = 8.0           # secondi per la risposta di un modello di cui non si sa
 BUDGET = 14.0           # al massimo per un messaggio, anche provando un altro modello
 MAX_WAIT = 12.0         # anche per un modello lento non si aspetta di più (le operazioni non devono aspettare)
 FAST = 5.0              # modelli che rispondono entro 5 s: nell'ordine migliore; quelli più lenti dopo, i più veloci prima
+BOT_TIMEOUT = 40.0      # nel bot di Telegram si può aspettare di più: risposte ragionate su tutti i dati
+BOT_BUDGET = 75.0
 FAIL_PAUSE = 300        # dopo 2 errori di rete di fila: 5 minuti di pausa (i messaggi non aspettano)
 OLD_MESSAGE = 30 * 60   # messaggi arrivati molto in ritardo (Mac in stop): non si chiede all'AI
 
@@ -574,6 +576,8 @@ class AIReader:
         self.trace: list = []               # motivi dell'ultimo tentativo, modello per modello
         self.last_error = ""
         self.speed: dict[str, float] = {}   # secondi che ci mette di solito ogni modello a rispondere
+        self._slow: set = set()             # modelli a riposo solo perché lenti (nel bot si possono usare)
+        self.last_test_speed = 0.0          # secondi della risposta alla prova «Collega»
 
     # ------------------------------------------------------------ stato
     @staticmethod
@@ -591,6 +595,12 @@ class AIReader:
         if self.bad_key == self._cfg(s):
             return False
         return time.time() >= self.pause_until
+
+    def bot_available(self, s: dict) -> bool:
+        """AI nel bot di Telegram: chiave presente, interruttore acceso e chiave non rifiutata (le pause della
+        lettura dei canali qui non contano: nel bot si può aspettare)."""
+        prov, key = self._cfg(s)
+        return bool(key and s.get("ai_bot", True) and self.bad_key != (prov, key))
 
     def status(self, s: dict) -> tuple[str, str]:
         """(colore: ok/warn/off, testo) per la pagina delle impostazioni."""
@@ -699,6 +709,7 @@ class AIReader:
         self.models = (found or (GEMINI_DEFAULT if prov == "gemini" else OPENAI_DEFAULT))[:6]
         self._models_for = (prov, key)
         self.model_pause = {}
+        self._slow = set()
         self._drop = {}
 
     # ------------------------------------------------------------ richieste
@@ -726,9 +737,10 @@ class AIReader:
             body.pop(p, None)
         return body
 
-    async def _one(self, prov: str, key: str, model: str, user: str, timeout: float):
-        """Una richiesta a un modello: ("ok", testo) / ("next", motivo) / ("retry", "") / ("stop", motivo)."""
-        body = self._body(prov, model, user)
+    async def _one(self, prov: str, key: str, model: str, user: str, timeout: float, build=None):
+        """Una richiesta a un modello: ("ok", testo) / ("next", motivo) / ("retry", "") / ("stop", motivo).
+        build(prov, model) → corpo della richiesta diverso da quello della lettura dei messaggi (il bot)."""
+        body = build(prov, model) if build else self._body(prov, model, user)
         if prov == "gemini":
             url, headers = f"{GEMINI}/models/{model}:generateContent", {"x-goog-api-key": key}
         else:
@@ -766,6 +778,7 @@ class AIReader:
             return "next", f"richiesta non accettata ({msg[:80]})"
         if code in (403, 404):
             # modello ritirato o non dato a questa chiave (es. i 2.5 alle chiavi nuove): si usa il prossimo
+            self._slow.discard(model)
             if "new users" in low or "no longer" in low or "deprecat" in low:
                 self.model_pause[model] = time.time() + 7 * 86400
                 return "next", "ritirato da Google per le chiavi nuove"
@@ -774,6 +787,7 @@ class AIReader:
         if code == 429:
             if prov == "openai" and ("insufficient_quota" in low or "billing" in low or "quota" in low):
                 return "stop", "credito OpenAI finito (ricaricalo sul sito di OpenAI)"
+            self._slow.discard(model)
             wait = _retry_delay(data)
             full = json.dumps(data).lower()          # Google scrive «PerDay» nei dettagli, non nel messaggio
             daily = "perday" in full or "per day" in full or "daily" in full
@@ -856,6 +870,7 @@ class AIReader:
                         break                           # finito il tempo per questo messaggio, non è colpa sua
                     # modello troppo lento in questo momento: lo lascio riposare e provo il prossimo
                     self.model_pause[model] = time.time() + 900
+                    self._slow.add(model)
                     self.speed[model] = max(self.speed.get(model, 0.0), lim)
                     last = f"troppo lento (più di {lim:.0f} s)"
                     self.trace.append((model, last))
@@ -944,6 +959,7 @@ class AIReader:
         use = next((m for m in self._order(self.models) if m in self.speed and
                     self.model_pause.get(m, 0) <= time.time()), first)
         sp = self.speed.get(use, took)
+        self.last_test_speed = sp
         msg = f"Funziona ✓  Modello {use}, risponde in {sp:.1f} s."
         if use != first:
             msg += f" ({first} ci metteva {took:.1f} s: si usa il più veloce.)"
@@ -952,6 +968,85 @@ class AIReader:
             msg += (f"\nAdesso Google risponde lentamente: per non far aspettare le operazioni, se l'AI non risponde "
                     f"entro {MAX_WAIT:.0f} s legge il programma (riprova «Collega» più tardi).")
         return msg + f"\nMessaggio di prova «Ragazzi mettete lo SL a pareggio adesso» → {got}"
+
+    # ------------------------------------------------------------ il bot di Telegram
+    def _chat_body(self, prov: str, model: str, system: str, turns: list) -> dict:
+        drop = self._drop.get(model, set())
+        if prov == "gemini":
+            gen = {"maxOutputTokens": 4096}
+            old = re.match(r"gemini-[12]\.", model)
+            if old:
+                gen["temperature"] = 0.3
+            if "thinking" not in drop:
+                if "2.5" in model:
+                    gen["thinkingConfig"] = {"thinkingBudget": 512}
+                elif not old:
+                    gen["thinkingConfig"] = {"thinkingLevel": "low"}     # un po' di ragionamento: conti giusti
+            contents = [{"role": "model" if r == "assistant" else "user", "parts": [{"text": t}]} for r, t in turns]
+            return {"systemInstruction": {"parts": [{"text": system}]}, "contents": contents, "generationConfig": gen}
+        body = {"model": model, "messages": [{"role": "system", "content": system}] +
+                [{"role": "assistant" if r == "assistant" else "user", "content": t} for r, t in turns],
+                "temperature": 0.3}
+        if re.match(r"gpt-5|o\d", model):
+            body.pop("temperature")
+            body["reasoning_effort"] = "low"
+        for p in drop:
+            body.pop(p, None)
+        return body
+
+    async def chat(self, system: str, turns: list, s: dict, timeout: float = BOT_TIMEOUT,
+                   budget: float = BOT_BUDGET) -> tuple[str | None, str]:
+        """Risposta libera per il bot di Telegram: (testo, "") oppure (None, motivo). turns = [(ruolo, testo)],
+        l'ultimo è la domanda. Non tocca la lettura dei messaggi dei canali (pause, velocità, conteggi)."""
+        if not self.bot_available(s):
+            return None, "AI non attiva"
+        prov, key = self._cfg(s)
+        start = time.time()
+        try:
+            await self._discover(prov, key)
+        except KeyError_:
+            self._key_refused(prov, key)
+            return None, "la chiave è stata rifiutata"
+        now = time.time()
+        models = [m for m in self.models if self.model_pause.get(m, 0) <= now or m in self._slow]
+        if s.get("ai_model") and s["ai_model"] in models:
+            models = [s["ai_model"]] + [m for m in models if m != s["ai_model"]]
+        why = []
+
+        def build(p, m):
+            return self._chat_body(p, m, system, turns)
+        for model in models:
+            retries = 0
+            verdict, out = "budget", ""
+            while True:
+                left = budget - (time.time() - start)
+                if left < 3:
+                    break
+                try:
+                    verdict, out = await self._one(prov, key, model, "", min(timeout, left), build=build)
+                except NetError as e:
+                    verdict, out = "net", str(e)
+                if verdict == "retry" and retries < 2:
+                    retries += 1
+                    continue
+                break
+            if verdict == "budget":
+                why.append("tempo finito")
+                break
+            if verdict == "ok":
+                return out.strip(), ""
+            if verdict == "stop":
+                if self.bad_key == (prov, key):
+                    self._key_refused(prov, key)
+                return None, out
+            if verdict == "net":
+                low = out.lower()
+                if "timed out" in low or "timeout" in low or "tempo" in low:
+                    why.append(f"{model}: troppo lento")
+                    continue
+                return None, f"nessuna connessione ({out[:80]})"
+            why.append(f"{model}: {out}")
+        return None, "; ".join(why) or "nessun modello disponibile adesso (richieste gratuite finite?)"
 
     async def _probe(self, prov: str, key: str, model: str, user: str, timeout: float):
         """Misura quanto ci mette un modello (alla prova della chiave). Niente se non risponde bene."""

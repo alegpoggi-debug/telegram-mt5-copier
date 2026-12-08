@@ -16,7 +16,7 @@ from PySide6.QtWidgets import (
     QTableWidgetItem, QTextEdit, QTimeEdit, QVBoxLayout, QWidget,
 )
 
-from . import updater
+from . import ai_reader, updater
 from .bridge import find_common_files_dir
 from .mt5_install import install_ea
 from .settings import CHANNEL_KEYS
@@ -1924,8 +1924,9 @@ class SettingsDialog(QDialog):
         s = self.s
         w, lay = self._page("Lettore AI", "Un'intelligenza artificiale lavora insieme al lettore del programma: rilegge "
                                           "le istruzioni dei canali e i messaggi dubbi, capisce se sono istruzioni vere "
-                                          "o solo commenti, cosa fare e su quale operazione. Se non metti nessuna "
-                                          "chiave, o se l'AI smette di rispondere, il programma legge da solo come "
+                                          "o solo commenti, cosa fare e su quale operazione. E nel bot di Telegram "
+                                          "risponde alle tue domande con tutti i dati del programma. Se non metti "
+                                          "nessuna chiave, o se l'AI smette di rispondere, il programma fa da solo come "
                                           "sempre, senza fermarsi.")
         c1, l1 = _card(spacing=10)
         l1.addWidget(_label("LA TUA CHIAVE", "section"))
@@ -1957,7 +1958,9 @@ class SettingsDialog(QDialog):
         l2.addWidget(_label("COME LAVORA", "section"))
         self.sw_ai = Switch(s.get("ai_enabled", True))
         self.sw_ai.toggled.connect(self._ai_switch)
-        self._row(l2, "Usa il Lettore AI", "Spento, o senza chiave, il programma legge i messaggi da solo.", self.sw_ai)
+        self._row(l2, "Usa il Lettore AI sui messaggi dei canali", "Spento, o senza chiave, il programma legge i "
+                  "messaggi da solo. Se Google risponde lentamente conviene spegnerlo: le istruzioni non devono "
+                  "aspettare.", self.sw_ai)
         l2.addWidget(_label(
             "• <b>Istruzioni</b> («mettete a pareggio», «chiudete metà», «spostate lo SL a…», «chiudete il sell»): "
             "l'AI capisce cosa fare e su quale operazione aperta del canale.<br>"
@@ -1971,6 +1974,20 @@ class SettingsDialog(QDialog):
             "• <b>Privacy</b>: all'AI arriva solo il testo dei messaggi dei canali copiati e i dati delle operazioni di "
             "quel canale (simbolo, BUY/SELL, prezzi). Niente conto, niente password. La chiave resta su questo Mac.",
             "muted", wrap=True))
+        self.sw_ai_bot = Switch(s.get("ai_bot", True))
+        self.sw_ai_bot.toggled.connect(self._ai_bot_switch)
+        self._row(l2, "Usa l'AI nel bot di Telegram", "Le domande libere e di opinione («conviene ancora questo "
+                  "canale?», «perché questo mese perdo?») le ragiona l'AI con tutti i dati del programma. Qui qualche "
+                  "secondo di attesa non è un problema. Per chiedere direttamente a lei inizia con «AI,».",
+                  self.sw_ai_bot)
+        self.lbl_ai_bot = _label("", "muted", wrap=True)
+        l2.addWidget(self.lbl_ai_bot)
+        l2.addWidget(_label(
+            "• <b>Privacy nel bot</b>: all'AI arrivano anche i numeri del conto (saldo, risultati, operazioni, "
+            "Radar, impostazioni), ma non il numero del conto, il nome, il server né le password. Con la chiave "
+            "gratuita di Google, Google può usare i testi per migliorare i suoi servizi.<br>"
+            "• L'AI nel bot risponde e basta: chiudere, mettere a pareggio o cambiare impostazioni lo fai sempre tu "
+            "(con conferma).", "muted", wrap=True))
         btns = QHBoxLayout()
         btns.addStretch(1)
         self.btn_ai_off = _btn("Scollega la chiave", self.ai_disconnect, "ghost")
@@ -2020,6 +2037,19 @@ class SettingsDialog(QDialog):
         color = {"ok": GREEN, "warn": AMBER}.get(level, MUTED)
         self.lbl_ai_state.setText(_pill(color, html.escape(text)))
         self.btn_ai_off.setVisible(bool(st.get("ai_key")))
+        if hasattr(self, "lbl_ai_bot"):
+            asst = getattr(self.engine, "assistant", None)
+            if not st.get("ai_key"):
+                bot = "AI nel bot: serve la chiave (qui sopra)."
+            elif not st.get("ai_bot", True):
+                bot = "AI nel bot: spenta. Il bot risponde da solo, come sempre."
+            elif asst is not None and not asst.active(st):
+                bot = "AI nel bot: pronta, ma prima collega il bot in Impostazioni → Notifiche."
+            elif self.engine.ai.bot_available(st):
+                bot = "AI nel bot: attiva ✓ — scrivi al bot, per esempio «AI, conviene ancora questo canale?»"
+            else:
+                bot = "AI nel bot: la chiave è stata rifiutata, controllala."
+            self.lbl_ai_bot.setText(bot)
         try:
             hist = list(self.engine.ai.history)[-8:][::-1]
         except RuntimeError:                         # il motore l'ha appena aggiornata: riprovo al giro dopo
@@ -2042,6 +2072,11 @@ class SettingsDialog(QDialog):
         self.s["ai_enabled"] = bool(on)
         self._ai_refresh()
 
+    def _ai_bot_switch(self, on):
+        self.engine.settings.update({"ai_bot": bool(on)})
+        self.s["ai_bot"] = bool(on)
+        self._ai_refresh()
+
     def ai_connect(self):
         key = self.ed_ai_key.text().strip()
         prov = self.cb_ai_prov.currentData()
@@ -2057,15 +2092,30 @@ class SettingsDialog(QDialog):
                     != QMessageBox.Yes:
                 return
             res = None
-        vals = {"ai_key": key, "ai_provider": prov, "ai_enabled": True}
+        vals = {"ai_key": key, "ai_provider": prov}
+        # gli interruttori restano come li hai messi; se Google adesso è lento, la lettura dei canali si spegne
+        # (le istruzioni non devono aspettare), il bot di Telegram invece può usarla lo stesso
+        slow = bool(res) and self.engine.ai.last_test_speed > ai_reader.FAST and self.s.get("ai_enabled", True)
+        if slow:
+            vals["ai_enabled"] = False
         self.engine.settings.update(vals)
         self.s.update(vals)
         self.sw_ai.blockSignals(True)
-        self.sw_ai.setChecked(True)
+        self.sw_ai.setChecked(bool(self.s.get("ai_enabled", True)))
         self.sw_ai.blockSignals(False)
         self._ai_refresh()
         if res:
-            QMessageBox.information(self, "Lettore AI", f"{res}\n\nDa adesso l'AI lavora insieme al programma.")
+            where = []
+            if self.s.get("ai_enabled", True):
+                where.append("legge le istruzioni dei canali insieme al programma")
+            if self.s.get("ai_bot", True):
+                where.append("risponde alle tue domande nel bot di Telegram")
+            extra = (f"\n\nGoogle adesso risponde in {self.engine.ai.last_test_speed:.0f} s: troppo lento per i "
+                     "messaggi dei canali (le istruzioni non devono aspettare), quindi lì l'ho spento. Nel bot di "
+                     "Telegram invece la uso: lì qualche secondo non è un problema.") if slow else ""
+            QMessageBox.information(self, "Lettore AI", f"{res}{extra}\n\nDa adesso l'AI "
+                                    + (" e ".join(where) if where else "è collegata ma spenta (accendila qui sotto)")
+                                    + ".")
 
     def ai_disconnect(self):
         if QMessageBox.question(self, "Lettore AI", "Togliere la chiave? Il programma leggerà i messaggi da solo.") \

@@ -1,4 +1,22 @@
-3.51
+3.52
+Novità — l'AI nel bot di Telegram: risponde alle tue domande con tutti i dati del programma.
+- Si usa la stessa chiave del Lettore AI (Impostazioni → Lettore AI → «Collega»). Nella stessa pagina ci sono due
+  interruttori separati: «Usa il Lettore AI sui messaggi dei canali» e «Usa l'AI nel bot di Telegram». Puoi tenere
+  spento il primo (se Google è lento) e acceso il secondo: nel bot qualche secondo di attesa non è un problema.
+- Le domande libere e di opinione («conviene ancora questo canale?», «perché questo mese perdo?», «mi posso fidare
+  di questo canale?») le ragiona l'AI, che vede: conto, operazioni aperte e chiuse con il canale, risultati per
+  periodo, canale e simbolo, Radar e onestà dei canali, ultimi messaggi letti e le tue impostazioni.
+- Per chiedere direttamente all'AI inizia il messaggio con «AI,» (es. «AI, quale canale mi conviene tenere?»).
+  Ricorda la conversazione: puoi continuare con «e il mese scorso?».
+- Le domande che il bot sa già (com'è andata oggi, operazioni aperte, grafico, prezzo…) le risponde lui, subito.
+- L'AI risponde e basta: chiudere, mettere a pareggio, mettere in pausa o cambiare impostazioni li fa sempre e solo
+  il bot, con la tua conferma, come prima.
+- Se l'AI non risponde (Google lento o senza connessione) risponde il bot da solo, come sempre.
+- Privacy: all'AI non arrivano il numero del conto, il nome, il server né le password.
+- «Collega» non riaccende più da solo la lettura dei canali: gli interruttori restano come li hai messi (e se Google
+  risponde lentamente, la lettura dei canali si spegne da sola).
+
+Nella 3.51 (Lettore AI più paziente):
 Lettore AI: se «Collega» funzionava ma poi l'AI «non rispondeva», ora risponde.
 - Il motivo: alla prova «Collega» l'AI veniva aspettata fino a 25 secondi, nel lavoro normale (e in «Prova un
   messaggio») solo 6. Se Gemini ci metteva di più, per il programma «non rispondeva».

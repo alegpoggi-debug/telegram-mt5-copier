@@ -138,6 +138,7 @@ DEFAULTS = {
     "ai_provider": "gemini",          # "gemini" (Google, gratis) oppure "openai" (ChatGPT)
     "ai_key": "",
     "ai_model": "",                   # vuoto = sceglie da solo il modello migliore disponibile
+    "ai_bot": True,                   # l'AI risponde anche nel bot di Telegram (domande libere, analisi)
     **DEFAULT_KEYWORDS,
 }
 
