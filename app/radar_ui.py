@@ -560,6 +560,10 @@ class RadarPanel(QWidget):
                                   + (" · ⚠ la lettura dei segnali è stata migliorata dopo questa analisi (per esempio TP "
                                      "in pips ed errori di battitura del canale): premi «Aggiorna» per i risultati giusti"
                                      if getattr(rep, "reader", 0) < radar.READER else "")
+                                  + (" · ⚠ il calcolo del Radar è stato reso più preciso dopo questa analisi: premi "
+                                     "«Aggiorna» (soprattutto se confronti due canali)"
+                                     if getattr(rep, "reader", 0) >= radar.READER and getattr(rep, "sim", 0) < radar.SIM
+                                     else "")
                                   + (f" · {rep.error}" if rep.error else ""))
 
     # ---------------------------------------------------------------- migliora impostazioni

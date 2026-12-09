@@ -62,7 +62,8 @@ def main():
     st_m, _ = radar.summarize(sig, [], 0, lot=0.01, usd_to_acc=1.0)
     check(st_m["in_money"] and abs(st_m["money"] - 10.0) < 1e-6, "stima in dollari con 0,01 lotti", st_m["money"])
     st_m, _ = radar.summarize(sig, [], 0, lot=0.5, usd_to_acc=0.9)
-    check(abs(st_m["money"] - 1000 * 1.0 * 0.5 * 0.9) < 1e-6, "stima con il lotto scelto e in euro", st_m["money"])
+    check(abs(st_m["money"] - round(sig[0].points * 1.0 * 0.5 * 0.9, 2)) < 0.011, "stima con il lotto scelto e in euro",
+          st_m["money"])
     check(st["wins"] == 1 and st["winrate"] == 100.0, "statistiche vittorie")
 
     # 2) BUY che prende lo SL
@@ -126,7 +127,7 @@ def main():
     b = bars_from([1996.0] * 40 + ramp(1996, 2015, 20) + [2015] * 10)
     zs = S(zone_wait=True, zone_wait_seconds=60, zone_margin_points=300)
     sig, *_ = run([(T0, "BUY GOLD 2010-2012 SL 1990 TP 2014", None)], zs, b)
-    check(sig[0].status == "vinto" and abs(sig[0].entry_p - 1996) < 1e-6, "BUY più basso della fascia: entra subito",
+    check(sig[0].status == "vinto" and abs(sig[0].entry_p - 1996) < 0.01, "BUY più basso della fascia: entra subito",
           (sig[0].status, sig[0].entry_p))
     sig, *_ = run([(T0, "SELL GOLD 2010-2012 SL 2030 TP 1990", None)], zs, b)
     check(sig[0].status.startswith("ignorato"), "SELL più basso della fascia: aspetta e salta", sig[0].status)
@@ -134,7 +135,7 @@ def main():
     check(sig[0].status.startswith("ignorato"), "BUY oltre lo SL: non entra", sig[0].status)
     b = bars_from([2024.0] * 40 + ramp(2024, 2000, 20) + [2000] * 10)
     sig, *_ = run([(T0, "SELL GOLD 2010-2012 SL 2030 TP 2005", None)], zs, b)
-    check(sig[0].status == "vinto" and abs(sig[0].entry_p - 2024) < 1e-6, "SELL più alto della fascia: entra subito",
+    check(sig[0].status == "vinto" and abs(sig[0].entry_p - 2024) < 0.01, "SELL più alto della fascia: entra subito",
           (sig[0].status, sig[0].entry_p))
 
     # troppo vicino allo Stop Loss: non entra (copia e Radar uguali)
@@ -197,13 +198,13 @@ def main():
     check(sig[0].status == "ignorato: prezzo lontano da quello del segnale", "un solo prezzo lontano: ignorato",
           sig[0].status)
     sig, *_ = run([(T0, "BUY GOLD NOW 2002 SL 1990 TP 2010", None)], S(zone_wait=False), b)
-    check(sig[0].status == "vinto" and abs(sig[0].entry_p - 2008) < 1e-6, "opzione spenta: entra subito come prima",
+    check(sig[0].status == "vinto" and abs(sig[0].entry_p - 2008) < 0.01, "opzione spenta: entra subito come prima",
           (sig[0].status, sig[0].entry_p))
     # due segnali nello stesso istante con prezzi diversi: ognuno entra al suo prezzo
     b = bars_from([2008.0] * 10 + ramp(2008, 2003, 5) + [2003.0] * 5 + ramp(2003, 1999, 5) + ramp(1999, 2015, 20))
     sig, *_ = run([(T0, "BUY GOLD NOW 2003 SL 1990 TP 2012", None), (T0, "BUY GOLD NOW 1999 SL 1990 TP 2012", None)],
                   S(zone_wait=True, zone_wait_seconds=1800, zone_margin_points=30), b)
-    check(len(sig) == 2 and abs(sig[0].entry_p - 2003.3) < 1e-6 and abs(sig[1].entry_p - 1999.3) < 1e-6
+    check(len(sig) == 2 and abs(sig[0].entry_p - 2003.3) < 0.01 and abs(sig[1].entry_p - 1999.3) < 0.01
           and sig[0].entry_t < sig[1].entry_t, "stesso istante, prezzi diversi: due entrate diverse",
           [(x.status, x.entry_p, x.entry_t) for x in sig])
 
@@ -311,9 +312,9 @@ def main():
         b += bars_from([2000.0] * 6 + ramp(2000, 1985, 20) + ramp(1985, 2000, 20), start)
     b.sort()
     sig, _, st, eq = run(msgs, S(), b)
-    check(st["losses"] == 4 and st["worst_streak"] == 4 and abs(st["max_drawdown"] - 4006) < 1, "serie peggiore e drawdown",
+    check(st["losses"] == 4 and st["worst_streak"] == 4 and abs(st["max_drawdown"] + sum(x.points for x in sig)) < 1 and 4000 < st["max_drawdown"] < 4010, "serie peggiore e drawdown",
           (st["losses"], st["worst_streak"], st["max_drawdown"]))
-    check(len(eq) == 4 and abs(eq[-1][1] + 4006) < 1, "curva dei risultati")
+    check(len(eq) == 4 and abs(eq[-1][1] - sum(x.points for x in sig)) < 1, "curva dei risultati")
 
     # 16) filtri delle impostazioni
     b = bars_from(flat + ramp(2000, 2012, 30))
@@ -340,7 +341,7 @@ def main():
     # 19) spread: i BUY comprano all'ask, i SELL chiudono all'ask
     b = bars_from(flat + ramp(2000, 2012, 30) + [2012] * 30)
     sig, *_ = run([(T0, "BUY GOLD 2000 SL 1990 TP 2010", None)], S(), b, spread=0.30)
-    check(abs(sig[0].entry_p - 2000.30) < 1e-6 and abs(sig[0].points - 970) < 1, "spread sull'entrata BUY",
+    check(abs(sig[0].entry_p - 2000.30) < 0.01 and abs(sig[0].points - 970) < 1, "spread sull'entrata BUY",
           (sig[0].entry_p, sig[0].points))
     b = bars_from(flat + ramp(2000, 2009.8, 20) + [2009.8] * 20)
     sig, *_ = run([(T0, "SELL GOLD 2000 SL 2010 TP 1990", None)], S(), b, spread=0.30)
@@ -351,8 +352,32 @@ def main():
     # 20) entrata al secondo esatto del messaggio (dentro la candela al minuto)
     b = bars_from(flat + [2000.0]) + [(T0 + 60, 2000.0, 2006.1, 1999.9, 2006.0)] + bars_from([2006.0] * 40, T0 + 120)
     sig, *_ = run([(T0 + 90, "BUY GOLD 2000 SL 1990 TP 2050", None)], S(), b)
-    check(abs(sig[0].entry_p - 2003.1) < 0.01 and sig[0].entry_t == T0 + 91, "entrata al secondo (1 s dopo il messaggio)",
+    # (a 31 secondi sul percorso della candela apertura → minimo → massimo → chiusura: 1999,9 + 6,2 × 0,55)
+    check(abs(sig[0].entry_p - 2003.31) < 0.01 and sig[0].entry_t == T0 + 91, "entrata al secondo (1 s dopo il messaggio)",
           (sig[0].entry_p, sig[0].entry_t))
+
+    # 20b) il resto del minuto dell'entrata conta già per SL e TP (come la copia vera)
+    b = bars_from(flat) + [(T0, 2000.0, 2012.0, 1999.9, 2011.0)] + bars_from([2005.0] * 30, T0 + 60)
+    sig, *_ = run([(T0 + 5, "BUY GOLD 2000 SL 1990 TP 2010", None)], S(), b)
+    check(sig[0].status == "vinto" and sig[0].exit_reason == "TP" and sig[0].exit_t >= sig[0].entry_t,
+          "TP preso nello stesso minuto dell'entrata", (sig[0].status, sig[0].exit_reason, sig[0].exit_t, sig[0].entry_t))
+    # due copie dello stesso canale a 5 secondi (a cavallo del minuto): stesso risultato
+    b = bars_from(flat) + [(T0, 2000.0, 2000.1, 1999.9, 2000.0), (T0 + 60, 2000.0, 2001.0, 1989.0, 2000.0)] \
+        + bars_from([2000.0] * 30, T0 + 120)
+    a1, *_ = run([(T0 + 56, "BUY GOLD 2000 SL 1990 TP 2010", None)], S(), b)
+    a2, *_ = run([(T0 + 61, "BUY GOLD 2000 SL 1990 TP 2010", None)], S(), b)
+    check(a1[0].status == a2[0].status == "perso" and a1[0].exit_reason == a2[0].exit_reason == "SL",
+          "copia 5 secondi dopo (minuto dopo): stesso SL, come la copia vera", (a1[0].status, a2[0].status))
+    # ordine limit eseguito a metà candela e TP nello stesso minuto
+    b = bars_from([2003.0] * 15) + [(T0 + 300, 2003.0, 2011.0, 1999.0, 2010.5)] + bars_from([2005.0] * 30, T0 + 360)
+    sig, *_ = run([(T0, "BUY LIMIT GOLD 2000 SL 1990 TP 2010", None)], S(), b)
+    check(sig[0].status == "vinto" and sig[0].entry_p == 2000 and sig[0].exit_reason == "TP",
+          "limit eseguito e TP preso nello stesso minuto", (sig[0].status, sig[0].entry_p, sig[0].exit_reason))
+    # ordine limit con apertura già oltre il prezzo: eseguito all'apertura, la candela conta tutta
+    b = bars_from([2003.0] * 15) + [(T0 + 300, 1999.0, 2011.0, 1998.5, 2010.5)] + bars_from([2005.0] * 30, T0 + 360)
+    sig, *_ = run([(T0, "BUY LIMIT GOLD 2000 SL 1990 TP 2010", None)], S(), b)
+    check(sig[0].status == "vinto" and sig[0].entry_p == 1999.0, "limit eseguito all'apertura (salto)",
+          (sig[0].status, sig[0].entry_p))
 
     # 21) salto oltre il TP: chiude al prezzo (migliore) di apertura
     b = bars_from(flat + [2000.0] * 5) + [(T0 + 300, 2015.0, 2016.0, 2014.0, 2015.0)] + bars_from([2015.0] * 5, T0 + 360)
@@ -424,7 +449,7 @@ def main():
     # 28) spread storico minuto per minuto (dal ponte aggiornato)
     b = [x + (50,) for x in bars_from(flat + ramp(2000, 2012, 30) + [2012] * 30)]
     sig, *_ = run([(T0, "BUY GOLD 2000 SL 1990 TP 2010", None)], S(), b, spread=0.10)
-    check(abs(sig[0].entry_p - 2000.5) < 1e-6, "spread storico della candela al posto di quello di riserva", sig[0].entry_p)
+    check(abs(sig[0].entry_p - 2000.5) < 0.01, "spread storico della candela al posto di quello di riserva", sig[0].entry_p)
 
     # 29) swap e commissioni
     wed = dt.datetime(2025, 11, 12, 10, tzinfo=dt.timezone.utc).timestamp()      # mercoledì

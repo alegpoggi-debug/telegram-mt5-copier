@@ -1,4 +1,19 @@
-3.57
+3.58
+Radar più preciso: SL e TP contano già nel minuto dell'entrata.
+- Ho ricontrollato il Radar: due canali con gli stessi messaggi alla stessa ora danno lo stesso identico risultato.
+- Ho trovato però un punto impreciso: dopo l'entrata il Radar guardava SL e TP solo dal minuto dopo, e saltava il
+  resto del minuto dell'entrata. Per questo una copia del canale che pubblica anche solo 5 secondi dopo (a cavallo
+  del minuto) poteva dare un risultato diverso: sui dati veri di un canale fino a 100 € di differenza. Ora il resto del
+  minuto conta (come nella copia vera, dove SL e TP valgono subito): con 5 secondi di ritardo la differenza è 1 €.
+  Vale anche per gli ordini limit/stop eseguiti a metà minuto.
+- Il prezzo di entrata dentro il minuto segue lo stesso percorso usato per SL e TP: i numeri cambiano di poco.
+- Le analisi fatte prima mostrano «⚠ il calcolo del Radar è stato reso più preciso…: premi Aggiorna». Per
+  confrontare due canali aggiornali tutti e due, con lo stesso periodo.
+- Differenze che restano e sono vere: una copia che pubblica 20-60 secondi dopo entra a un altro prezzo; una copia
+  con i messaggi inoltrati perde il collegamento «risposta al segnale» («TP1 preso», «chiudete», «pareggio» non sanno
+  più a quale segnale si riferiscono); impostazioni personalizzate (⚙) diverse; periodo o giorno dell'analisi diverso.
+
+Nella 3.57 (pareggio all'entrata del canale anche automatico):
 Pareggio corretto: anche quello automatico dopo il TP1, e senza la perdita dello spread.
 - Perché nella 3.56 non funzionava: il pareggio AUTOMATICO dopo il TP1 (acceso di base) restava al prezzo del
   programma e arrivava prima del messaggio del canale, che poi non cambiava più niente. Ora anche lui (e quello

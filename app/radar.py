@@ -126,6 +126,7 @@ class Report:
     specs: dict = field(default_factory=dict)        # dati del simbolo dal broker (valore del punto, swap)
     points: dict = field(default_factory=dict)       # dimensione del punto per simbolo (da MetaTrader)
     reader: int = 0                                   # versione della lettura dei segnali usata (vedi READER)
+    sim: int = 0                                      # versione del calcolo usata (vedi SIM)
 
     def to_json(self) -> str:
         d = asdict(self)
@@ -151,6 +152,8 @@ def save_report(rep: Report):
 # 2 = 3.40: TP in pips, più TP con «/», errori di battitura negli SL/TP, protezione dai messaggi non istruzioni
 # 4 = 3.48: frasi al negativo, SL in pips, «buy above», «SL a +20 pips», metà + nuovo SL, più lingue
 READER = 4
+# versione del calcolo: 1 = 3.58, SL e TP controllati anche nel resto del minuto dell'entrata
+SIM = 1
 
 _REPORTS: dict = {}            # analisi già lette: si rileggono dal disco solo se il file cambia
 _REPORTS_LOCK = threading.Lock()
@@ -267,6 +270,32 @@ def price_at(bars, times, t):
     return o + (c - o) * frac, i
 
 
+def _path(bar) -> list:
+    """Percorso del prezzo dentro una candela al minuto: apertura → minimo → massimo → chiusura (se sale) o apertura
+    → massimo → minimo → chiusura (se scende), 20 secondi per tratto. Lo stesso per entrata, SL e TP."""
+    o, h, l_, c = bar[1], bar[2], bar[3], bar[4]
+    return [o, l_, h, c] if c >= o else [o, h, l_, c]
+
+
+def path_at(bar, frac: float):
+    """(prezzo, tratto, frazione del tratto) nel percorso della candela a frac (0-1) del minuto."""
+    pth = _path(bar)
+    pos = min(max(frac, 0.0), 1.0) * 3
+    k = min(2, int(pos))
+    f = pos - k
+    return pth[k] + (pth[k + 1] - pth[k]) * f, k, f
+
+
+def path_cross(bar, level: float):
+    """(tratto, frazione) del primo punto in cui il percorso della candela tocca level ((0, 0) se già all'apertura)."""
+    pth = _path(bar)
+    for k in range(3):
+        a, b = pth[k], pth[k + 1]
+        if min(a, b) <= level <= max(a, b):
+            return k, (0.0 if a == b else (level - a) / (b - a))
+    return 0, 0.0
+
+
 def _nights(t1, t2, swap3):
     """Notti di swap tra due istanti (ora del broker). swap3: giorno del triplo (0=domenica … 6=sabato)."""
     n = 0
@@ -359,6 +388,9 @@ def simulate_signal(sig: RSignal, bars: list, events: list, s: dict, spread: flo
     t_exec = sig.t + EXEC_DELAY
     waited = False          # entrata dopo un'attesa (prezzo o ordine pendente): i messaggi di prima non la riguardano
     # ---- entrata
+    # candela dell'entrata e punto del suo percorso: il resto di quel minuto conta già per SL e TP (prima si
+    # guardava solo dal minuto dopo: due copie dello stesso canale a pochi secondi davano risultati diversi)
+    entry_part = None
     if sig.otype == "market":
         bid, i = price_at(bars, times, t_exec)
         if bid is None:                         # messaggio in un momento senza prezzi (es. mercato chiuso)
@@ -367,8 +399,13 @@ def simulate_signal(sig: RSignal, bars: list, events: list, s: dict, spread: flo
                 sig.status = "senza prezzi"
                 return
             bid, entry_t = bars[i][1], bars[i][0]
+            entry_part = (i, 0, 0.0)
         else:
             entry_t = t_exec
+            fe = (t_exec - times[i]) / 60
+            if fe < 1:
+                bid, k0, f0 = path_at(bars[i], fe)
+                entry_part = (i, k0, f0)
         first_check = i + 1
         price = bid + sp(i) if buy else bid
         # prezzi accettati (come la copia vera): margine dal prezzo del segnale dalla parte sfavorevole,
@@ -412,6 +449,7 @@ def simulate_signal(sig: RSignal, bars: list, events: list, s: dict, spread: flo
                     sig.status = "ignorato: prezzo lontano da quello del segnale"
                 return
             first_check, price, entry_t = found[0], found[1], bars[found[0]][0]
+            entry_part = None                   # entrata all'apertura della candela: la si controlla tutta
             waited = True
         entry_p = price
     else:
@@ -441,6 +479,9 @@ def simulate_signal(sig: RSignal, bars: list, events: list, s: dict, spread: flo
             return
         first_check = found[0] + 1
         entry_t, entry_p = bars[found[0]][0], found[1]
+        jf = found[0]
+        open_fill = abs(found[1] - (bars[jf][1] + (sp(jf) if buy else 0.0))) < 1e-9
+        entry_part = (jf, 0, 0.0) if open_fill else (jf,) + path_cross(bars[jf], e - (sp(jf) if buy else 0.0))
     sig.entry_t, sig.entry_p = entry_t, entry_p
 
     # ---- SL / TP come farebbe il programma
@@ -544,8 +585,9 @@ def simulate_signal(sig: RSignal, bars: list, events: list, s: dict, spread: flo
         if s["be_on_tp1"]:
             to_be(be_level(j))
 
-    def walk(j):
-        """Percorso del prezzo dentro la candela j: SL e TP nell'ordine in cui vengono toccati."""
+    def walk(j, part=None):
+        """Percorso del prezzo dentro la candela j: SL e TP nell'ordine in cui vengono toccati.
+        part = (tratto, frazione): solo il resto della candela dopo l'entrata."""
         t, o, h, l_, c = bars[j][:5]
         spj = 0.0 if buy else sp(j)
         # scorciatoia (stesso identico risultato): se nessuno SL/TP sta dentro il minimo-massimo della candela,
@@ -569,7 +611,7 @@ def simulate_signal(sig: RSignal, bars: list, events: list, s: dict, spread: flo
             lv = sub[kind]
             return None if lv is None else (lv if buy else lv - spj)
         for sub in subs:                # salto in apertura oltre SL o TP
-            if sub["open"] <= 0:
+            if sub["open"] <= 0 or part is not None:
                 continue
             slb, tpb = trig(sub, "sl"), trig(sub, "tp")
             px = o if buy else o + spj
@@ -579,8 +621,12 @@ def simulate_signal(sig: RSignal, bars: list, events: list, s: dict, spread: flo
                 close(sub, sub["open"], px, t, "tp")
                 on_tp(j)
         path = [o, l_, h, c] if c >= o else [o, h, l_, c]
-        for seg in range(3):
+        for seg in range(0 if part is None else part[0], 3):
             a, b = path[seg], path[seg + 1]
+            f_in = 0.0                          # dove comincia il tratto (dopo l'entrata, nel minuto dell'entrata)
+            if part is not None and seg == part[0]:
+                f_in = part[1]
+                a = a + (b - a) * f_in
             start = 0.0
             while True:
                 best = None
@@ -602,11 +648,14 @@ def simulate_signal(sig: RSignal, bars: list, events: list, s: dict, spread: flo
                 if best is None:
                     break
                 f, sub, kind = best
-                close(sub, sub["open"], sub[kind], t + int(20 * (seg + f)), "tp" if kind == "tp" else sl_reason(sub))
+                close(sub, sub["open"], sub[kind], t + int(20 * (seg + f_in + (1 - f_in) * f)),
+                      "tp" if kind == "tp" else sl_reason(sub))
                 if kind == "tp":
                     on_tp(j)
                 start = f
 
+    if entry_part is not None:          # resto del minuto dell'entrata
+        walk(entry_part[0], entry_part[1:])
     ev = sorted(e for e in events if e[0] >= sig.t and e[1] != "cancel")
     if waited:
         # messaggi arrivati mentre l'operazione non era ancora aperta: non la riguardano
@@ -1471,7 +1520,7 @@ async def scan(engine, cid: int, name: str, days: int, progress=lambda text: Non
     rep = Report(cid, name, days, generated, signals, rmsgs, stats, equity, spreads=spread_pts,
                  usd_to_acc=usd_to_acc, currency=currency if (usd_to_acc or specs) else "USD", note=note,
                  precise=precise and bool(specs), settings_sig=settings_sig(s), specs=specs, points=points,
-                 reader=READER)
+                 reader=READER, sim=SIM)
     save_report(rep)
     if stats.get("honesty"):
         try:

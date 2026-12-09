@@ -294,11 +294,27 @@ def main():
           "spread reale letto da MetaTrader", (rep.spreads, rw.lbl_progress.text()))
     check(rep.currency == "EUR" and abs(rep.usd_to_acc - 1 / 1.08005) < 1e-6, "cambio dollaro/euro", rep.usd_to_acc)
     check(rep.precise and "dati esatti dal ponte" in rw.lbl_progress.text(), "dati esatti dal ponte aggiornato")
+    check(rep.sim == radar.SIM and "più preciso" not in rw.lbl_progress.text(), "analisi nuova: nessun avviso sul calcolo")
+    rep.sim = 0
+    radar.save_report(rep)
+    rw.show_saved()
+    check("reso più preciso" in rw.lbl_progress.text() and "Aggiorna" in rw.lbl_progress.text(),
+          "analisi fatta con il calcolo di prima: invito a premere «Aggiorna»", rw.lbl_progress.text())
+    rep.sim = radar.SIM
+    radar.save_report(rep)
+    rw.show_saved()
+    check("più preciso" not in rw.lbl_progress.text(), "dopo l'aggiornamento l'avviso sparisce")
     done = [x for x in rep.signals if x.status in ("vinto", "perso", "pareggio", "aperto")]
     check(all(abs(x.vpp_acc - 0.92592593) < 1e-9 for x in done), "valore del punto esatto in euro dal ponte")
     check(all(x.swap_lot is not None for x in done), "swap calcolato (0 per le operazioni chiuse in giornata)")
-    check(all(abs((x.entry_p - x.entry) - 0.30) < 0.25 for x in done if x.side == "buy" and x.entry),
-          "BUY: entrata con lo spread storico (30 punti)")
+    def bid_at(ts):              # prezzo sul percorso della candela finta di MetaTrader in quell'istante
+        b0 = ts // 60 * 60
+        o, c = round(price(b0), 2), round(price(b0 + 60), 2)
+        return radar.path_at((b0, o, max(o, c) + .3, min(o, c) - .3, c), (ts - b0) / 60)[0]
+    buys = [x for x in done if x.side == "buy" and x.entry]
+    check(buys and all(abs(x.entry_p - (bid_at(x.entry_t) + 0.30)) < 0.011 for x in buys),
+          "BUY: entrata con lo spread storico (30 punti)",
+          [(x.entry_t, x.entry_p, round(bid_at(x.entry_t) + 0.30, 4)) for x in buys][:5])
     # commissione: abbassa il risultato di 7 € × lotto × posizioni
     def set_estimate(lot, comm):
         rw.sp_lot.setValue(lot)

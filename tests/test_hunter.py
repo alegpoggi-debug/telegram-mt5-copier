@@ -357,7 +357,8 @@ async def run():
     import tests.test_optimizer as TO
     eng.settings.update({"min_sl_distance_pips": 95, "days": list(range(7)), "multi_tp_mode": "split",
                          "zone_wait": False})                      # impostazioni scarse per questo canale
-    TO.make_report(TO.make_bars(), R.effective_settings(eng.settings.get(), TO.CID))
+    # 16 settimane: con dati casuali più corti la proposta «costante» dipende troppo dal caso
+    TO.make_report(TO.make_bars(weeks=16), R.effective_settings(eng.settings.get(), TO.CID))
     t0 = time.time()
     tl = await h.tailor({"id": TO.CID, "name": "Prova"}, R.load_report(TO.CID))
     check(tl and tl["cfg"] and tl["money"] > 0 and tl["changes"], "trova impostazioni su misura che guadagnano", tl)
