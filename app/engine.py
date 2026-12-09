@@ -138,6 +138,7 @@ class Engine:
         self.day = None
         self._prev_positions: dict[int, dict] = {}
         self._last_modify: dict[int, float] = {}
+        self._be_spreads: dict[int, float] = {}    # spread al primo pareggio di ogni posizione
         self._seen: dict = {}   # impronte dei messaggi recenti (protezione dai doppi)
         self.journal: collections.deque = collections.deque(maxlen=80)   # ultimi messaggi e cosa ne è stato
         # segnali arrivati senza Stop Loss («GOLD BUY NOW»): aspettano SL e TP nel messaggio dopo del canale
@@ -1294,12 +1295,10 @@ class Engine:
         return out
 
     async def breakeven(self, tickets, offset_points=None, channel: bool = False) -> list[str]:
-        """SL a pareggio. channel=True: l'ha chiesto il canale («SL a pareggio», «TP raggiunto», «chiudete metà e
-        pareggio»): lo SL va all'entrata SCRITTA nel segnale, come il canale, e non dove è entrato il programma
-        (che può essere un po' più su o più giù): così non si chiude «a pareggio» quando il canale non l'ha fatto.
-        Se l'entrata scritta manca, non ha senso o il prezzo è già oltre, si usa quella del programma (come prima).
-        I pareggi automatici del programma (dopo un TP, dopo X punti) restano all'entrata del programma."""
-        from .radar import channel_be_base
+        """SL a pareggio. channel=True (pareggi del canale e automatici: «SL a pareggio», «TP raggiunto», «chiudete
+        metà e pareggio», dopo il TP1): se il programma è entrato peggio del canale, lo SL va all'entrata del canale
+        (vedi radar.channel_be_base), così non si chiude «a pareggio» quando il canale non l'ha fatto. Uno SL rimasto
+        al pareggio del programma passa a quello del canale. Il bottone «pareggio» resta all'entrata del programma."""
         out = []
         for t in tickets:
             kind, p = self._find(int(t))
@@ -1309,24 +1308,43 @@ class Engine:
             off = ps["be_offset_points"] if offset_points is None else offset_points
             pt = self._point(p["symbol"])
             sgn = 1 if p["side"] == "buy" else -1
-            be = p["price_open"] + sgn * off * pt
-            note = ""
-            if channel:
-                written, sl0 = self._written_entry(p)
-                base = channel_be_base(p["side"], p["price_open"], written, sl0, ps)
-                if base != p["price_open"]:
-                    be_w = base + sgn * off * pt
-                    if level_problem("move_sl", p, be_w) is None:
-                        be = be_w
-                        note = (f"#{t}: pareggio all'entrata scritta dal canale {written:g} (il programma era "
-                                f"entrato a {p['price_open']:g})")
-            if p["sl"] and ((sgn > 0 and p["sl"] >= be) or (sgn < 0 and p["sl"] <= be)):
+            be, note = self._be_level(p, ps, off) if channel else (p["price_open"] + sgn * off * pt, "")
+            prog_be = p["price_open"] + sgn * ps["be_offset_points"] * pt
+            back = bool(note) and bool(p["sl"]) and abs(p["sl"] - prog_be) < pt / 2 and abs(p["sl"] - be) >= pt / 2
+            if p["sl"] and not back and ((sgn > 0 and p["sl"] >= be) or (sgn < 0 and p["sl"] <= be)):
                 out.append(f"#{t} già a pareggio o meglio")
                 continue
             if note:
                 out.append(note)
             out += await self.modify([t], sl=round(be, 8))
         return out or ["nessuna posizione da portare a pareggio"]
+
+    def _be_level(self, p, ps, off) -> tuple[float, str]:
+        """(livello del pareggio, nota): entrata del programma + margine o, se il programma è entrato peggio del
+        canale, l'entrata del canale + margine (se il prezzo non è già oltre: lì lo SL chiuderebbe subito)."""
+        from .radar import channel_be_base
+        pt = self._point(p["symbol"])
+        sgn = 1 if p["side"] == "buy" else -1
+        be = p["price_open"] + sgn * off * pt
+        written, sl0 = self._written_entry(p)
+        # spread preso al primo pareggio della posizione e poi tenuto: un picco di spread non lo sposta di nuovo
+        sp = self._be_spreads.setdefault(int(p["ticket"]), self._spread(p["symbol"]))
+        base = channel_be_base(p["side"], p["price_open"], written, sl0, ps, sp)
+        if base != p["price_open"]:
+            be_w = base + sgn * off * pt
+            if level_problem("move_sl", p, be_w) is None:
+                return be_w, (f"#{p['ticket']}: pareggio all'entrata del canale {base:g} (il programma era entrato "
+                              f"a {p['price_open']:g})")
+        return be, ""
+
+    def _spread(self, sym) -> float:
+        """Spread attuale (ask − bid) dallo stato di MetaTrader, 0 se non si sa."""
+        info = ((self.state or {}).get("symbols") or {}).get(sym) or {}
+        try:
+            a, b = float(info.get("ask") or 0), float(info.get("bid") or 0)
+        except (TypeError, ValueError):
+            return 0.0
+        return a - b if a > 0 and b > 0 and a >= b else 0.0
 
     def _written_entry(self, p) -> tuple[float | None, float | None]:
         """(entrata scritta dal canale per questa posizione, SL del segnale): l'entrata del segnale o, per le entrate
@@ -1427,6 +1445,8 @@ class Engine:
         except Exception:
             log.exception("scadenza ordini")
         positions = {p["ticket"]: p for p in self.my_positions()}
+        if len(self._be_spreads) > 500:
+            self._be_spreads = {t: v for t, v in self._be_spreads.items() if t in positions}
         # 1) TP preso su una posizione → pareggio sulle altre dello stesso segnale
         if self._prev_positions:
             for t, old in self._prev_positions.items():
@@ -1442,7 +1462,7 @@ class Engine:
                 others = [p["ticket"] for p in positions.values() if self.db.key_for(p["ticket"], p["comment"]) == k]
                 if others:
                     self.ui.on_log(f"TP preso su #{t}: sposto a pareggio le altre posizioni del segnale #{k}", "ok")
-                    for x in await self.breakeven(others):
+                    for x in await self.breakeven(others, channel=True):
                         self.ui.on_log(f"  → {x}", "trade")
         self._prev_positions = positions
         # 2) pareggio dopo X punti e trailing stop
@@ -1456,9 +1476,10 @@ class Engine:
             buy = p["side"] == "buy"
             gain = ((p["price_current"] - p["price_open"]) if buy else (p["price_open"] - p["price_current"])) / pt
             if s["be_after_points"] and gain >= s["be_after_points"]:
-                be = p["price_open"] + (s["be_offset_points"] * pt if buy else -s["be_offset_points"] * pt)
+                be, note = self._be_level(p, s, s["be_offset_points"])
                 if not p["sl"] or (buy and p["sl"] < be - pt / 2) or (not buy and p["sl"] > be + pt / 2):
-                    self.ui.on_log(f"#{t} {p['symbol']}: +{gain:.0f} punti, sposto SL a pareggio", "ok")
+                    self.ui.on_log(f"#{t} {p['symbol']}: +{gain:.0f} punti, sposto SL a pareggio"
+                                   + (f" ({note.split(': ', 1)[1]})" if note else ""), "ok")
                     for x in await self.modify([t], sl=round(be, 8)):
                         self.ui.on_log(f"  → {x}", "trade")
                     continue

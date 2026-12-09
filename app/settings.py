@@ -197,11 +197,13 @@ SCHEMA = {
         ("updates_target", "Gli aggiornamenti senza 'rispondi' valgono per", "choice", [("last_signal", "L'ultimo segnale del canale"), ("all_channel", "Tutte le posizioni del canale")], "Se il messaggio è una risposta a un segnale vale sempre per quel segnale."),
         ("follow_edits", "Segui i messaggi modificati (aggiorna SL/TP o apre se diventa un segnale)", "bool", None, None),
         ("follow_breakeven", "Esegui 'SL a pareggio' del canale", "bool", None, None),
-        ("be_channel_price", "Pareggio del canale: dove va lo SL", "choice",
-         [("signal", "All'entrata scritta dal canale (consigliato)"), ("fill", "Al prezzo in cui è entrato il programma")],
-         "Come il canale: anche se il programma è entrato un po' più su o più giù, lo SL va all'entrata scritta nel "
-         "segnale, così non chiudi a pareggio quando il canale non l'ha fatto. Vale per 'SL a pareggio', 'TP raggiunto' "
-         "e 'chiudete parziale e pareggio'. Se l'entrata scritta manca o non va bene si usa quella del programma."),
+        ("be_channel_price", "Pareggio se il programma è entrato peggio del canale", "choice",
+         [("signal", "SL all'entrata del canale (consigliato)"), ("fill", "SL all'entrata del programma")],
+         "Se il programma è entrato peggio del canale (più su in un BUY, più giù in un SELL, per esempio nel margine), "
+         "il pareggio mette lo SL all'entrata del canale (nei BUY più lo spread), così non chiudi a pareggio quando "
+         "il canale non l'ha fatto. Se è entrato uguale o meglio resta la sua entrata. Vale per i pareggi del canale "
+         "('SL a pareggio', 'TP raggiunto') e per quelli automatici (dopo il TP1, dopo X punti). "
+         "«Migliora impostazioni» prova tutte e due e ti dice quale guadagna di più sul canale."),
         ("follow_move_sl", "Esegui 'nuovo SL a …' del canale", "bool", None, None),
         ("follow_move_tp", "Esegui 'nuovo TP a …' del canale", "bool", None, None),
         ("follow_add_entry", "Esegui 'aggiungi un'entrata a …' del canale", "bool", None,

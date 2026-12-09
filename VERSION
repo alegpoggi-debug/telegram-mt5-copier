@@ -1,4 +1,25 @@
-3.56
+3.57
+Pareggio corretto: anche quello automatico dopo il TP1, e senza la perdita dello spread.
+- Perché nella 3.56 non funzionava: il pareggio AUTOMATICO dopo il TP1 (acceso di base) restava al prezzo del
+  programma e arrivava prima del messaggio del canale, che poi non cambiava più niente. Ora anche lui (e quello
+  «dopo X punti») usa l'entrata del canale. Se lo SL era rimasto al prezzo del programma, il messaggio di pareggio
+  del canale lo porta all'entrata del canale.
+- Perché il guadagno era sceso: nei BUY il programma compra all'ask, cioè un po' sopra il prezzo scritto (lo
+  spread): con lo SL al prezzo scritto ogni pareggio diventava una piccola perdita. E quando il programma era
+  entrato MEGLIO del canale, lo SL veniva stretto e chiudeva prima. Corretto:
+  • l'entrata del canale si usa solo se il programma è entrato PEGGIO (più su in un BUY, più giù in un SELL, per
+    esempio nel margine): sono i pareggi «finti», quando il canale non chiude;
+  • nei BUY si conta lo spread (l'entrata vera del canale è il prezzo scritto + lo spread);
+  • se il programma è entrato uguale o meglio, tutto come prima.
+- Provato sui dati veri dei canali che mi avevi mandato: più guadagno su 3 canali su 4 (per esempio +1324 → +1664 €
+  e +5055 → +5171 € con TP separati e pareggio); sul quarto uguale con le sue impostazioni e un po' meno con TP
+  separati e pareggio (+59 → −15 €).
+- Per questo «Migliora impostazioni» ora prova tutte e due le regole e ti propone quella che guadagna di più sul
+  canale. L'impostazione è in Impostazioni → Trading → Messaggi del canale → «Pareggio se il programma è entrato
+  peggio del canale» (anche per un solo canale).
+- Il bottone «pareggio» resta all'entrata del programma.
+
+Nella 3.56 (pareggio del canale all'entrata scritta):
 Pareggio del canale all'entrata scritta nel segnale (non più al prezzo in cui è entrato il programma).
 - Quando il canale scrive «SL a pareggio» (o «TP raggiunto», o «chiudete metà e pareggio»), lo SL ora va
   all'entrata SCRITTA nel segnale, come fa il canale. Esempio: segnale BUY a 2000, il programma è entrato a 2003:

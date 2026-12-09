@@ -119,8 +119,9 @@ def main():
     QMessageBox.information = staticmethod(lambda *a, **k: None)
     eng = types.SimpleNamespace(settings=SettingsStore(DATA_DIR / "settings.json"))
     # impostazioni attuali volutamente scarse (SL minimo enorme: quasi nessuna operazione) → deve proporre di meglio
+    # (pareggio all'entrata del programma: i segnali di prova sono costruiti apposta lontani dal prezzo)
     eng.settings.update({"days": list(range(7)), "multi_tp_mode": "split", "zone_wait": False,
-                         "min_sl_distance_pips": 95})
+                         "min_sl_distance_pips": 95, "be_channel_price": "fill"})
     radar_s = radar.effective_settings(eng.settings.get(), CID)
 
     # ---- dati mancanti: messaggio chiaro, nessun errore
@@ -189,8 +190,11 @@ def main():
     check(len(keys) == len(ex), "terza ricerca senza doppioni", len(ex))
     for k, vals in (("sl_adjust_points", optimizer.SL_ADJ), ("be_offset_points", optimizer.BE_OFF),
                     ("trailing_points", optimizer.TRAILS), ("direction_filter", optimizer.DIRS),
-                    ("tp_adjust_points", optimizer.TP_ADJ)):
+                    ("tp_adjust_points", optimizer.TP_ADJ), ("be_channel_price", optimizer.BE_BASE)):
         check({c.get(k) for c in ex if k in c} >= set(vals), f"terza ricerca prova «{optimizer.LABELS[k]}»")
+    ch = optimizer.changes({"be_channel_price": "signal"}, {"be_channel_price": "fill"})
+    check(ch == [("Pareggio se il programma è entrato peggio del canale", "SL all'entrata del canale",
+                  "SL all'entrata del programma")], "proposta del pareggio spiegata", ch)
     best0 = fake[0][0]
     check(any(c.get("sl_adjust_points") == 300 and c.get("trailing_points") == 800 and c.get("be_offset_points") == 10
               and optimizer.family(c) == optimizer.family(best0) for c in ex),

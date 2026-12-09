@@ -212,7 +212,7 @@ async def main():
     await send(2, "SL a pareggio", reply=1)
     check(all(abs(p["sl"] - 2000.10) < 1e-6 for p in eng.my_positions()), "pareggio + offset", eng.my_positions())
 
-    # ---------------------------------------------------------- 2b. pareggio del canale all'entrata SCRITTA nel segnale
+    # ---------------------------------------------------------- 2b. pareggio all'entrata del canale se entrato peggio
     def bes():
         return sorted(round(p["sl"], 2) for p in eng.my_positions())
 
@@ -227,7 +227,8 @@ async def main():
     await refresh()
     await send(3002, "SL a pareggio", reply=3001)
     check(bes() == [2000.1], "pareggio del canale: SL all'entrata scritta 2000 (+ offset), non a 2003", bes())
-    check(logged("pareggio all'entrata scritta dal canale 2000"), "pareggio del canale: scritto nel registro")
+    check(logged("pareggio all'entrata del canale 2000 (il programma era entrato a 2003)"),
+          "pareggio del canale: scritto nel registro")
 
     await reset()
     ea.price["XAUUSD.m"] = 1997.0                       # SELL entrato 3 $ sotto l'entrata scritta
@@ -269,7 +270,7 @@ async def main():
     ea.price["XAUUSD.m"] = 1999.5                       # già sotto l'entrata scritta: lì lo SL chiuderebbe subito
     await refresh()
     await send(3012, "SL a pareggio", reply=3011)
-    check(2000.1 not in bes() and not logged("entrata scritta"),
+    check(2000.1 not in bes() and not logged("entrata del canale"),
           "prezzo già oltre l'entrata scritta: si usa quella del programma (come prima)", bes())
 
     await reset(tp_hit_action="partial_be", tp_hit_partial_percent=50, fixed_lot=0.1)
@@ -306,7 +307,71 @@ async def main():
     await refresh()
     await eng._auto_manage()
     await refresh()
-    check(bes() == [2003.1], "pareggio AUTOMATICO del programma dopo il TP1: resta all'entrata del programma", bes())
+    check(bes() == [2000.1] and logged("pareggio all'entrata del canale 2000"),
+          "pareggio AUTOMATICO dopo il TP1: anche lui all'entrata del canale (era il problema)", bes())
+
+    await reset()
+    ea.price["XAUUSD.m"] = 1997.0                       # BUY entrato MEGLIO del canale (più giù)
+    await send(3019, "BUY GOLD 2000 SL 1990 TP 2020")
+    ea.price["XAUUSD.m"] = 2005.0
+    await refresh()
+    await send(3020, "SL a pareggio", reply=3019)
+    check(bes() == [1997.1] and not logged("entrata del canale"),
+          "entrato meglio del canale: pareggio all'entrata del programma, come prima (lo SL non si stringe)", bes())
+
+    await reset()
+    ea.price["XAUUSD.m"] = 1997.0                       # SELL entrato peggio (più giù): sopra, all'entrata del canale
+    await send(3021, "SELL GOLD 2000 SL 2010 TP 1980")
+    ea.price["XAUUSD.m"] = 1990.0
+    await refresh()
+    await eng.breakeven([p["ticket"] for p in eng.my_positions()], channel=True)
+    await refresh()
+    check(bes() == [1999.9], "SELL entrato peggio: pareggio all'entrata del canale", bes())
+
+    real_spread = eng._spread
+    eng._spread = lambda sym: 0.30                      # spread di 30 punti: i BUY comprano all'ask
+    eng._be_spreads.clear()
+    await reset()
+    ea.price["XAUUSD.m"] = 2003.0
+    await send(3022, "BUY GOLD 2000 SL 1990 TP 2020")
+    ea.price["XAUUSD.m"] = 2005.0
+    await refresh()
+    await send(3023, "SL a pareggio", reply=3022)
+    check(bes() == [2000.4], "BUY: entrata vera del canale = scritta + spread (2000,30) + margine", bes())
+    await reset()
+    ea.price["XAUUSD.m"] = 2000.3                       # entrato solo per lo spread: nessuna perdita al pareggio
+    await send(3024, "BUY GOLD 2000 SL 1990 TP 2020")
+    ea.price["XAUUSD.m"] = 2005.0
+    await refresh()
+    await send(3025, "SL a pareggio", reply=3024)
+    check(bes() == [2000.4] and not logged("entrata del canale"),
+          "BUY entrato al prezzo scritto + spread: pareggio come prima (+ margine, mai in perdita)", bes())
+    eng._spread = real_spread
+
+    await reset()
+    ea.price["XAUUSD.m"] = 2003.0
+    await send(3026, "BUY GOLD 2000 SL 1990 TP 2020")
+    ea.price["XAUUSD.m"] = 2005.0
+    await refresh()
+    await eng.button("breakeven")
+    await refresh()
+    check(bes() == [2003.1], "bottone «pareggio»: all'entrata del programma (come prima)", bes())
+    await send(3027, "SL a pareggio", reply=3026)
+    check(bes() == [2000.1], "poi il canale scrive «pareggio»: lo SL passa all'entrata del canale", bes())
+
+    await reset(be_after_points=300, be_on_tp1=False)
+    ea.price["XAUUSD.m"] = 2003.0
+    await send(3028, "BUY GOLD 2000 SL 1990 TP 2050")
+    ea.price["XAUUSD.m"] = 2006.5
+    await refresh()
+    await eng._auto_manage()
+    await refresh()
+    check(bes() == [2000.1], "pareggio automatico dopo X punti: all'entrata del canale", bes())
+    n0 = len(ea.received)
+    eng._last_modify.clear()
+    await eng._auto_manage()
+    await refresh()
+    check(bes() == [2000.1] and len(ea.received) == n0, "e non lo rimette all'entrata del programma al giro dopo")
     ea.price["XAUUSD.m"] = 2000.0
 
     # ---------------------------------------------------------- 3. chiusura parziale

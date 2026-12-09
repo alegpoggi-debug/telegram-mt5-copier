@@ -26,7 +26,8 @@ KEYS = ["multi_tp_mode", "tp_index", "be_on_tp1", "lot_split", "zone_wait", "zon
         "be_after_points", "tp_hit_action", "min_sl_distance_pips",
         # impostazioni in più, provate nella terza ricerca (sui dati veri: SL un po' più largo e pareggio esatto
         # migliorano anche i mesi mai visti; il trailing largo riduce i cali)
-        "sl_adjust_points", "be_offset_points", "trailing_points", "direction_filter", "tp_adjust_points"]
+        "sl_adjust_points", "be_offset_points", "trailing_points", "direction_filter", "tp_adjust_points",
+        "be_channel_price"]
 
 # con «una posizione per ogni TP» il lotto si divide in parti uguali tra le posizioni: stesso rischio totale
 # del segnale delle altre scelte (altrimenti 3 TP = 3 volte i soldi in gioco e 3 volte i cali)
@@ -51,6 +52,7 @@ BE_OFF = (0, 10, 50)                  # margine del pareggio
 TRAILS = (0, 800, 1200)               # trailing stop (0 = spento); più stretto toglie i guadagni migliori
 DIRS = ("both", "buy", "sell")
 TP_ADJ = (0, 100)                     # TP anticipato di qualche punto
+BE_BASE = ("signal", "fill")          # pareggio all'entrata del canale (se il programma è entrato peggio) o sua
 
 LABELS = {
     "multi_tp_mode": "Segnali con più TP", "be_on_tp1": "Pareggio dopo il primo TP",
@@ -60,6 +62,7 @@ LABELS = {
     "tp_index": "TP scelto", "lot_split": "Ripartizione del lotto tra i TP",
     "sl_adjust_points": "Stop Loss più largo di", "be_offset_points": "Margine del pareggio",
     "trailing_points": "Trailing stop", "direction_filter": "Direzione", "tp_adjust_points": "Take Profit anticipato di",
+    "be_channel_price": "Pareggio se il programma è entrato peggio del canale",
 }
 
 
@@ -88,6 +91,8 @@ def describe_value(key, value, s=None) -> str:
         return "spento" if not value else f"a {value} punti"
     if key == "direction_filter":
         return {"both": "BUY e SELL", "buy": "solo BUY", "sell": "solo SELL"}.get(value, str(value))
+    if key == "be_channel_price":
+        return "SL all'entrata del programma" if value == "fill" else "SL all'entrata del canale"
     if key == "lot_split":
         if not value:
             return "lotto intero su ogni posizione"
@@ -316,7 +321,7 @@ def stage3(results: list, top: int = 6) -> list[dict]:
             out.append(c)
     for c0 in tops:
         for k, vals in (("sl_adjust_points", SL_ADJ), ("be_offset_points", BE_OFF), ("trailing_points", TRAILS),
-                        ("direction_filter", DIRS), ("tp_adjust_points", TP_ADJ)):
+                        ("direction_filter", DIRS), ("tp_adjust_points", TP_ADJ), ("be_channel_price", BE_BASE)):
             for v in vals:
                 add(dict(c0, **{k: v}))
     for c0 in tops[:3]:

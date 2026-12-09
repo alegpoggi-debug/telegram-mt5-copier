@@ -233,6 +233,11 @@ def main():
     check(cb("buy", 2003, 1985, 1990, S()) == 2003, "entrata scritta oltre lo SL (lettura sbagliata): del programma")
     check(cb("buy", 2003, 2030, 1990, S()) == 2003, "entrata scritta lontanissima: del programma")
     check(cb("buy", 2003, 2001, None, S()) == 2001, "senza SL scritto: entrata vicina accettata")
+    check(cb("buy", 1997, 2000, 1990, S()) == 1997, "BUY entrato meglio del canale: entrata del programma")
+    check(cb("sell", 2003, 2000, 2010, S()) == 2003, "SELL entrato meglio del canale: entrata del programma")
+    check(abs(cb("buy", 2003, 2000, 1990, S(), 0.3) - 2000.3) < 1e-9, "BUY: entrata del canale + spread")
+    check(cb("buy", 2000.3, 2000, 1990, S(), 0.3) == 2000.3, "BUY entrato solo per lo spread: come prima")
+    check(cb("buy", 2000.2, 2000, 1990, S(), 0.3) == 2000.2, "BUY con spread più grande dello scarto: come prima")
     b = bars_from([2003.0] * 15 + ramp(2003, 2006, 5) + [2006.0] * 10 + ramp(2006, 2001.5, 10)
                   + ramp(2001.5, 2021, 30) + [2021.0] * 5)
     msgs = [(T0, "BUY GOLD 2000 SL 1990 TP 2020", None), (T0 + 900, "SL a pareggio", 1)]
@@ -253,6 +258,31 @@ def main():
     check((sig[0].exit_reason, round(sig[0].points)) == (old[0].exit_reason, round(old[0].points)),
           "prezzo già sotto l'entrata scritta: come prima", (sig[0].exit_reason, sig[0].points, old[0].points))
     check("be_channel_price" in radar.SIM_KEYS, "il Radar rifà i conti se cambia l'impostazione")
+    # pareggio AUTOMATICO dopo il TP1: anche lui all'entrata del canale (il calo a 2001,5 non chiude la seconda)
+    b = bars_from([2003.0] * 15 + ramp(2003, 2011, 10) + ramp(2011, 2001.5, 15) + ramp(2001.5, 2021, 30)
+                  + [2021.0] * 5)
+    msgs2 = [(T0, "BUY GOLD 2000 SL 1990 TP 2010 TP 2020", None)]
+    sig, *_ = run(msgs2, S(be_on_tp1=True), b)
+    check(sig[0].exit_reason == "TP" and abs(sig[0].points - (700 + 1700)) < 1,
+          "TP1 + pareggio automatico all'entrata del canale: la seconda arriva al TP2", (sig[0].exit_reason, sig[0].points))
+    sig, *_ = run(msgs2, S(be_on_tp1=True, be_channel_price="fill"), b)
+    check(sig[0].exit_reason == "TP + pareggio" and abs(sig[0].points - (700 + 10)) < 1,
+          "con «entrata del programma»: la seconda chiude a pareggio come prima", (sig[0].exit_reason, sig[0].points))
+    # pareggio dopo X punti: all'entrata del canale
+    b = bars_from([2003.0] * 15 + ramp(2003, 2007, 10) + ramp(2007, 2001.5, 10) + ramp(2001.5, 2021, 30)
+                  + [2021.0] * 5)
+    sig, *_ = run([(T0, "BUY GOLD 2000 SL 1990 TP 2020", None)], S(be_on_tp1=False, be_after_points=300), b)
+    check(sig[0].exit_reason == "TP", "pareggio dopo X punti all'entrata del canale: arriva al TP", sig[0].exit_reason)
+    sig, *_ = run([(T0, "BUY GOLD 2000 SL 1990 TP 2020", None)],
+                  S(be_on_tp1=False, be_after_points=300, be_channel_price="fill"), b)
+    check(sig[0].exit_reason == "Pareggio", "con «entrata del programma»: pareggio come prima", sig[0].exit_reason)
+    # entrato MEGLIO del canale: niente cambia
+    b = bars_from([1997.0] * 15 + ramp(1997, 2006, 10) + ramp(2006, 1999.5, 10) + ramp(1999.5, 2021, 30)
+                  + [2021.0] * 5)
+    a1, *_ = run(msgs, S(), b)
+    a2, *_ = run(msgs, S(be_channel_price="fill"), b)
+    check((a1[0].exit_reason, round(a1[0].points)) == (a2[0].exit_reason, round(a2[0].points)) == ("TP", 2300),
+          "entrato meglio del canale: stesso risultato di prima", (a1[0].exit_reason, a1[0].points))
 
     # 12) segnale senza SL ignorato (impostazione predefinita) / con SL predefinito
     b = bars_from(flat + ramp(2000, 2012, 30))
