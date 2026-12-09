@@ -678,7 +678,7 @@ class Engine:
             if not s["follow_breakeven"]:
                 return ["'SL a pareggio' del canale disattivato nelle impostazioni"]
             off = int(round(r["be_offset_pips"] * 10)) if r.get("be_offset_pips") else None   # «SL a +20 pips»
-            return await self.breakeven([p[1]["ticket"] for p in pos], offset_points=off)
+            return await self.breakeven([p[1]["ticket"] for p in pos], offset_points=off, channel=True)
         if kind in ("move_sl", "move_tp"):
             what = "SL" if kind == "move_sl" else "TP"
             if not s["follow_move_sl" if kind == "move_sl" else "follow_move_tp"]:
@@ -731,7 +731,7 @@ class Engine:
             if r.get("also_breakeven") and s["follow_breakeven"]:
                 await asyncio.sleep(1.2)
                 self.state = self.bridge.read_state() if self.bridge else self.state
-                out += await self.breakeven([p[1]["ticket"] for p in pos])
+                out += await self.breakeven([p[1]["ticket"] for p in pos], channel=True)
             elif r.get("also_new_sl") is not None and s["follow_move_sl"]:
                 # «Close half and move SL to 2350»: anche il nuovo SL sulla parte che resta
                 await asyncio.sleep(1.2)
@@ -756,7 +756,7 @@ class Engine:
                 if out:
                     await asyncio.sleep(1.2)
                     self.state = self.bridge.read_state() if self.bridge else self.state
-                out += await self.breakeven([p[1]["ticket"] for p in pos])
+                out += await self.breakeven([p[1]["ticket"] for p in pos], channel=True)
             return out or ["impostato: non fare nulla al 'TP raggiunto'"]
         return []
 
@@ -815,7 +815,9 @@ class Engine:
         out = await self.open_signal(r2, s2, key)
         sig = self.db.get(key) or sig
         # ordini delle entrate in più: si cancellano da soli quando il segnale di partenza si chiude
-        sig["add_tickets"] = list(sig.get("add_tickets") or []) + [t for t in (sig.get("tickets") or []) if t not in before]
+        new_t = [t for t in (sig.get("tickets") or []) if t not in before]
+        sig["add_tickets"] = list(sig.get("add_tickets") or []) + new_t
+        sig["add_entries"] = dict(sig.get("add_entries") or {}, **{str(t): price for t in new_t})   # per il pareggio
         self.db.save()
         return [f"entrata in più sul segnale #{key} ({otype} a {price:g}, valida finché il segnale è aperto)"] + out
 
@@ -1291,20 +1293,57 @@ class Engine:
                                         f"modifica {it['symbol']} #{t} SL {sl if sl is not None else '='} TP {tp if tp is not None else '='}"))
         return out
 
-    async def breakeven(self, tickets, offset_points=None) -> list[str]:
+    async def breakeven(self, tickets, offset_points=None, channel: bool = False) -> list[str]:
+        """SL a pareggio. channel=True: l'ha chiesto il canale («SL a pareggio», «TP raggiunto», «chiudete metà e
+        pareggio»): lo SL va all'entrata SCRITTA nel segnale, come il canale, e non dove è entrato il programma
+        (che può essere un po' più su o più giù): così non si chiude «a pareggio» quando il canale non l'ha fatto.
+        Se l'entrata scritta manca, non ha senso o il prezzo è già oltre, si usa quella del programma (come prima).
+        I pareggi automatici del programma (dopo un TP, dopo X punti) restano all'entrata del programma."""
+        from .radar import channel_be_base
         out = []
         for t in tickets:
             kind, p = self._find(int(t))
             if kind != "pos":
                 continue
-            off = self.pos_settings(p)["be_offset_points"] if offset_points is None else offset_points
+            ps = self.pos_settings(p)
+            off = ps["be_offset_points"] if offset_points is None else offset_points
             pt = self._point(p["symbol"])
-            be = p["price_open"] + (off * pt if p["side"] == "buy" else -off * pt)
-            if p["sl"] and ((p["side"] == "buy" and p["sl"] >= be) or (p["side"] == "sell" and p["sl"] <= be)):
+            sgn = 1 if p["side"] == "buy" else -1
+            be = p["price_open"] + sgn * off * pt
+            note = ""
+            if channel:
+                written, sl0 = self._written_entry(p)
+                base = channel_be_base(p["side"], p["price_open"], written, sl0, ps)
+                if base != p["price_open"]:
+                    be_w = base + sgn * off * pt
+                    if level_problem("move_sl", p, be_w) is None:
+                        be = be_w
+                        note = (f"#{t}: pareggio all'entrata scritta dal canale {written:g} (il programma era "
+                                f"entrato a {p['price_open']:g})")
+            if p["sl"] and ((sgn > 0 and p["sl"] >= be) or (sgn < 0 and p["sl"] <= be)):
                 out.append(f"#{t} già a pareggio o meglio")
                 continue
+            if note:
+                out.append(note)
             out += await self.modify([t], sl=round(be, 8))
         return out or ["nessuna posizione da portare a pareggio"]
+
+    def _written_entry(self, p) -> tuple[float | None, float | None]:
+        """(entrata scritta dal canale per questa posizione, SL del segnale): l'entrata del segnale o, per le entrate
+        aggiunte dopo («aggiungi un'entrata a 3633»), quella del messaggio. None se non si sa."""
+        k = self.db.key_for(p["ticket"], p.get("comment", ""))
+        sig = self.db.get(k) if k is not None else None
+        if not sig:
+            return None, None
+        add = (sig.get("add_entries") or {}).get(str(p["ticket"]))
+        if add is None and p["ticket"] in (sig.get("add_tickets") or []):
+            return None, None                   # entrata aggiunta di cui non si sa il prezzo: quella del programma
+        written = add if add is not None else sig.get("entry")
+        try:
+            sl = float(sig["sl"]) if sig.get("sl") is not None else None
+            return (float(written) if written else None), sl
+        except (TypeError, ValueError):
+            return None, None
 
     async def close(self, tickets, percent) -> list[str]:
         out = []

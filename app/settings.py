@@ -122,6 +122,7 @@ DEFAULTS = {
     "updates_target": "last_signal",
     "follow_edits": True,
     "follow_breakeven": True,
+    "be_channel_price": "signal",     # pareggio del canale: all'entrata scritta nel segnale ("fill" = dove è entrato)
     "follow_close": True,
     "follow_partial": True,
     "partial_percent": 50,
@@ -196,6 +197,11 @@ SCHEMA = {
         ("updates_target", "Gli aggiornamenti senza 'rispondi' valgono per", "choice", [("last_signal", "L'ultimo segnale del canale"), ("all_channel", "Tutte le posizioni del canale")], "Se il messaggio è una risposta a un segnale vale sempre per quel segnale."),
         ("follow_edits", "Segui i messaggi modificati (aggiorna SL/TP o apre se diventa un segnale)", "bool", None, None),
         ("follow_breakeven", "Esegui 'SL a pareggio' del canale", "bool", None, None),
+        ("be_channel_price", "Pareggio del canale: dove va lo SL", "choice",
+         [("signal", "All'entrata scritta dal canale (consigliato)"), ("fill", "Al prezzo in cui è entrato il programma")],
+         "Come il canale: anche se il programma è entrato un po' più su o più giù, lo SL va all'entrata scritta nel "
+         "segnale, così non chiudi a pareggio quando il canale non l'ha fatto. Vale per 'SL a pareggio', 'TP raggiunto' "
+         "e 'chiudete parziale e pareggio'. Se l'entrata scritta manca o non va bene si usa quella del programma."),
         ("follow_move_sl", "Esegui 'nuovo SL a …' del canale", "bool", None, None),
         ("follow_move_tp", "Esegui 'nuovo TP a …' del canale", "bool", None, None),
         ("follow_add_entry", "Esegui 'aggiungi un'entrata a …' del canale", "bool", None,
@@ -235,7 +241,7 @@ SCHEMA = {
 
 # impostazioni che si possono personalizzare per ogni canale
 CHANNEL_KEYS = ["lot_mode", "fixed_lot", "risk_percent", "risk_money", "multi_tp_mode", "no_sl_mode",
-                "default_sl_points", "follow_breakeven", "be_on_tp1", "be_after_points", "be_offset_points",
+                "default_sl_points", "follow_breakeven", "be_channel_price", "be_on_tp1", "be_after_points", "be_offset_points",
                 "tp_hit_action", "tp_hit_partial_percent", "zone_wait", "zone_wait_seconds", "zone_margin_points",
                 "min_sl_distance_pips", "tp_index", "lot_split", "sl_adjust_points", "tp_adjust_points",
                 "trailing_points", "trailing_step_points", "direction_filter", "follow_move_sl", "follow_move_tp",

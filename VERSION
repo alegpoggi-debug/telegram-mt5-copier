@@ -1,4 +1,19 @@
-3.55
+3.56
+Pareggio del canale all'entrata scritta nel segnale (non più al prezzo in cui è entrato il programma).
+- Quando il canale scrive «SL a pareggio» (o «TP raggiunto», o «chiudete metà e pareggio»), lo SL ora va
+  all'entrata SCRITTA nel segnale, come fa il canale. Esempio: segnale BUY a 2000, il programma è entrato a 2003:
+  prima lo SL andava a 2003 (e bastava un piccolo ritorno per chiudere «a pareggio» mentre il canale era ancora
+  dentro), ora va a 2000 come il canale. Vale anche il piccolo margine che hai scelto («Pareggio + (punti)»).
+- «SL a +20 pips»: 20 pips sopra (o sotto) l'entrata scritta.
+- Entrate in più («aggiungete un'entrata a …»): il pareggio va all'entrata scritta in quel messaggio.
+- Se l'entrata scritta manca, non ha senso (oltre lo SL, troppo lontana) o il prezzo è già oltre (lì lo SL
+  chiuderebbe subito), si usa quella del programma, come prima. Con i segnali invertiti vale quella del programma.
+- È la regola di base. Se vuoi tornare a prima: Impostazioni → Trading → Messaggi del canale → «Pareggio del
+  canale: dove va lo SL» (si può scegliere anche per un solo canale).
+- I pareggi AUTOMATICI del programma (dopo il TP1, dopo X punti) e il bottone «pareggio» non cambiano.
+- Il Radar simula la stessa cosa: le analisi già fatte si aggiornano quando le riapri.
+
+Nella 3.55 (cacciatore e Radar più veloci):
 «Cerca canali nuovi» e Radar più veloci, con gli stessi risultati.
 - Controllo veloce dei canali trovati: 3 alla volta invece di uno alla volta (ognuno legge solo gli ultimi
   messaggi del canale, con una piccola pausa per non disturbare Telegram).

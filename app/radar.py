@@ -312,6 +312,22 @@ def _blocks(bars, pt, spread):
     return _BLOCKS[key][1]
 
 
+def channel_be_base(side: str, fill: float, written: float | None, sl: float | None, s: dict) -> float:
+    """Prezzo base del pareggio ordinato dal canale: l'entrata scritta nel segnale (come il canale) invece del prezzo
+    in cui è entrato il programma, se scelto e se ha senso: c'è, sta dalla parte giusta dello SL del segnale e non è
+    più lontana dall'entrata del programma di quanto lo è lo SL (altrimenti è un errore di lettura o un altro
+    prezzo). Con i segnali invertiti vale l'entrata del programma."""
+    if s.get("be_channel_price", "signal") != "signal" or s.get("reverse") or not written or not fill:
+        return fill
+    buy = side == "buy"
+    if sl is not None and ((buy and written <= sl) or (not buy and written >= sl)):
+        return fill
+    room = abs(fill - sl) if sl is not None else fill * 0.01
+    if abs(written - fill) > room:
+        return fill
+    return written
+
+
 def simulate_signal(sig: RSignal, bars: list, events: list, s: dict, spread: float = 0.0, point: float | None = None,
                     spec: dict | None = None, max_positions: int | None = None, times: list | None = None):
     """Simula un segnale sulle candele M1 (prezzi bid, come in MetaTrader).
@@ -458,6 +474,9 @@ def simulate_signal(sig: RSignal, bars: list, events: list, s: dict, spread: flo
     sig.n_pos = len(subs)
     sig.tp_first = next((tp for tp in tps if tp is not None), None)
     be_price = entry_p + side * s["be_offset_points"] * pt
+    # pareggio ordinato dal canale: all'entrata scritta nel segnale (come la copia vera, vedi Engine.breakeven)
+    be_base = channel_be_base(sig.side, entry_p, sig.entry, sig.sl, s)
+    be_sig = be_base + side * s["be_offset_points"] * pt
 
     # swap per notte con 1 lotto (valuta del conto)
     swap_night = None
@@ -485,15 +504,21 @@ def simulate_signal(sig: RSignal, bars: list, events: list, s: dict, spread: flo
             sub["exit"] = (t, exit_price)
             alive -= 1
 
-    def to_be():
+    def to_be(level=None):
+        lv = be_price if level is None else level
         for sub in subs:
-            if sub["open"] > 0 and (sub["sl"] is None or (buy and sub["sl"] < be_price) or (not buy and sub["sl"] > be_price)):
-                sub["sl"] = be_price
+            if sub["open"] > 0 and (sub["sl"] is None or (buy and sub["sl"] < lv) or (not buy and sub["sl"] > lv)):
+                sub["sl"] = lv
+
+    def channel_be(ref):
+        """«SL a pareggio» del canale: all'entrata del segnale; se il prezzo è già oltre, come prima."""
+        to_be(be_sig if be_sig == be_price or level_ok("move_sl", buy, ref, be_sig) else None)
 
     def sl_reason(sub):
         if sub.get("trailed"):
             return "trail"
-        return "be" if sub["sl"] is not None and abs(sub["sl"] - be_price) < pt / 2 else "sl"
+        return "be" if sub["sl"] is not None and (abs(sub["sl"] - be_price) < pt / 2 or
+                                                  abs(sub["sl"] - be_sig) < pt / 2) else "sl"
 
     def on_tp():
         """Dopo ogni TP preso: pareggio sulle altre posizioni (se scelto)."""
@@ -633,13 +658,15 @@ def simulate_signal(sig: RSignal, bars: list, events: list, s: dict, spread: flo
                 pb, pj = bars[j][1], j
             exit_px = pb if buy else pb + sp(pj)  # chiusura a mercato nel momento del messaggio
             if kind == "breakeven" and prm:              # «SL a +20 pips»: pareggio con un guadagno bloccato
-                lv = entry_p + side * prm * 10 * pt
+                lv = be_base + side * prm * 10 * pt
+                if not level_ok("move_sl", buy, pb if buy else pb + sp(pj), lv):
+                    lv = entry_p + side * prm * 10 * pt
                 if level_ok("move_sl", buy, pb if buy else pb + sp(pj), lv):
                     for sub in subs:
                         if sub["open"] > 0 and (sub["sl"] is None or (lv - sub["sl"]) * side > 0):
                             sub["sl"] = lv
             elif kind == "breakeven":
-                to_be()
+                channel_be(pb if buy else pb + sp(pj))
             elif kind == "move_sl":
                 if level_ok(kind, buy, pb if buy else pb + sp(pj), prm):
                     for sub in subs:
@@ -661,7 +688,7 @@ def simulate_signal(sig: RSignal, bars: list, events: list, s: dict, spread: flo
                     if sub["open"] > 0:
                         close(sub, sub["open"] * pct / 100, exit_px, et + EXEC_DELAY, "partial")
                 if also_be:
-                    to_be()
+                    channel_be(pb if buy else pb + sp(pj))
         walk(j)
         if be_pts and not be_auto_done and alive > 0:
             b = bars[j]
@@ -1069,7 +1096,7 @@ def make_spark(bars, sig, max_points=90, times=None):
 SIM_KEYS = ["multi_tp_mode", "tp_index", "lot_split", "no_sl_mode", "default_sl_points", "no_tp_mode",
             "default_tp_points", "sl_adjust_points", "tp_adjust_points", "reverse", "direction_filter",
             "order_type_mode", "pending_expiry_min", "ignore_duplicates", "duplicate_window_min",
-            "follow_breakeven", "follow_move_sl", "follow_close", "follow_partial", "follow_cancel",
+            "follow_breakeven", "be_channel_price", "follow_move_sl", "follow_close", "follow_partial", "follow_cancel",
             "follow_move_tp", "follow_add_entry", "add_entry_max", "protect_chatter",
             "partial_percent", "be_on_tp1", "be_after_points", "be_offset_points", "trailing_points",
             "trailing_step_points", "tp_hit_action",

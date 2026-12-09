@@ -29,7 +29,8 @@ TERMS: list[tuple[list[str], str, str]] = [
     (["pareggio", "break even", "breakeven", "be", "risk free"], "Pareggio (break even)",
      "Vuol dire spostare lo Stop Loss al prezzo di entrata: da quel momento, se il prezzo torna indietro, "
      "l'operazione si chiude in pari invece che in perdita. Il programma lo fa quando il canale lo chiede, dopo il "
-     "TP1 se lo hai scelto, oppure quando lo chiedi tu («metti a pareggio»)."),
+     "TP1 se lo hai scelto, oppure quando lo chiedi tu («metti a pareggio»). Quando lo chiede il canale, lo SL va "
+     "all'entrata scritta nel segnale (come il canale), anche se il programma è entrato un po' più su o più giù."),
     (["trailing stop", "trailing"], "Trailing stop",
      "È uno Stop Loss che segue il prezzo quando va a tuo favore, mantenendo sempre la stessa distanza: protegge il "
      "guadagno man mano che cresce. Se il prezzo torna indietro, l'operazione si chiude al livello raggiunto."),
