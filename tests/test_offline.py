@@ -47,7 +47,8 @@ class FakeEA:
         self.next_ticket = 1000
         self.trade_mode = 0
         self.equity = 10000.0
-        self.price = {k: v[2] for k, v in SYMS.items()}
+        self.price = {k: v[2] for k, v in SYMS.items()}     # bid
+        self.spread = {}            # spread per simbolo, in prezzo (ask = bid + spread); di base nessuno
         self.received = []
         self.quotes = False         # risponde al prezzo attuale (QUOTE) solo dove serve: le altre prove come prima
         (self.dir / "symbols.txt").write_text("\r\n".join(SYMS) + "\r\n")
@@ -60,14 +61,14 @@ class FakeEA:
         used = set()
         for t, p in self.positions.items():
             used.add(p["symbol"])
-            pc = self.price[p["symbol"]]
+            pc = self.price[p["symbol"]] + (0 if p["side"] == "BUY" else self.spread.get(p["symbol"], 0))  # BUY bid, SELL ask
             lines.append(f"pos|{t}|{p['symbol']}|{0 if p['side'] == 'BUY' else 1}|{p['volume']}|{p['price']}|{p['sl']}|{p['tp']}|0.00|{p['magic']}|{p['comment']}|{pc}")
         for t, o in self.orders.items():
             used.add(o["symbol"])
             lines.append(f"ord|{t}|{o['symbol']}|ORDER_TYPE_{o['side']}_{o['otype']}|{o['volume']}|{o['price']}|{o['sl']}|{o['tp']}|{o['magic']}|{o['comment']}")
         for s in used:
             pt, dg, _ = SYMS[s]
-            lines.append(f"sym|{s}|{pt}|{dg}|{self.price[s]}|{self.price[s]}")
+            lines.append(f"sym|{s}|{pt}|{dg}|{self.price[s]}|{self.price[s] + self.spread.get(s, 0)}")
         tmp = self.dir / "state.tmp"
         tmp.write_text("\r\n".join(lines) + "\r\n")
         os.replace(tmp, self.dir / "state.txt")
@@ -93,6 +94,8 @@ class FakeEA:
             pt = SYMS[sym][0]
             buy = kv["side"] == "BUY"
             price = self.price[sym] if kv["otype"] == "MARKET" else float(kv["price"])
+            if kv["otype"] == "MARKET" and buy:
+                price = round(price + self.spread.get(sym, 0), 5)      # i BUY si comprano all'ask
             if kv["otype"] == "MARKET" and float(kv["max_dist"]) > 0 and float(kv["entry_ref"]) > 0 \
                     and abs(price - float(kv["entry_ref"])) > float(kv["max_dist"]) * pt:
                 return {"ok": 0, "msg": "troppo lontano", "retcode": 0}
@@ -364,6 +367,48 @@ async def main():
     await eng._auto_manage()
     await refresh()
     check(bes() == [2000.0] and len(ea.received) == n0, "e non lo rimette all'entrata del programma al giro dopo")
+
+    # ---------------------------------------------------------- 2b-bis. con lo spread: SL esattamente al prezzo scritto
+    # (il BUY si compra all'ask, cioè il prezzo scritto + lo spread: il pareggio NON aggiunge lo spread, va a 2000)
+    async def spread_reset(**kw):
+        await reset(**kw)
+        ea.spread["XAUUSD.m"] = 0.30
+        await at(2000.0)                                # bid 2000,00 · ask 2000,30
+    await spread_reset()
+    await send(3101, "BUY GOLD 2000 SL 1990 TP 2020")
+    check([round(p["price_open"], 2) for p in eng.my_positions()] == [2000.3], "con lo spread il BUY entra a 2000,30")
+    await at(2004.0)
+    await send(3102, "SL a pareggio", reply=3101)
+    check(bes() == [2000.0] and logged("SL all'entrata del canale 2000 "),
+          "spread: «SL a pareggio» esattamente a 2000, non 2000,30", bes())
+    await spread_reset()
+    await send(3103, "SELL GOLD 2000 SL 2010 TP 1980")
+    await at(1994.0)
+    await send(3104, "SL a pareggio", reply=3103)
+    check(bes() == [2000.0], "spread: SELL a pareggio esattamente a 2000, non spostato dello spread", bes())
+    await spread_reset(tp_hit_action="partial_be", tp_hit_partial_percent=50, fixed_lot=0.1)
+    await send(3105, "BUY GOLD 2000 SL 1990 TP 2010")
+    await at(2009.0)
+    await send(3106, "TP1 HIT ✅", reply=3105)
+    check(bes() == [2000.0], "spread: «TP raggiunto» → pareggio esattamente a 2000", bes())
+    await spread_reset(be_on_tp1=True)
+    await send(3107, "BUY GOLD 2000 SL 1990 TP 2010 TP 2020")
+    await eng._auto_manage()
+    tp1 = min(eng.my_positions(), key=lambda x: x["tp"])["ticket"]
+    await at(2010.0)
+    await eng._auto_manage()
+    ea.positions.pop(tp1)
+    await refresh()
+    await eng._auto_manage()
+    await refresh()
+    check(bes() == [2000.0], "spread: pareggio AUTOMATICO dopo il TP1 esattamente a 2000 (un solo TP rimasto)", bes())
+    await spread_reset(be_after_points=300, be_on_tp1=False)
+    await send(3109, "BUY GOLD 2000 SL 1990 TP 2050")
+    await at(2003.5)
+    await eng._auto_manage()
+    await refresh()
+    check(bes() == [2000.0], "spread: pareggio dopo X punti esattamente a 2000", bes())
+    ea.spread.clear()
 
     # ---------------------------------------------------------- 2c. segnali in ritardo e TP già superati
     ea.quotes = True
