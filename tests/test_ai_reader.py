@@ -480,7 +480,7 @@ async def engine():
             return super().handle(kv)
     common = TMP / "Common/Files"
     ea = FakeEA(common)
-    ea.price["XAUUSD.m"] = 2345.0
+    ea.price["XAUUSD.m"] = 2347.0          # 2 $ sopra l'entrata dei segnali: il pareggio (a 2345) è valido
     ea.write_state()
     ui = UI()
     eng = Engine(ui)
@@ -533,8 +533,8 @@ async def engine():
     http.answers[t] = A(type="breakeven", reason="chiede di mettere lo SL all'entrata")
     got = await say(t)
     mods = acts(got, "MODIFY")
-    check(len(mods) == 1 and abs(float(mods[0]["sl"]) - 2345.1) < 1e-6,
-          "«portate lo stop sul prezzo di ingresso»: l'AI la capisce, SL a pareggio", (got, ui.logs[-5:]))
+    check(len(mods) == 1 and abs(float(mods[0]["sl"]) - 2345.0) < 1e-6,
+          "«portate lo stop sul prezzo di ingresso»: l'AI la capisce, SL all'entrata del canale", (got, ui.logs[-5:]))
     prompt = http.asks()[-1][2]["contents"][0]["parts"][0]["text"]
     check("OPEN TRADES" in prompt and "XAUUSD BUY" in prompt and "entry 2345" in prompt,
           "l'AI vede l'operazione aperta del canale", prompt[:300])

@@ -70,6 +70,7 @@ DEFAULTS = {
     "lot_split": "",
     "order_type_mode": "as_signal",
     "max_entry_distance_points": 0,
+    "skip_past_tp1": True,            # non entrare se il prezzo ha già superato il primo TP (segnale in ritardo)
     "ignore_duplicates": True,
     "duplicate_window_min": 10,
     "radar_channels": [],  # canali solo osservati dal Radar: lista di {"id": int, "name": str}
@@ -122,7 +123,7 @@ DEFAULTS = {
     "updates_target": "last_signal",
     "follow_edits": True,
     "follow_breakeven": True,
-    "be_channel_price": "signal",     # pareggio del canale: all'entrata scritta nel segnale ("fill" = dove è entrato)
+    "be_price": "channel",            # pareggio: esattamente all'entrata scritta dal canale ("program" = dove è entrato)
     "follow_close": True,
     "follow_partial": True,
     "partial_percent": 50,
@@ -166,6 +167,10 @@ SCHEMA = {
         ("lot_split", "Ripartizione lotto tra i TP (es. 50,30,20 — vuoto = uguale)", "str", None, "Percentuali del lotto/rischio per TP1, TP2, TP3… Con lotto fisso, il lotto fisso diventa il totale del segnale."),
         ("order_type_mode", "Tipo di ordine", "choice", [("as_signal", "Come indicato nel segnale"), ("market", "Sempre a mercato"), ("limit", "Sempre pendente al prezzo di entrata")], None),
         ("max_entry_distance_points", "Distanza massima dal prezzo di entrata (punti, 0 = nessun controllo)", "int", (0, 1000000), "Se il prezzo è già troppo lontano dall'entrata del segnale, non entra."),
+        ("skip_past_tp1", "Non entrare se il prezzo ha già superato il primo TP (segnale in ritardo)", "bool", None,
+         "Se quando arriva il segnale il prezzo è già oltre il primo TP, il segnale è in ritardo: il programma aspetta "
+         "(per il tempo di «Aspetta il prezzo del segnale») che il prezzo torni prima del TP, altrimenti lo lascia "
+         "perdere. MetaTrader comunque rifiuta le posizioni con il TP già superato. Vale anche per il Radar."),
         ("pending_expiry_min", "Scadenza ordini pendenti (minuti, 0 = mai)", "int", (0, 100000), None),
         ("no_sl_mode", "Segnali senza Stop Loss", "choice", [("ignore", "Ignora il segnale"), ("default", "Usa lo SL predefinito"), ("none", "Apri senza SL (rischioso)")], None),
         ("default_sl_points", "SL predefinito (punti)", "int", (1, 1000000), None),
@@ -197,13 +202,13 @@ SCHEMA = {
         ("updates_target", "Gli aggiornamenti senza 'rispondi' valgono per", "choice", [("last_signal", "L'ultimo segnale del canale"), ("all_channel", "Tutte le posizioni del canale")], "Se il messaggio è una risposta a un segnale vale sempre per quel segnale."),
         ("follow_edits", "Segui i messaggi modificati (aggiorna SL/TP o apre se diventa un segnale)", "bool", None, None),
         ("follow_breakeven", "Esegui 'SL a pareggio' del canale", "bool", None, None),
-        ("be_channel_price", "Pareggio se il programma è entrato peggio del canale", "choice",
-         [("signal", "SL all'entrata del canale (consigliato)"), ("fill", "SL all'entrata del programma")],
-         "Se il programma è entrato peggio del canale (più su in un BUY, più giù in un SELL, per esempio nel margine), "
-         "il pareggio mette lo SL all'entrata del canale (nei BUY più lo spread), così non chiudi a pareggio quando "
-         "il canale non l'ha fatto. Se è entrato uguale o meglio resta la sua entrata. Vale per i pareggi del canale "
-         "('SL a pareggio', 'TP raggiunto') e per quelli automatici (dopo il TP1, dopo X punti). "
-         "«Migliora impostazioni» prova tutte e due e ti dice quale guadagna di più sul canale."),
+        ("be_price", "Pareggio: dove va lo SL", "choice",
+         [("channel", "All'entrata scritta dal canale (consigliato)"), ("program", "Al prezzo in cui è entrato il programma")],
+         "Come il canale: lo SL va esattamente al prezzo di entrata scritto nel segnale, anche se il programma è entrato "
+         "più su o più giù (per esempio nel margine). Così non chiudi «a pareggio» quando il canale è ancora dentro. "
+         "Vale per i pareggi chiesti dal canale ('SL a pareggio', 'TP raggiunto', 'chiudete metà e pareggio') e per "
+         "quelli automatici (dopo il TP1, dopo X punti). Se il canale non ha scritto il prezzo o il prezzo è già oltre, "
+         "si usa l'entrata del programma e il registro dice perché. Il bottone «Pareggio» usa il prezzo del programma."),
         ("follow_move_sl", "Esegui 'nuovo SL a …' del canale", "bool", None, None),
         ("follow_move_tp", "Esegui 'nuovo TP a …' del canale", "bool", None, None),
         ("follow_add_entry", "Esegui 'aggiungi un'entrata a …' del canale", "bool", None,
@@ -243,8 +248,8 @@ SCHEMA = {
 
 # impostazioni che si possono personalizzare per ogni canale
 CHANNEL_KEYS = ["lot_mode", "fixed_lot", "risk_percent", "risk_money", "multi_tp_mode", "no_sl_mode",
-                "default_sl_points", "follow_breakeven", "be_channel_price", "be_on_tp1", "be_after_points", "be_offset_points",
-                "tp_hit_action", "tp_hit_partial_percent", "zone_wait", "zone_wait_seconds", "zone_margin_points",
+                "default_sl_points", "follow_breakeven", "be_price", "be_on_tp1", "be_after_points", "be_offset_points",
+                "tp_hit_action", "tp_hit_partial_percent", "zone_wait", "zone_wait_seconds", "zone_margin_points", "skip_past_tp1",
                 "min_sl_distance_pips", "tp_index", "lot_split", "sl_adjust_points", "tp_adjust_points",
                 "trailing_points", "trailing_step_points", "direction_filter", "follow_move_sl", "follow_move_tp",
                 "follow_add_entry", "add_entry_max", "protect_chatter"]

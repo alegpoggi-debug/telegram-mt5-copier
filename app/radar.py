@@ -18,7 +18,8 @@ from dataclasses import asdict, dataclass, field
 from pathlib import Path
 
 from .config import DATA_DIR
-from .parser import LEVELS_WAIT, complete_signal, describe, entry_window, find_duplicate, fingerprint, parse_message
+from .parser import (LEVELS_WAIT, complete_signal, describe, entry_window, find_duplicate, fingerprint, first_tp,
+                     parse_message)
 
 log = logging.getLogger(__name__)
 
@@ -51,12 +52,20 @@ def server_offset(utc_ts: float, base: int) -> int:
     return base
 
 
-def measure_offset(server_now: int, utc_now: float, saved: int | None) -> int:
-    """Differenza attuale broker − UTC (se il mercato è chiuso usa l'ultima misurata)."""
+def measured_offset(server_now: int, utc_now: float) -> int | None:
+    """Differenza attuale broker − UTC misurata da MetaTrader, None se non si può (mercato chiuso)."""
     raw = server_now - utc_now
     q = round(raw / 900) * 900
     if server_now and abs(raw - q) < 180 and abs(q) <= 14 * 3600:
         return int(q)
+    return None
+
+
+def measure_offset(server_now: int, utc_now: float, saved: int | None) -> int:
+    """Differenza attuale broker − UTC (se il mercato è chiuso usa l'ultima misurata)."""
+    q = measured_offset(server_now, utc_now)
+    if q is not None:
+        return q
     return saved if saved is not None else 7200
 
 
@@ -151,9 +160,12 @@ def save_report(rep: Report):
 # versione della lettura dei segnali: le analisi fatte con una lettura più vecchia vanno rifatte («Aggiorna»)
 # 2 = 3.40: TP in pips, più TP con «/», errori di battitura negli SL/TP, protezione dai messaggi non istruzioni
 # 4 = 3.48: frasi al negativo, SL in pips, «buy above», «SL a +20 pips», metà + nuovo SL, più lingue
-READER = 4
+# 5 = 3.59: i segnali con una riga pubblicitaria in fondo («Deposit $300 get FREE VIP 👉 link») non sono più scartati
+READER = 5
 # versione del calcolo: 1 = 3.58, SL e TP controllati anche nel resto del minuto dell'entrata
-SIM = 1
+# 2 = 3.59: posizioni con il TP già superato rifiutate (come MetaTrader), mai oltre il primo TP, entrata nella fascia
+#     nel punto giusto della candela, ora del broker non più «corretta» canale per canale, pareggio all'entrata scritta
+SIM = 2
 
 _REPORTS: dict = {}            # analisi già lette: si rileggono dal disco solo se il file cambia
 _REPORTS_LOCK = threading.Lock()
@@ -286,6 +298,25 @@ def path_at(bar, frac: float):
     return pth[k] + (pth[k + 1] - pth[k]) * f, k, f
 
 
+def path_enter(bar, lo, hi):
+    """(tratto, frazione, prezzo) del primo punto del percorso della candela dentro [lo, hi] (None = senza limite),
+    o None se non ci entra mai."""
+    pth = _path(bar)
+
+    def inside(x):
+        return (lo is None or x >= lo - 1e-9) and (hi is None or x <= hi + 1e-9)
+    for k in range(3):
+        a, b = pth[k], pth[k + 1]
+        if inside(a):
+            return k, 0.0, a
+        hits = [((edge - a) / (b - a), edge) for edge in (lo, hi)
+                if edge is not None and a != b and min(a, b) <= edge <= max(a, b) and inside(edge)]
+        if hits:
+            f, edge = min(hits)
+            return k, f, edge
+    return (2, 1.0, pth[3]) if inside(pth[3]) else None
+
+
 def path_cross(bar, level: float):
     """(tratto, frazione) del primo punto in cui il percorso della candela tocca level ((0, 0) se già all'apertura)."""
     pth = _path(bar)
@@ -341,27 +372,24 @@ def _blocks(bars, pt, spread):
     return _BLOCKS[key][1]
 
 
-def channel_be_base(side: str, fill: float, written: float | None, sl: float | None, s: dict,
-                    spread: float = 0.0) -> float:
-    """Prezzo base del pareggio (del canale o automatico): di solito l'entrata del programma. Se il programma è
-    entrato PEGGIO del canale (più su in un BUY, più giù in un SELL, per esempio nel margine), l'entrata del canale:
-    così non si chiude «a pareggio» quando il canale non l'ha fatto. Nei BUY l'entrata vera del canale è il prezzo
-    scritto più lo spread (si compra all'ask): senza, ogni pareggio diventerebbe una piccola perdita.
-    Se il programma è entrato uguale o meglio resta la sua entrata, come prima. Solo se l'entrata scritta ha senso:
-    c'è, sta dalla parte giusta dello SL del segnale e non è più lontana dall'entrata del programma di quanto lo è lo
-    SL (altrimenti è un errore di lettura). Con i segnali invertiti o con l'impostazione «fill»: sempre il programma."""
-    if s.get("be_channel_price", "signal") != "signal" or s.get("reverse") or not written or not fill:
-        return fill
+def channel_be_level(side: str, fill: float, written: float | None, sl: float | None, s: dict):
+    """Pareggio come il canale: (prezzo, "") = l'entrata SCRITTA nel segnale, esattamente quella, anche se il
+    programma è entrato più su o più giù (per esempio nel margine); (None, motivo) = si usa l'entrata del programma.
+    L'entrata scritta vale se c'è, sta dalla parte giusta dello SL del segnale e non è più lontana dall'entrata del
+    programma di quanto lo è lo SL (altrimenti è un errore di lettura). Con i segnali invertiti: il programma."""
+    if s.get("be_price", "channel") != "channel":
+        return None, "impostazione «al prezzo del programma»"
+    if s.get("reverse"):
+        return None, "segnali invertiti"
+    if not written or not fill:
+        return None, "il canale non ha scritto il prezzo di entrata"
     buy = side == "buy"
     if sl is not None and ((buy and written <= sl) or (not buy and written >= sl)):
-        return fill
+        return None, f"entrata del canale {written:g} oltre lo SL {sl:g} (letta male?)"
     room = abs(fill - sl) if sl is not None else fill * 0.01
     if abs(written - fill) > room:
-        return fill
-    ref = written + max(0.0, spread or 0.0) if buy else written
-    if (buy and ref < fill) or (not buy and ref > fill):
-        return ref
-    return fill
+        return None, f"entrata del canale {written:g} troppo lontana da quella del programma (letta male?)"
+    return written, ""
 
 
 def simulate_signal(sig: RSignal, bars: list, events: list, s: dict, spread: float = 0.0, point: float | None = None,
@@ -411,9 +439,12 @@ def simulate_signal(sig: RSignal, bars: list, events: list, s: dict, spread: flo
         # prezzi accettati (come la copia vera): margine dal prezzo del segnale dalla parte sfavorevole,
         # subito dalla parte favorevole, mai oltre lo SL né troppo vicino allo SL; spread non oltre il massimo
         wlo = whi = None
+        tp1 = None
         if not s["reverse"]:
             zone = s["zone_wait"] and sig.entry is not None
-            wlo, whi = entry_window(buy, sig.entry, sig.entry2, sig.sl, s, pt, zone=zone)
+            wlo, whi = entry_window(buy, sig.entry, sig.entry2, sig.sl, s, pt, zone=zone, tps=sig.tps)
+            if s.get("skip_past_tp1", True):
+                tp1 = first_tp(buy, sig.tps, sig.sl, sig.entry, sig.entry2)
         lim = s.get("max_spread_points") or 0
 
         def spread_ok(k):
@@ -429,18 +460,21 @@ def simulate_signal(sig: RSignal, bars: list, events: list, s: dict, spread: flo
                     continue
                 add = sp(j) if buy else 0.0
                 if (whi is None or bars[j][3] + add <= whi) and (wlo is None or bars[j][2] + add >= wlo):
-                    px = bars[j][1] + add                       # apertura della candela, dentro i prezzi accettati
-                    if whi is not None:
-                        px = min(px, whi)
-                    if wlo is not None:
-                        px = max(px, wlo)
-                    found = (j, px)
+                    # il punto della candela in cui il prezzo rientra nei prezzi accettati (come la copia vera, che
+                    # controlla ogni mezzo secondo): SL e TP contano da lì, non da prima dell'entrata
+                    hit = path_enter(bars[j], None if wlo is None else wlo - add, None if whi is None else whi - add)
+                    if hit is None:
+                        continue
+                    found = (j, hit[2] + add, hit[0], hit[1])
                     break
             if not found:
                 near_sl = sig.sl and ((buy and wlo is not None and price < wlo) or
                                       (not buy and whi is not None and price > whi))
+                late = tp1 is not None and ((buy and price >= tp1 - pt / 2) or (not buy and price <= tp1 + pt / 2))
                 if not bad_price:
                     sig.status = "ignorato: spread troppo alto"
+                elif late and not near_sl:
+                    sig.status = "ignorato: prezzo già oltre il primo TP (segnale in ritardo)"
                 elif near_sl:
                     sig.status = "ignorato: troppo vicino allo Stop Loss"
                 elif sig.entry2 is not None:
@@ -448,8 +482,9 @@ def simulate_signal(sig: RSignal, bars: list, events: list, s: dict, spread: flo
                 else:
                     sig.status = "ignorato: prezzo lontano da quello del segnale"
                 return
-            first_check, price, entry_t = found[0], found[1], bars[found[0]][0]
-            entry_part = None                   # entrata all'apertura della candela: la si controlla tutta
+            jf, price, k0, f0 = found
+            first_check, entry_t = jf + 1, bars[jf][0] + int(20 * (k0 + f0))
+            entry_part = (jf, k0, f0)           # il resto di quella candela, dal punto dell'entrata
             waited = True
         entry_p = price
     else:
@@ -516,6 +551,21 @@ def simulate_signal(sig: RSignal, bars: list, events: list, s: dict, spread: flo
     weights = _weights(len(tps), s)
     # come la copia vera: un TP con 0% nella ripartizione (es. «100») non apre nessuna posizione
     pairs = [(tp, w) for tp, w in zip(tps, weights) if w > 0]
+    # come MetaTrader («Invalid stops»): con lo SL o il TP già superati al momento dell'entrata la posizione viene
+    # rifiutata. Prima il Radar la apriva e la chiudeva subito «al TP» (e metteva le altre a pareggio): i canali che
+    # mandano i segnali in ritardo sembravano senza perdite
+    jb = entry_part[0] if entry_part is not None else max(0, first_check - 1)
+    bid_e = entry_p - sp(jb) if buy else entry_p
+    ask_e = entry_p if buy else entry_p + sp(jb)
+    if sl is not None and ((buy and sl >= bid_e) or (not buy and sl <= ask_e)):
+        sig.status = "ignorato: prezzo già oltre lo Stop Loss"
+        sig.entry_t = sig.entry_p = None
+        return
+    pairs = [(tp, w) for tp, w in pairs if tp is None or (tp > bid_e if buy else tp < ask_e)]
+    if not pairs:
+        sig.status = "ignorato: prezzo già oltre il TP (MetaTrader rifiuta l'ordine)"
+        sig.entry_t = sig.entry_p = None
+        return
     tps, weights = [p[0] for p in pairs], [p[1] for p in pairs]
     subs = [{"tp": tp, "sl": sl, "w": w, "open": w, "pnl": 0.0, "exit": None} for tp, w in zip(tps, weights)]
     sig.lots = sum(weights)
@@ -559,20 +609,23 @@ def simulate_signal(sig: RSignal, bars: list, events: list, s: dict, spread: flo
             if back or sub["sl"] is None or (buy and sub["sl"] < lv) or (not buy and sub["sl"] > lv):
                 sub["sl"] = sub["be_lv"] = lv
 
-    be_sp = []
+    ch_base, _ch_why = channel_be_level(sig.side, entry_p, sig.entry, sig.sl, s)
 
-    def be_level(j, off=None):
-        """Pareggio come la copia vera (Engine.breakeven): entrata della copia + margine o, se la copia è entrata
-        peggio del canale, l'entrata del canale (nei BUY con lo spread del primo pareggio)."""
-        o = s["be_offset_points"] if off is None else off
-        if not be_sp:
-            be_sp.append(sp(j))
-        return channel_be_base(sig.side, entry_p, sig.entry, sig.sl, s, be_sp[0]) + side * o * pt
+    def be_level(pips_pts=None):
+        """Pareggio come la copia vera (Engine.breakeven): esattamente l'entrata scritta dal canale (+ i pips di
+        «SL a +20 pips») o, se non si può, l'entrata della copia + il margine del pareggio."""
+        if ch_base is None:
+            return entry_p + side * (s["be_offset_points"] if pips_pts is None else pips_pts) * pt
+        return ch_base + side * (pips_pts or 0) * pt
 
-    def channel_be(ref, j):
-        """«SL a pareggio» del canale; se il prezzo è già oltre l'entrata del canale, come prima."""
-        lv = be_level(j)
-        to_be(lv if lv == be_price or level_ok("move_sl", buy, ref, lv) else None)
+    def channel_be(ref):
+        """«SL a pareggio» del canale; se il prezzo è già oltre l'entrata del canale, l'entrata della copia; se è oltre
+        anche quella, MetaTrader rifiuterebbe lo SL: niente."""
+        lv = be_level()
+        if level_ok("move_sl", buy, ref, lv):
+            to_be(lv)
+        elif lv != be_price and level_ok("move_sl", buy, ref, be_price):
+            to_be(None)
 
     def sl_reason(sub):
         if sub.get("trailed"):
@@ -583,7 +636,7 @@ def simulate_signal(sig: RSignal, bars: list, events: list, s: dict, spread: flo
     def on_tp(j):
         """Dopo ogni TP preso: pareggio sulle altre posizioni (se scelto)."""
         if s["be_on_tp1"]:
-            to_be(be_level(j))
+            to_be(be_level())
 
     def walk(j, part=None):
         """Percorso del prezzo dentro la candela j: SL e TP nell'ordine in cui vengono toccati.
@@ -726,7 +779,7 @@ def simulate_signal(sig: RSignal, bars: list, events: list, s: dict, spread: flo
                 pb, pj = bars[j][1], j
             exit_px = pb if buy else pb + sp(pj)  # chiusura a mercato nel momento del messaggio
             if kind == "breakeven" and prm:              # «SL a +20 pips»: pareggio con un guadagno bloccato
-                lv = be_level(pj, prm * 10)
+                lv = be_level(prm * 10)
                 if not level_ok("move_sl", buy, pb if buy else pb + sp(pj), lv):
                     lv = entry_p + side * prm * 10 * pt
                 if level_ok("move_sl", buy, pb if buy else pb + sp(pj), lv):
@@ -734,7 +787,7 @@ def simulate_signal(sig: RSignal, bars: list, events: list, s: dict, spread: flo
                         if sub["open"] > 0 and (sub["sl"] is None or (lv - sub["sl"]) * side > 0):
                             sub["sl"] = lv
             elif kind == "breakeven":
-                channel_be(pb if buy else pb + sp(pj), pj)
+                channel_be(pb if buy else pb + sp(pj))
             elif kind == "move_sl":
                 if level_ok(kind, buy, pb if buy else pb + sp(pj), prm):
                     for sub in subs:
@@ -756,13 +809,15 @@ def simulate_signal(sig: RSignal, bars: list, events: list, s: dict, spread: flo
                     if sub["open"] > 0:
                         close(sub, sub["open"] * pct / 100, exit_px, et + EXEC_DELAY, "partial")
                 if also_be:
-                    channel_be(pb if buy else pb + sp(pj), pj)
+                    channel_be(pb if buy else pb + sp(pj))
         walk(j)
         if be_pts and not be_auto_done and alive > 0:
             b = bars[j]
             fav = (b[2] - entry_p) if buy else (entry_p - (b[3] + sp(j)))
             if fav >= be_pts * pt:
-                to_be(be_level(j))
+                lv = be_level()
+                ref = entry_p + side * be_pts * pt          # il prezzo quando scatta
+                to_be(lv if level_ok("move_sl", buy, ref, lv) else None)
                 be_auto_done = True
         if trail and alive > 0:
             # trailing stop come nella copia vera: oltre X punti di guadagno lo SL segue il prezzo a X punti di
@@ -1163,8 +1218,8 @@ def make_spark(bars, sig, max_points=90, times=None):
 # usa le impostazioni generali con le personalizzazioni del canale, come la copia vera.
 SIM_KEYS = ["multi_tp_mode", "tp_index", "lot_split", "no_sl_mode", "default_sl_points", "no_tp_mode",
             "default_tp_points", "sl_adjust_points", "tp_adjust_points", "reverse", "direction_filter",
-            "order_type_mode", "pending_expiry_min", "ignore_duplicates", "duplicate_window_min",
-            "follow_breakeven", "be_channel_price", "follow_move_sl", "follow_close", "follow_partial", "follow_cancel",
+            "order_type_mode", "pending_expiry_min", "ignore_duplicates", "duplicate_window_min", "skip_past_tp1",
+            "follow_breakeven", "be_price", "follow_move_sl", "follow_close", "follow_partial", "follow_cancel",
             "follow_move_tp", "follow_add_entry", "add_entry_max", "protect_chatter",
             "partial_percent", "be_on_tp1", "be_after_points", "be_offset_points", "trailing_points",
             "trailing_step_points", "tp_hit_action",
@@ -1392,18 +1447,23 @@ async def scan(engine, cid: int, name: str, days: int, progress=lambda text: Non
 
     # 3) ora del broker
     off_file = RADAR_DIR / "ora_broker.json"
-    saved = None
+    saved, saved_ok = None, False
     try:
-        saved = json.loads(off_file.read_text())["offset"]
+        d = json.loads(off_file.read_text())
+        saved, saved_ok = d["offset"], bool(d.get("measured", True))
     except (OSError, ValueError, KeyError):
         pass
-    base = saved if saved is not None else 7200
+    measured = None
     if symbols:
         _t, _e, server_now = await fetch(engine.bridge, {"action": "RATES", "symbol": symbols[0], "tf": "M1",
                                                          "from": int(time.time()) - 2 * 86400, "to": 0})
-        base = measure_offset(server_now, time.time(), saved)
+        measured = measured_offset(server_now, time.time())
+    if measured is not None:
+        base, trusted = measured, True
         RADAR_DIR.mkdir(parents=True, exist_ok=True)
-        off_file.write_text(json.dumps({"offset": base}))
+        off_file.write_text(json.dumps({"offset": measured, "measured": True}))
+    else:
+        base, trusted = (saved, saved_ok) if saved is not None else (7200, False)
     msgs = []
     for m in raw:
         utc = m.date.timestamp()
@@ -1484,7 +1544,10 @@ async def scan(engine, cid: int, name: str, days: int, progress=lambda text: Non
     # 5) verifica dell'ora del broker sui prezzi reali
     def rates_for(sym):
         return bars_by_sym.get(sym, [])
-    shift = calibrate_offset(msgs, s, engine.resolve_symbol, rates_for, parsed)
+    # ora del broker misurata da MetaTrader: giusta per tutti i canali, non si «corregge» per un canale (un canale
+    # che pubblica i segnali con un'ora di ritardo verrebbe spostato indietro e sembrerebbe entrare prima del
+    # movimento). Solo se l'ora non si è mai potuta misurare la si stima dai prezzi dei segnali
+    shift = 0 if trusted else calibrate_offset(msgs, s, engine.resolve_symbol, rates_for, parsed)
     note = ""
     if shift:
         for mm in msgs:

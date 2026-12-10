@@ -76,6 +76,20 @@ def test_radar():
     check(len(h4["fake_tp"]) == 1 and not h4["fake_tp"][0]["sl_first"] and h4["fake_tp"][0]["tp_n"] == 2,
           "«TP2» quando il prezzo era arrivato solo al TP1", h4["fake_tp"])
 
+    # segnali in ritardo: quando arriva il messaggio il prezzo ha già superato il primo TP
+    barsL = path(T, [2012] * 200)
+    late = [RSignal(20 + i, T + 60 * i, "XAUUSD", "buy", "market", 2000.0, None, 1990.0, [2010.0, 2020.0],
+                    "BUY GOLD 2000", status="ignorato: prezzo già oltre il primo TP (segnale in ritardo)")
+            for i in range(5)]
+    fresh = [RSignal(40 + i, T + 60 * i, "XAUUSD", "buy", "market", 2011.0, None, 2000.0, [2015.0], "BUY GOLD 2011",
+                     status="vinto", entry_t=T + 60 * i, entry_p=2011.3, exit_t=T + 60 * i + 600) for i in range(5)]
+    hl = H.radar_check([(10, T), (11, T + 900)], msgs2, parsed[:2], late + fresh, lambda s: barsL, {}, lambda u: int(u))
+    check(hl["late"] == 5 and hl["late_checked"] == 10 and hl["late_pct"] == 50.0, "segnali in ritardo contati", hl)
+    check(hl["score"] <= 75 and any("in ritardo" in n for n in hl["notes"]), "in ritardo: voto più basso e spiegato",
+          (hl["score"], hl["notes"]))
+    hf = H.radar_check([(10, T), (11, T + 900)], msgs2, parsed[:2], fresh, lambda s: barsL, {}, lambda u: int(u))
+    check(hf["late"] == 0 and not any("in ritardo" in n for n in hf["notes"]), "segnali puntuali: nessuna nota", hf)
+
 
 # ============================================================================ dal vivo
 class FakeSettings:

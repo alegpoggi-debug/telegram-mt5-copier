@@ -121,7 +121,7 @@ def main():
     # impostazioni attuali volutamente scarse (SL minimo enorme: quasi nessuna operazione) → deve proporre di meglio
     # (pareggio all'entrata del programma: i segnali di prova sono costruiti apposta lontani dal prezzo)
     eng.settings.update({"days": list(range(7)), "multi_tp_mode": "split", "zone_wait": False,
-                         "min_sl_distance_pips": 95, "be_channel_price": "fill"})
+                         "min_sl_distance_pips": 95, "be_price": "program"})
     radar_s = radar.effective_settings(eng.settings.get(), CID)
 
     # ---- dati mancanti: messaggio chiaro, nessun errore
@@ -149,7 +149,7 @@ def main():
                              spreads=payload["spreads"], points=payload["points"])
     check(abs(sum(x.points for x in sig2 if x.status in ("vinto", "perso", "pareggio", "aperto")) - pts_radar) < 1,
           "stessi risultati del Radar con le impostazioni attuali")
-    check(same["n"] > 50, "operazioni simulate", same["n"])
+    check(same["n"] > 40, "operazioni simulate", same["n"])
     # stessi euro del Radar: lotto per posizione, swap e commissioni compresi
     for lot, comm in ((0.03, 0.0), (0.05, 7.0)):
         pl = optimizer.prepare(radar.load_report(CID), eng.settings.get(), CID, lot, comm)
@@ -190,11 +190,10 @@ def main():
     check(len(keys) == len(ex), "terza ricerca senza doppioni", len(ex))
     for k, vals in (("sl_adjust_points", optimizer.SL_ADJ), ("be_offset_points", optimizer.BE_OFF),
                     ("trailing_points", optimizer.TRAILS), ("direction_filter", optimizer.DIRS),
-                    ("tp_adjust_points", optimizer.TP_ADJ), ("be_channel_price", optimizer.BE_BASE)):
+                    ("tp_adjust_points", optimizer.TP_ADJ)):
         check({c.get(k) for c in ex if k in c} >= set(vals), f"terza ricerca prova «{optimizer.LABELS[k]}»")
-    ch = optimizer.changes({"be_channel_price": "signal"}, {"be_channel_price": "fill"})
-    check(ch == [("Pareggio se il programma è entrato peggio del canale", "SL all'entrata del canale",
-                  "SL all'entrata del programma")], "proposta del pareggio spiegata", ch)
+    check("be_price" not in optimizer.KEYS and "be_channel_price" not in optimizer.KEYS,
+          "il pareggio al prezzo del canale non lo cambia «Migliora impostazioni»")
     best0 = fake[0][0]
     check(any(c.get("sl_adjust_points") == 300 and c.get("trailing_points") == 800 and c.get("be_offset_points") == 10
               and optimizer.family(c) == optimizer.family(best0) for c in ex),

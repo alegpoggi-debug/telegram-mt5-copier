@@ -150,6 +150,20 @@ def main():
     kind("Still hold the sell, move sl to 3986", "move_sl", "new_sl", 3986.0)
     kind("+50Pips ! Secure half now", "partial", "percent", 50.0)
     kind("Close and secure half, keep it nice and clean zone.", "partial", "percent", 50.0)
+    # segnali con una riga pubblicitaria in fondo (molti canali la aggiungono a ogni segnale): restano segnali
+    sig("XAUUSD BUY \n\nENTRY 4236 - 4230\nSL 4220\nTP 4240\nTP 4244\n    \n⭐️ Deposit $300 get FREE VIP:\n"
+        "👉 https://puvip.co/VvQz2e", "buy", 4236.0, 4230.0, 4220.0, [4240.0, 4244.0], "segnale + «Deposit $300 FREE VIP» + link")
+    sig("GOLD SELL NOW 2350\nSL 2360\nTP 2340\n\nJoin our VIP channel for more signals 👉 t.me/goldvip",
+        "sell", 2350.0, None, 2360.0, [2340.0], "segnale + «Join our VIP» + t.me")
+    sig("XAUUSD BUY 2350\nSL 2340\nTP 2360\nUse code SUN11 for 10% discount on GOLD VIP", "buy", 2350.0, None, 2340.0,
+        [2360.0], "segnale + codice sconto")
+    for text, name in (("⭐️ Deposit $300 get FREE VIP and BUY GOLD signals every day:\n👉 https://puvip.co/x",
+                        "pubblicità da sola"),
+                       ("Join VIP 🔥 BUY GOLD 2350 SL 2340 TP 2360 was +100 pips for our members! t.me/goldvip",
+                        "pubblicità con un segnale passato dentro la frase"),
+                       ("Yesterday BUY GOLD 2350 SL 2340 TP 2360 ✅✅ +100 pips\nJoin VIP 👉 t.me/goldvip",
+                        "risultato di ieri + pubblicità")):
+        check(P(text)["kind"] in ("none", "ignore"), f"non è un segnale: {name}", P(text))
     print(f"TUTTI I {len(PASSED)} TEST DEL LETTORE DEI SEGNALI SUPERATI")
 
 

@@ -294,16 +294,16 @@ def main():
           "spread reale letto da MetaTrader", (rep.spreads, rw.lbl_progress.text()))
     check(rep.currency == "EUR" and abs(rep.usd_to_acc - 1 / 1.08005) < 1e-6, "cambio dollaro/euro", rep.usd_to_acc)
     check(rep.precise and "dati esatti dal ponte" in rw.lbl_progress.text(), "dati esatti dal ponte aggiornato")
-    check(rep.sim == radar.SIM and "più preciso" not in rw.lbl_progress.text(), "analisi nuova: nessun avviso sul calcolo")
+    check(rep.sim == radar.SIM and "calcolo del Radar" not in rw.lbl_progress.text(), "analisi nuova: nessun avviso sul calcolo")
     rep.sim = 0
     radar.save_report(rep)
     rw.show_saved()
-    check("reso più preciso" in rw.lbl_progress.text() and "Aggiorna" in rw.lbl_progress.text(),
+    check("calcolo del Radar è stato corretto" in rw.lbl_progress.text() and "Aggiorna" in rw.lbl_progress.text(),
           "analisi fatta con il calcolo di prima: invito a premere «Aggiorna»", rw.lbl_progress.text())
     rep.sim = radar.SIM
     radar.save_report(rep)
     rw.show_saved()
-    check("più preciso" not in rw.lbl_progress.text(), "dopo l'aggiornamento l'avviso sparisce")
+    check("calcolo del Radar" not in rw.lbl_progress.text(), "dopo l'aggiornamento l'avviso sparisce")
     done = [x for x in rep.signals if x.status in ("vinto", "perso", "pareggio", "aperto")]
     check(all(abs(x.vpp_acc - 0.92592593) < 1e-9 for x in done), "valore del punto esatto in euro dal ponte")
     check(all(x.swap_lot is not None for x in done), "swap calcolato (0 per le operazioni chiuse in giornata)")

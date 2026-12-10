@@ -199,6 +199,18 @@ def parse_message(text: str, s: dict, broker_symbols: list[str] | None = None) -
     if res["kind"] not in ("none", "ignore") and s.get("protect_chatter", True):
         why = chatter_reason(text, res)
         if why:
+            # righe pubblicitarie in fondo a un'istruzione vera («⭐️ Deposit $300 get FREE VIP 👉 link»): molti canali
+            # le aggiungono a ogni segnale. Senza quelle righe il messaggio è ancora la stessa istruzione e non sembra
+            # un commento → vale (prima questi segnali venivano scartati, anche dalla copia vera)
+            core = _without_promo(text)
+            if core.strip() and core != text:
+                again = _parse(core, s, broker_symbols)
+                same = again["kind"] == res["kind"] and (
+                    res["kind"] != "signal" or (again.get("side") == res.get("side") and again.get("sl") == res.get("sl")
+                                                and list(again.get("tps") or []) == list(res.get("tps") or [])))
+                if same or (res["kind"] == "signal" and _structured(res)):
+                    why = chatter_reason(core, res)
+        if why:
             res["guarded"] = res["kind"]
             res["kind"] = "ignore"
             res["info"] = f"non è un'istruzione: {why}"
@@ -658,6 +670,22 @@ _MONEY = re.compile(r"[$€£]\s*\d|\d\s*(?:[$€£]|USD\b|EUR\b|GBP\b|DOLLAR\w*
 _PIPS = re.compile(r"[+\-−]\s*\d+(?:[.,]\d+)?\s*(?:PIPS?|PUNTI|POINTS?)\b", re.I)
 
 
+# righe di pubblicità: link, «VIP», «deposit», «join», sconti, codici promozionali…
+_PROMO_LINE = re.compile(
+    r"https?://|t\.me/|www\.|\.(?:com|co|io|net|org|me)/|\b(?:vip|join|joining|deposit\w*|subscri\w*|member\w*|"
+    r"iscri\w*|abbonament\w*|promo\w*|discount|sconto|offer\w*|bonus|(?<!risk[\s-])free|gratis|broker|regist\w*|"
+    r"sign\s*up|referral|invit\w*|contact\w*|contatt\w*|whatsapp|coupon|code|codice)\b", re.I)
+
+
+def _without_promo(text: str) -> str:
+    """Il messaggio senza le righe pubblicitarie."""
+    return "\n".join(line for line in (text or "").splitlines() if not _PROMO_LINE.search(line))
+
+
+def _structured(r: dict) -> bool:
+    return (r.get("sl") is not None or bool(r.get("sl_pips"))) and bool(r.get("tps") or r.get("tp_pips"))
+
+
 def chatter_reason(text: str, r: dict) -> str | None:
     """Perché un messaggio NON è un'istruzione (racconto, commento, domanda, risultati, pubblicità), o None."""
     raw = text or ""
@@ -749,12 +777,28 @@ def find_duplicate(fp, seen):
     return None
 
 
-def entry_window(buy, entry, entry2, sl, s, pt, zone=True):
+def first_tp(buy, tps, sl=None, entry=None, entry2=None):
+    """Il primo TP del segnale (il più vicino dalla parte del guadagno), o None. Solo TP sensati: dalla parte giusta
+    dello SL e dell'entrata scritta (un TP dalla parte sbagliata è un errore di battitura del canale)."""
+    vals = [float(x) for x in (tps or []) if x]
+    if sl is not None:
+        vals = [x for x in vals if (x > sl if buy else x < sl)]
+    ref = [x for x in (entry, entry2) if x is not None]
+    if ref:
+        vals = [x for x in vals if (x > min(ref) if buy else x < max(ref))]
+    if not vals:
+        return None
+    return min(vals) if buy else max(vals)
+
+
+def entry_window(buy, entry, entry2, sl, s, pt, zone=True, tps=None):
     """Prezzi a cui si può entrare a mercato: (minimo, massimo); None = nessun limite da quella parte.
 
     - prezzo del segnale (se «Aspetta il prezzo del segnale» è acceso): dalla parte in cui si guadagna di meno
       il prezzo deve stare entro il margine; dalla parte in cui si guadagna di più si entra subito;
-    - Stop Loss: mai oltre lo SL e mai a «distanza minima dallo SL» o meno (1 pip = 10 punti).
+    - Stop Loss: mai oltre lo SL e mai a «distanza minima dallo SL» o meno (1 pip = 10 punti);
+    - primo TP (se «Non entrare oltre il primo TP» è acceso): mai oltre, il segnale è in ritardo (MetaTrader
+      rifiuterebbe anche la posizione di quel TP).
     """
     lo = hi = None
     if zone and entry is not None:
@@ -771,6 +815,12 @@ def entry_window(buy, entry, entry2, sl, s, pt, zone=True):
             lo = sl + d + pt / 2
         else:
             hi = sl - d - pt / 2
+    tp1 = first_tp(buy, tps, sl, entry, entry2) if s.get("skip_past_tp1", True) else None
+    if tp1 is not None:
+        if buy:
+            hi = tp1 - pt / 2 if hi is None else min(hi, tp1 - pt / 2)
+        else:
+            lo = tp1 + pt / 2 if lo is None else max(lo, tp1 + pt / 2)
     return lo, hi
 
 

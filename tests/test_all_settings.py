@@ -182,6 +182,13 @@ def main():
                 if r["kind"] == "signal" and r["symbol"] and not s["reverse"] and x.otype == "market":
                     orders, why = eng.plan_signal(r, dict(s, max_open_trades=99, max_trades_per_symbol=99,
                                                           max_total_lots=1000))
+                    # le posizioni con il TP già superato all'entrata MetaTrader le rifiuta: la copia vera non le
+                    # manda (Engine.open_signal) e il Radar non le apre
+                    bid_e = x.entry_p - 0.2 if x.side == "buy" else x.entry_p
+                    ask_e = x.entry_p if x.side == "buy" else x.entry_p + 0.2
+                    adj = s["tp_adjust_points"] * 0.01          # il TP come lo manda l'EA
+                    orders = [o for o in orders if not o.get("tp") or
+                              (o["tp"] - adj > bid_e if o["side"] == "BUY" else o["tp"] + adj < ask_e)]
                     if not why and len(orders) != getattr(x, "n_pos", 1):
                         PROBLEMS.append(("Radar e copia: posizioni diverse", len(orders), x.n_pos, var))
             for x in done:     # posizioni aperte insieme entro il limite

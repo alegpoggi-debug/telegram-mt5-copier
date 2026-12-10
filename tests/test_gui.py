@@ -142,8 +142,15 @@ def main():
     d.sp_spread.setValue(40)
     check(not d.dup_wrap.isHidden(), "protezione doppi accesa di base")
     d.sp_dup.setValue(5)
+    check(d.cb_be_price.currentData() == "channel" and d.sw_late.isChecked(),
+          "di base: pareggio all'entrata del canale e niente entrate oltre il primo TP")
+    d.cb_be_price.setCurrentIndex(d.cb_be_price.findData("program"))
+    d.sw_late.setChecked(False)
     d.save()
     check(eng.settings["ignore_duplicates"] is True and eng.settings["duplicate_window_min"] == 5, "impostazione doppi salvata")
+    check(eng.settings["be_price"] == "program" and eng.settings["skip_past_tp1"] is False,
+          "«Pareggio: dove va lo SL» e «Non entrare oltre il primo TP» salvati")
+    eng.settings.update({"be_price": "channel", "skip_past_tp1": True})
     d = gui.SettingsDialog(win, eng, "Trading")
     check(d.sw_follow_be.isChecked() == eng.settings["follow_breakeven"] and d.sp_be_off.value() == eng.settings["be_offset_points"],
           "pareggio del copiatore: valori attuali mostrati")
@@ -312,7 +319,8 @@ def main():
     over = eng.settings["channel_overrides"]
     check(over == {str(row.cid): {"lot_mode": "fixed", "fixed_lot": 0.25, "be_offset_points": 33, "be_on_tp1": False}},
           "salvate solo le voci personalizzate", over)
-    for keys in (["sl_adjust_points"], ["tp_adjust_points"], ["trailing_points"], ["direction_filter"]):
+    for keys in (["sl_adjust_points"], ["tp_adjust_points"], ["trailing_points"], ["direction_filter"], ["be_price"],
+                 ["skip_past_tp1"]):
         check(any(it[0] == keys for it in cd.items), f"«{keys[0]}» personalizzabile nel ⚙ del canale")
     d.s["channel_overrides"] = over
     row.set_custom(True)

@@ -12,7 +12,9 @@ Nel Radar (sugli ultimi giorni del canale):
   · messaggi cancellati (i numeri dei messaggi di un canale sono consecutivi: i buchi sono messaggi tolti),
     e quanti buchi cadono subito dopo uno SL rispetto a dopo un TP;
   · segnali modificati DOPO che l'operazione era finita (soprattutto quelle perse);
-  · «TP preso» scritti quando il prezzo non ci era arrivato.
+  · «TP preso» scritti quando il prezzo non ci era arrivato;
+  · segnali IN RITARDO: quando arriva il messaggio il prezzo ha già superato il primo TP (il movimento è già
+    successo: chi copia non può più entrare, ma il canale lo conta come vinto).
   Ne esce un voto da 0 a 100 con le prove; se è basso ti arriva un messaggio.
 I controlli usano i prezzi al minuto di MetaTrader con un margine per lo spread e le differenze tra broker:
 nel dubbio il canale viene considerato onesto.
@@ -80,7 +82,8 @@ def radar_check(all_ids: list, msgs: list, parsed: list, signals: list, rates_fo
     msgs/parsed: i messaggi con testo come li legge il Radar (con "edit_utc"). signals: RSignal simulati.
     rates_for(sym) → candele M1. to_server(utc) → ora del broker."""
     out = {"messages": len(all_ids), "deleted": 0, "del_after_loss": 0, "del_after_win": 0,
-           "edited_after_loss": 0, "edited_after_win": 0, "tp_claims": 0, "fake_tp": [], "notes": []}
+           "edited_after_loss": 0, "edited_after_win": 0, "tp_claims": 0, "fake_tp": [], "notes": [],
+           "late": 0, "late_checked": 0}
     ids = sorted(all_ids)
     gaps = []
     for (a, ta), (b, tb) in zip(ids, ids[1:]):
@@ -126,6 +129,28 @@ def radar_check(all_ids: list, msgs: list, parsed: list, signals: list, rates_fo
         if res != "tp":
             out["fake_tp"].append({"msg_id": m["id"], "t": m["t"], "symbol": sig.symbol, "side": sig.side,
                                    "tp_n": n, "tp": tp, "sl_first": res == "sl", "signal": sig.msg_id})
+    # segnali in ritardo: al momento del messaggio il prezzo aveva già superato il primo TP
+    from .parser import first_tp
+    from .radar import price_at
+    times_of: dict = {}
+    for x in signals:
+        if x.parent is not None or x.otype != "market" or x.status == "senza prezzi":
+            continue
+        buy = x.side == "buy"
+        tp1 = first_tp(buy, x.tps, x.sl, x.entry, x.entry2)
+        bars = rates_for(x.symbol) if tp1 is not None else None
+        if not bars:
+            continue
+        if x.symbol not in times_of:
+            times_of[x.symbol] = [b[0] for b in bars]
+        px, _i = price_at(bars, times_of[x.symbol], x.t + 1)
+        if px is None:
+            continue
+        out["late_checked"] += 1
+        if (buy and px >= tp1) or (not buy and px <= tp1):
+            out["late"] += 1
+    late_pct = 100 * out["late"] / max(1, out["late_checked"])
+    out["late_pct"] = round(late_pct, 1)
     # voto
     score = 100
     fakes = out["fake_tp"]
@@ -136,6 +161,8 @@ def radar_check(all_ids: list, msgs: list, parsed: list, signals: list, rates_fo
     out["deleted_pct"] = round(pct, 1)
     if pct >= 10:
         score -= 10
+    if out["late"] >= 3 and late_pct >= 10:
+        score -= 25 if late_pct >= 25 else 15
     out["score"] = max(0, int(score))
     out["verdict"] = verdict(out["score"])
     notes = []
@@ -150,6 +177,9 @@ def radar_check(all_ids: list, msgs: list, parsed: list, signals: list, rates_fo
         notes.append(f"Ha modificato {out['edited_after_loss']} segnali persi DOPO che erano finiti.")
     if pct >= 10:
         notes.append(f"Cancella molti messaggi: {out['deleted']} ({pct:.0f}%).")
+    if out["late"] >= 3 and late_pct >= 10:
+        notes.append(f"Manda segnali in ritardo: {out['late']} volte su {out['late_checked']} ({late_pct:.0f}%) "
+                     "quando è arrivato il messaggio il prezzo aveva già superato il primo TP.")
     if not notes:
         notes.append("Nessun segno di trucchi: non cancella né corregge i segnali andati male e i TP che annuncia "
                      "sono veri.")

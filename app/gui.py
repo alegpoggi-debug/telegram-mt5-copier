@@ -811,6 +811,8 @@ class ChannelSettingsDialog(QDialog):
         self._spin(cl, "Tempo massimo di attesa", None, "zone_wait_seconds", 0, 7200, " secondi", eff)
         self._spin(cl, "Margine", "Quanto può essere lontano il prezzo da quello del segnale.", "zone_margin_points",
                    0, 100000, " punti", eff)
+        self._switch(cl, "Non entrare oltre il primo TP", "Segnale in ritardo: il prezzo ha già superato il primo TP.",
+                     "skip_past_tp1", eff)
         self._spin(cl, "Distanza minima dallo Stop Loss", None, "min_sl_distance_pips", 0, 100000, " pips", eff)
         self._spin(cl, "Stop Loss più largo di", "Negativo = più vicino. 0 = come il segnale.", "sl_adjust_points",
                    -100000, 100000, " punti", eff)
@@ -823,8 +825,11 @@ class ChannelSettingsDialog(QDialog):
         cl.addWidget(_label("GESTIONE", "section"))
         self._switch(cl, "Pareggio dopo il primo TP", None, "be_on_tp1", eff)
         self._switch(cl, "Segui il pareggio del canale", None, "follow_breakeven", eff)
+        self._combo(cl, "Pareggio: dove va lo SL", None, "be_price",
+                    [("channel", "All'entrata scritta dal canale"), ("program", "Al prezzo del programma")], eff)
         self._spin(cl, "Pareggio automatico dopo", "0 = no.", "be_after_points", 0, 1000000, " punti", eff)
-        self._spin(cl, "Margine del pareggio", None, "be_offset_points", -10000, 10000, " punti", eff)
+        self._spin(cl, "Margine del pareggio", "Solo per il pareggio al prezzo del programma.", "be_offset_points",
+                   -10000, 10000, " punti", eff)
         self._spin(cl, "Trailing stop", "0 = no.", "trailing_points", 0, 1000000, " punti", eff)
         self._combo(cl, "Messaggio «TP raggiunto»", None, "tp_hit_action",
                     [("nothing", "Non fare nulla"), ("breakeven", "SL a pareggio"), ("partial", "Chiudi una parte"),
@@ -1569,6 +1574,10 @@ class SettingsDialog(QDialog):
         l6.addWidget(self.zone_wrap)
         self.sw_zone.toggled.connect(self.zone_wrap.setVisible)
         self.zone_wrap.setVisible(s["zone_wait"])
+        self.sw_late = Switch(s["skip_past_tp1"])
+        self._row(l6, "Non entrare oltre il primo TP", "Se quando arriva il segnale il prezzo ha già superato il primo "
+                  "TP, il segnale è in ritardo: aspetta che il prezzo torni prima del TP (per il tempo di attesa qui "
+                  "sopra), altrimenti lo lascia perdere. Vale anche per il Radar.", self.sw_late)
         self.sp_sl_min = QSpinBox()
         self.sp_sl_min.setRange(0, 100000)
         self.sp_sl_min.setSuffix(" pips")
@@ -1609,10 +1618,20 @@ class SettingsDialog(QDialog):
         l4.addWidget(_label("GESTIONE", "section"))
         self.sw_be = Switch(s["be_on_tp1"])
         self._row(l4, "Pareggio dopo il primo TP", "Quando una posizione di un segnale chiude in TP, "
-                  "lo Stop Loss delle altre va al prezzo di entrata.", self.sw_be)
+                  "lo Stop Loss delle altre va a pareggio.", self.sw_be)
         self.sw_follow_be = Switch(s["follow_breakeven"])
         self._row(l4, "Segui il pareggio del canale", "Quando il canale scrive «SL a pareggio» (o «breakeven», «BE»), "
-                  "lo Stop Loss va al prezzo di entrata.", self.sw_follow_be)
+                  "lo Stop Loss va a pareggio.", self.sw_follow_be)
+        self.cb_be_price = QComboBox()
+        for v, t in (("channel", "All'entrata scritta dal canale (consigliato)"),
+                     ("program", "Al prezzo in cui è entrato il programma")):
+            self.cb_be_price.addItem(t, v)
+        self.cb_be_price.setCurrentIndex(max(0, self.cb_be_price.findData(s["be_price"])))
+        self._row(l4, "Pareggio: dove va lo SL", "Come il canale: lo SL va esattamente al prezzo di entrata scritto nel "
+                  "segnale, anche se il programma è entrato più su o più giù (per esempio nel margine). Vale per il "
+                  "pareggio del canale e per quelli automatici. Se il canale non ha scritto il prezzo si usa quello del "
+                  "programma, e il registro dice perché. Il bottone «Pareggio» usa il prezzo del programma.",
+                  self.cb_be_price)
         self.sp_be_after = QSpinBox()
         self.sp_be_after.setRange(0, 1000000)
         self.sp_be_after.setSuffix(" punti")
@@ -1625,8 +1644,9 @@ class SettingsDialog(QDialog):
         self.sp_be_off.setSuffix(" punti")
         self.sp_be_off.setValue(s["be_offset_points"])
         _clean_spin(self.sp_be_off)
-        self._row(l4, "Margine del pareggio", "Lo Stop Loss va al prezzo di entrata più questi punti, per coprire "
-                  "spread e commissioni.", self.sp_be_off)
+        self._row(l4, "Margine del pareggio", "Quando il pareggio va al prezzo del programma (bottone «Pareggio», o "
+                  "canale senza prezzo scritto): lo Stop Loss va all'entrata più questi punti, per coprire spread e "
+                  "commissioni.", self.sp_be_off)
         self.sp_trail = QSpinBox()
         self.sp_trail.setRange(0, 1000000)
         self.sp_trail.setSuffix(" punti")
@@ -1758,6 +1778,8 @@ class SettingsDialog(QDialog):
             "default_sl_points": self.sp_slpts.value(),
             "be_on_tp1": self.sw_be.isChecked(),
             "follow_breakeven": self.sw_follow_be.isChecked(),
+            "be_price": self.cb_be_price.currentData(),
+            "skip_past_tp1": self.sw_late.isChecked(),
             "follow_move_sl": self.sw_move_sl.isChecked(),
             "follow_move_tp": self.sw_move_tp.isChecked(),
             "follow_add_entry": self.sw_add_entry.isChecked(),
