@@ -670,13 +670,11 @@ class RadarPanel(QWidget):
             cl.addWidget(gui._label(c["name"] + (f"  (@{c['username']})" if c.get("username") else "")))
             if why:
                 cl.addWidget(gui._label(f"Quasi buono: {why}", "muted", wrap=True))
-            hon = (st.get("honesty") or {}).get("score")
             val = (f"{st['money']:+.2f} {rep.currency}" if st.get("money") is not None
                    else f"{st.get('points', 0):+.0f} punti")
             cl.addWidget(gui._label(("Con le tue impostazioni: " if c.get("tailored") else "")
                                     + f"{c['source']} · {st.get('executed', 0)} segnali · vinti "
-                                    f"{st.get('winrate') or 0:.0f}% · {val}"
-                                    + (f" · onestà {hon}/100" if hon is not None else ""), "muted", wrap=True))
+                                    f"{st.get('winrate') or 0:.0f}% · {val}", "muted", wrap=True))
             tl = c.get("tailored")
             if tl and tl.get("cfg"):
                 cl.addWidget(gui._label(
@@ -793,12 +791,6 @@ class RadarPanel(QWidget):
             x.setText(t)
             x.show()
         self.pills[6].setToolTip("Messaggi che il canale ha modificato dopo averli inviati")
-        hon = (rep.stats or {}).get("honesty")
-        if hon and "score" in hon:
-            hc = gui.GREEN if hon["score"] >= 85 else (gui.AMBER if hon["score"] >= 60 else gui.RED)
-            self.pills[6].setText(f'Onestà <span style="color:{hc}">{hon["score"]}/100</span>')
-            self.pills[6].setToolTip(f"{hon['verdict']}\n" + "\n".join("• " + n for n in hon.get("notes", []))
-                                     + f"\n\nMessaggi modificati: {st['edited']} · cancellati: {hon.get('deleted', 0)}")
         self.pills[5].setToolTip("Messaggi ripetuti ignorati (come fa la protezione dai doppi)")
         self.pills[2].setToolTip(f"Con {lot:g} lotti per operazione, commissione {self.commission():g} per lotto"
                                  + (", swap inclusi" if rep.precise else "")

@@ -67,7 +67,6 @@ HELP = ("Scrivimi come scriveresti a una persona, anche con errori o abbreviazio
         "🧩 <b>Canali insieme</b>: «quali canali funzionano meglio insieme?»\n"
         "🔎 <b>Canali nuovi</b>: «cerca canali nuovi»: ne trovo di nuovi, li provo col Radar e ti propongo solo "
         "quelli buoni\n"
-        "🕵️ <b>Onestà</b>: «quali canali sono onesti?», «Segnali Pro cancella i segnali persi?»\n"
         "🎬 <b>Video</b>: «mandami il video della giornata»\n"
         "⚡ <b>Migliora</b>: «migliora le impostazioni di Segnali Pro»: lo guardo col Radar, cerco le impostazioni "
         "migliori e, se vuoi, le applico (anche per un canale nuovo)\n"
@@ -187,8 +186,9 @@ Come rispondere:
 - Distingui sempre i risultati VERI del conto (operazioni chiuse in MetaTrader) dalle SIMULAZIONI del Radar (cosa
   sarebbe successo copiando un canale sui prezzi veri): non sono la stessa cosa.
 - Il Radar rigioca i messaggi come sono ADESSO nel canale: i segnali cancellati non li vede e quelli modificati li vede
-  già modificati. Con un voto di onestà basso o casi sospetti dal vivo, il risultato del Radar può essere più bello di
-  quello vero: dillo quando conta.
+  già modificati, quindi con tanti messaggi modificati il risultato del Radar può essere più bello di quello vero:
+  dillo quando conta. Non conta i segnali arrivati in ritardo (prezzo già oltre il primo TP) né le posizioni che
+  MetaTrader rifiuterebbe.
 - Puoi fare calcoli sui dati (somme, medie, percentuali, confronti): falli con attenzione e mostra il conto in breve.
 - Puoi dare la tua opinione su canali e impostazioni in base ai dati, dicendo sempre i rischi e quanto sono affidabili i
   numeri (pochi dati = poco affidabile). Non prevedere dove andrà il prezzo e non promettere guadagni.
@@ -259,6 +259,8 @@ class Assistant:
         self.ai_last_error = ""
         self.learned, self.missed = self._load_memory()
         self.semantic = Semantic(list(_example_pairs()) + [(i, t) for i, t in self.learned])
+        from .qa import QA
+        self.qa = QA(self)              # domande precise: impostazioni, cosa succede se…, dati, registro, problemi
 
     # ------------------------------------------------------------ memoria (frasi imparate)
     @staticmethod
@@ -574,7 +576,7 @@ class Assistant:
                 return
             await self.say(f"🧠 L'AI non ha risposto ({html.escape(self.ai_last_error or 'nessuna risposta')}): "
                            "ti rispondo io.")
-            text = q
+            text, call = q, None
         first = understand(text)
         # «sì» / «no» scritti invece di premere il pulsante
         if first in ("yes", "no"):
@@ -589,6 +591,27 @@ class Assistant:
                 return
         if first == "negated":
             await self.do_negated(text)
+            return
+        # domande precise (impostazioni, «cosa succede se il canale scrive…», operazioni con più filtri, registro,
+        # problemi, consigli con i numeri): risposta esatta. Una domanda non diventa mai un'azione.
+        qtext = text
+        if call:
+            # «AI, quanto ho fatto oggi?» con l'AI spenta: la domanda è quella dopo «AI,»;
+            # «AI è collegata?» invece è una domanda sull'AI
+            rest = text[call.end():].strip()
+            if rest and not (len(rest.split()) <= 4 and re.search(
+                    r"(?i)\b(collegat\w*|attiv\w*|funzion\w*|accesa|acceso|spent\w*|c'?è|va|abilitat\w*|connes\w*|"
+                    r"disponibil\w*)\b", rest)):
+                qtext = rest
+        try:
+            out = await self.qa.answer(qtext)
+        except Exception:       # noqa: BLE001 - se qualcosa va storto rispondo come sempre
+            log.exception("domande precise")
+            out = None
+        if out:
+            if out is not True:
+                self.ctx = {"intent": "qa", "time": time.time()}
+                await self.say(out)
             return
         names = self._channel_names()
         ctx = self.ctx if time.time() - self.ctx.get("time", 0) < CONTEXT_TTL else {}
@@ -624,6 +647,11 @@ class Assistant:
             if await self.do_ai(text):
                 return
         if intent == "unknown":
+            guess = self.qa.fallback(text)                # un'impostazione o una funzione nominata: rispondo su quella
+            if guess:
+                self.ctx = {"intent": "qa", "time": time.time()}
+                await self.say(guess)
+                return
             self._record_missed(text)                     # «cosa non hai capito?» le mostra
             if a["suggest"]:
                 await self.ask_meaning(text, a["suggest"])
@@ -700,7 +728,10 @@ class Assistant:
             if time.time() - self.ai_time > AI_TTL:
                 self.ai_turns.clear()
             q = (text or "").strip()[:1500]
+            from .qa import knowledge_text
             system = (AI_SYSTEM + "\n\nCOSA SA FARE IL BOT (frasi da scrivergli):\n" + _plain(HELP)
+                      + "\n\nCOME FUNZIONA IL PROGRAMMA (con le impostazioni attuali):\n"
+                      + knowledge_text(self.engine.settings.get(), self._ccy())
                       + "\n\nDATI DEL PROGRAMMA:\n" + data)
             ans, why = await self.engine.ai.chat(system, list(self.ai_turns) + [("user", q)], s)
         except Exception as e:      # noqa: BLE001 - l'AI non deve mai bloccare il bot
@@ -839,11 +870,9 @@ class Assistant:
                     + (f", calo massimo {stt['max_drawdown']}" if stt.get("max_drawdown") is not None else "")
                     + f", serie peggiore {stt['worst_streak']} persi di fila, doppioni {stt['duplicates']}, "
                     f"messaggi modificati {stt['edited']}")
-            hon = (rep.stats or {}).get("honesty") or {}
-            if "score" in hon:
-                line += f"; onestà {hon['score']}/100 ({hon.get('verdict', '')})"
-                if hon.get("notes"):
-                    line += ": " + " ".join(hon["notes"][:3])
+            late = sum(1 for x in rep.signals if "ritardo" in x.status or "rifiuta" in x.status)
+            if late:
+                line += f"; {late} segnali in ritardo (prezzo già oltre il primo TP, non copiabili)"
             try:
                 data = O.load_result(cid)
                 pick = ((data or {}).get("result") or {}).get("picks", {}).get("consigliata")
@@ -856,22 +885,6 @@ class Assistant:
             L.append(line)
         if not n_rad:
             L.append("nessun canale analizzato")
-        hon_live = getattr(eng, "honesty", None)
-        if hon_live is not None:
-            rows = []
-            for cid, name in ids.items():
-                try:
-                    ev = hon_live.recent(cid, 30)
-                except Exception:   # noqa: BLE001
-                    ev = []
-                if ev:
-                    kinds = collections.Counter(e.get("kind") for e in ev)
-                    rows.append(f"- {name}: {len(ev)} casi (" + ", ".join(
-                        f"{n} {k}" for k, n in kinds.items()) + "); ultimi: " + "; ".join(
-                        f"{dt.datetime.fromtimestamp(e['t']):%d/%m %H:%M} {e.get('kind')} {e.get('side') or ''} "
-                        f"{e.get('symbol') or ''} {e.get('how') or ''}".strip() for e in ev[-3:]))
-            L.append("ONESTÀ DAL VIVO (ultimi 30 giorni; deleted = segnale cancellato, edited = modificato, fake_tp = "
-                     "«TP preso» falso):" + ("\n" + "\n".join(rows) if rows else " nessun caso"))
         # ultimi messaggi dai canali
         items = [j for j in list(getattr(eng, "journal", [])) if not j.get("edited")][-25:]
         L.append(f"\nULTIMI MESSAGGI DAI CANALI (da quando il programma è acceso, {len(items)}):")
@@ -977,10 +990,12 @@ class Assistant:
         await self.say("👌 Va bene, non tocco niente." + (" Ho anche annullato la richiesta in sospeso." if live else ""))
 
     async def do_explain(self, text):
+        from .qa import plain_words
         t = clean(text)
+        words = f" {t} ¦ {plain_words(text)} "          # anche senza la correzione automatica («reward» ≠ «record»)
         found = []
         for aliases, title, body in knowledge.TERMS:
-            hits = [a for a in aliases if f" {a} " in f" {t} "]
+            hits = [a for a in aliases if f" {a} " in words]
             if hits:
                 found.append((max(len(a) for a in hits), title, body))
         found.sort(key=lambda x: -x[0])
@@ -1254,7 +1269,29 @@ class Assistant:
         await self.say("💹 " + "\n".join(lines))
 
     async def do_spread(self, text):
-        await self.do_price(text)
+        """Lo spread di adesso e se è normale (oro: di solito 15-35 punti; con le notizie o di notte molto di più)."""
+        why = self._mt5()
+        if why:
+            await self.say(why)
+            return
+        lines = []
+        for std, sym, q in await self._quotes(text):
+            name = NICE.get(std.upper(), html.escape(sym))
+            if not q:
+                lines.append(f"{name}: non disponibile sul tuo broker (o mercato chiuso)")
+                continue
+            bid, ask, point = q
+            pts = round((ask - bid) / point) if point else None
+            if pts is None:
+                lines.append(f"{name}: spread non calcolabile")
+                continue
+            gold = std.upper().startswith("XAU")
+            low, high = (20, 40) if gold else (15, 30)
+            judge = ("basso 👌" if pts <= low else "normale 🙂" if pts <= high else
+                     "alto ⚠️ (notizie, notte o mercato poco attivo: i segnali a mercato partono più in negativo)")
+            lines.append(f"{name} ({html.escape(sym)}): spread <b>{pts} punti</b> ({num(ask - bid, 2 if gold else 5)}) — "
+                         f"{judge}")
+        await self.say("💹 " + "\n".join(lines) + "\n<i>Spread massimo per entrare: Impostazioni → Trading → Entrata.</i>")
 
     async def do_market(self, _text):
         """Forex e oro: aperti da domenica 17:00 a venerdì 17:00 ora di New York; l'oro fa una pausa ogni giorno
@@ -1285,7 +1322,10 @@ class Assistant:
             await self.say("⏸ Il forex è aperto, ma l'<b>oro</b> in quest'ora fa la sua pausa giornaliera: riparte tra "
                            f"{int((18 - h) * 60)} minuti. Chiusura settimanale: {local(friday)}.")
             return
-        await self.say(f"✅ Il mercato è <b>aperto</b>. Chiude per il fine settimana {local(friday)} (ora del Mac).")
+        sunday = (ny + dt.timedelta(days=(6 - wd) % 7 or 7)).replace(hour=17, minute=0, second=0, microsecond=0)
+        await self.say(f"✅ Il mercato è <b>aperto</b>. Chiude per il fine settimana {local(friday)} e riapre "
+                       f"{local(sunday)} (ora del Mac; l'oro di solito un'ora dopo). Ogni giorno l'oro fa una pausa di "
+                       "un'ora alla stessa ora della chiusura del venerdì.")
 
     # ------------------------------------------------------------ resoconti
     # ------------------------------------------------------------ filtri e calcoli comuni
@@ -1922,7 +1962,10 @@ class Assistant:
         """Rende più chiaro il motivo tecnico."""
         r = reason.lower()
         extra = ""
-        if "pausa" in r:
+        if "ritardo" in r or "oltre il primo tp" in r or "oltre i tp" in r:
+            extra = (" — il segnale è arrivato quando il prezzo aveva già superato il primo TP: entrare lì voleva dire "
+                     "rischiare tutto lo SL per quasi niente (MetaTrader rifiuta anche le posizioni con il TP superato)")
+        elif "pausa" in r:
             extra = " (scrivimi «riprendi» per ripartire)"
         elif "stop loss" in r and ("distanza" in r or "vicino" in r or "oltre" in r):
             extra = " — il prezzo era già troppo vicino allo Stop Loss, entrare sarebbe stato rischioso"
@@ -2058,9 +2101,10 @@ class Assistant:
             return
         await self._radar_list(reps, text, refresh)
 
-    # ------------------------------------------------------------ onestà dei canali e cacciatore
+    # ------------------------------------------------------------ affidabilità dei canali e cacciatore
     async def do_honesty(self, text):
-        """«Segnali Pro è onesto?», «quali canali cancellano i segnali?»: voto del Radar + casi visti dal vivo."""
+        """«Segnali Pro è onesto / affidabile?»: il rilevatore di onestà non c'è più (mandava troppi messaggi);
+        rispondo con quello che dicono il Radar e i risultati: segnali in ritardo, messaggi modificati, risultato."""
         from . import radar as R
         eng = self.engine
         sel, named = self._radar_channels(text)
@@ -2068,31 +2112,34 @@ class Assistant:
             ids = {cid for _n, cid in sel}
             sel += [(n, cid) for cid, n in eng.channels.items() if cid not in ids]
         if not sel:
-            await self.say("🕵️ Non seguo ancora nessun canale: aggiungine uno in Impostazioni → Telegram.")
+            await self.say("🔎 Non seguo ancora nessun canale: aggiungine uno in Impostazioni → Telegram.")
             return
-        lines = ["🕵️ <b>Onestà dei canali</b>" if len(sel) > 1 else f"🕵️ <b>Onestà · {html.escape(sel[0][0])}</b>"]
-        hon_w = getattr(eng, "honesty", None)
+        lines = ["🔎 <b>Quanto fidarsi dei canali</b> (dal Radar)" if len(sel) > 1 else
+                 f"🔎 <b>Quanto fidarsi di {html.escape(sel[0][0])}</b> (dal Radar)"]
         for name, cid in sel[:12]:
             rep = R.load_report(int(cid))
-            h = ((rep.stats if rep else {}) or {}).get("honesty") or {}
-            live = hon_w.recent(int(cid), 30) if hon_w else []
-            if "score" in h:
-                icon = "🟢" if h["score"] >= 85 else ("🟡" if h["score"] >= 60 else "🔴")
-                row = f"{icon} <b>{html.escape(name)}</b>: {h['score']}/100 · {html.escape(h['verdict'])}"
-                if len(sel) == 1:
-                    row += "\n" + "\n".join(f"• {html.escape(n)}" for n in h.get("notes", []))
-                elif h["score"] < 85 and h.get("notes"):
-                    row += f" — {html.escape(h['notes'][0])}"
-            else:
-                row = f"⚪️ <b>{html.escape(name)}</b>: nessun voto (serve un'analisi del Radar recente)"
-            if live:
-                kinds = collections.Counter(e["kind"] for e in live)
-                parts = [f"{n} {w}" for k, w in (("deleted", "cancellati"), ("edited", "modificati dopo lo SL"),
-                                                  ("fake_tp", "TP falsi")) if (n := kinds.get(k))]
-                row += f"\n   Dal vivo (30 giorni): {', '.join(parts)}"
+            if not rep or not rep.stats:
+                lines.append(f"⚪️ <b>{html.escape(name)}</b>: nessuna analisi del Radar (scrivimi «analizza "
+                             f"{html.escape(name)} col radar»)")
+                continue
+            try:
+                st, _lab, lot, ccy = self._radar_stats(rep, "")
+            except Exception:   # noqa: BLE001
+                continue
+            late = sum(1 for x in rep.signals if "ritardo" in x.status or "rifiuta" in x.status)
+            sig_n = max(1, sum(1 for x in rep.signals if x.parent is None))
+            wr = st.get("winrate")
+            row = (f"<b>{html.escape(name)}</b> ({rep.days} giorni): {st['executed']} operazioni simulate"
+                   + (f", vinte il {num(wr, 0)}%" if wr is not None else "") + f", risultato {self._radar_value(st, ccy)}")
+            if late:
+                row += (f"\n   ⏱ {late} segnali su {sig_n} arrivati IN RITARDO (prezzo già oltre il primo TP): "
+                        "chi copia non riesce a entrare")
+            if st.get("edited"):
+                row += f"\n   ✎ {st['edited']} messaggi modificati dopo l'invio (il Radar li vede già modificati)"
             lines.append(row)
-        lines.append("<i>Controllo i segnali cancellati o corretti dopo lo SL e i «TP preso» confrontandoli con i "
-                     "prezzi veri di MetaTrader.</i>")
+        lines.append("<i>Il rilevatore di onestà non c'è più. Il Radar non conta i segnali in ritardo né le "
+                     "posizioni che MetaTrader rifiuterebbe: i risultati simulati sono quelli che avresti potuto fare "
+                     "davvero. I segnali cancellati dal canale invece non li può vedere.</i>")
         await self.say("\n".join(lines))
 
     async def do_video(self, _text):
@@ -2177,15 +2224,9 @@ class Assistant:
         lines.append(f"Calo massimo: {dd} · serie peggiore: {_plural(st['worst_streak'], 'perso', 'persi')} di fila")
         if st["duplicates"] or st["edited"]:
             lines.append(f"Doppioni: {st['duplicates']} · messaggi modificati dal canale: {st['edited']}")
-        hon = (rep.stats or {}).get("honesty") or {}
-        if "score" in hon:
-            icon = "🟢" if hon["score"] >= 85 else ("🟡" if hon["score"] >= 60 else "🔴")
-            lines.append(f"🕵️ Onestà: <b>{hon['score']}/100</b> {icon} {html.escape(hon['verdict'])}"
-                         + (f" — {html.escape(hon['notes'][0])}" if hon["score"] < 85 and hon.get("notes") else ""))
-        live = self.engine.honesty.recent(cid, 30) if getattr(self.engine, "honesty", None) else []
-        if live:
-            lines.append(f"🕵️ Dal vivo: {_plural(len(live), 'caso sospetto', 'casi sospetti')} negli ultimi 30 giorni "
-                         "(segnali cancellati o corretti dopo lo SL, TP falsi)")
+        late = sum(1 for x in rep.signals if "ritardo" in x.status or "rifiuta" in x.status)
+        if late:
+            lines.append(f"⏱ Segnali arrivati in ritardo (prezzo già oltre il primo TP): {late}")
         if not mentions_period(text) and rep.days:
             lines.append(f"Circa {num(st['signals'] / max(1, rep.days), 1)} segnali al giorno")
         data = O.load_result(cid)

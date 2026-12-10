@@ -120,8 +120,6 @@ class Engine:
         self.keeper = Keeper(self)          # apre MetaTrader all'avvio e lo riapre se si chiude o si blocca
         from .streak import Watcher
         self.streak = Watcher(self)         # avviso con il motivo dopo 3 Stop Loss di fila sullo stesso canale
-        from .honesty import HonestyWatch
-        self.honesty = HonestyWatch(self)   # canali che cancellano/modificano i segnali persi o dicono TP falsi
         from .hunter import Hunter
         self.hunter = Hunter(self)          # cerca canali nuovi, li prova col Radar e propone solo quelli buoni
         self.ai = ai_reader.AIReader(self)  # Lettore AI: lavora insieme al lettore (solo se c'è una chiave)
@@ -384,7 +382,6 @@ class Engine:
         if not self._handlers_added:
             self.tg.add_event_handler(self._on_new, events.NewMessage())
             self.tg.add_event_handler(self._on_edit, events.MessageEdited())
-            self.tg.add_event_handler(self._on_deleted, events.MessageDeleted())
             self._handlers_added = True
         return True
 
@@ -444,27 +441,13 @@ class Engine:
             await self._load_channels()
 
     # ================================================================ messaggi
-    def _honesty(self, what, *args):
-        try:
-            getattr(self.honesty, what)(*args)
-        except Exception as e:      # noqa: BLE001 - il rilevatore non deve mai fermare la copia
-            log.warning("onestà (%s): %s", what, e)
-
     async def _on_new(self, event):
         if event.chat_id in self.channels:
             await self._handle(event.message, event.chat_id, edited=False)
-        self._honesty("on_new", event.message, event.chat_id)
 
     async def _on_edit(self, event):
-        # prima il rilevatore: deve vedere com'era il segnale prima della modifica
-        self._honesty("on_edit", event.message, event.chat_id)
         if event.chat_id in self.channels and self.settings["follow_edits"]:
             await self._handle(event.message, event.chat_id, edited=True)
-
-    async def _on_deleted(self, event):
-        cid = getattr(event, "chat_id", None)
-        if cid is not None:
-            self._honesty("on_deleted", cid, list(getattr(event, "deleted_ids", None) or []))
 
     def broker_symbols(self):
         return self.bridge.read_symbols() if self.bridge else []

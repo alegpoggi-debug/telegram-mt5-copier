@@ -122,7 +122,7 @@ def test_analyze():
     rs = ST.analyze(cs, {"results": [1] * 14 + [1, 0, 1, 0, 0, 0, 1, 0, 0, 0]})
     check("worse" in [r.key for r in rs], "ultime 10 peggio di prima")
     rs = ST.analyze(cs, {"honesty": [{"kind": "deleted"}]})
-    check("honesty" in [r.key for r in rs], "messaggi cancellati dal canale")
+    check("honesty" not in [r.key for r in rs], "il rilevatore di onestà non c'è più: nessun motivo «onestà»")
     rs = ST.analyze(cs, {"settings": {"sl_adjust_points": -50}})
     check(rs[0].key == "settings_sl" and "50 punti" in rs[0].text, "le tue impostazioni stringono lo SL")
     check("non trovo un motivo chiaro" in ST.advice([]).lower(), "nessun motivo: lo dice")

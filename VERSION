@@ -1,4 +1,39 @@
-3.59
+3.60
+Il bot di Telegram risponde a (quasi) tutto, e il rilevatore di onestà non c'è più.
+BOT DI TELEGRAM, MOLTO PIÙ BRAVO
+- Impostazioni: «ho il trailing attivo?», «quanto aspetta il prezzo?», «cosa fa non entrare oltre il primo TP?»,
+  «dove mette lo SL il pareggio?», «che lotto ha Segnali Pro?»: valore di adesso (anche per canale), cosa fa e dove
+  si cambia.
+- «Cosa succede se il canale scrive chiudete metà / SL a pareggio / TP1 preso / sposta lo SL / cancella il
+  messaggio / manda SL e TP in un secondo messaggio?», «se due canali mandano lo stesso segnale?», «a mercato
+  chiuso?»: cosa fa il programma con le TUE impostazioni. Spiega e basta: una domanda non diventa mai un'azione.
+- Operazioni, con più filtri insieme (canale, strumento, BUY/SELL, periodo): «quanti stop ho preso con X questo
+  mese?», «quanti TP?», «la migliore/peggiore operazione di X», «media al giorno della settimana scorsa», «record di
+  vinte di fila», «l'ultima operazione: entrata, uscita, durata, canale».
+- Operazioni aperte: «quanto perdo se la sell va allo stop?», «quanto guadagno se tutte prendono il TP?», «a quanti
+  pips dal TP è la buy?», «rischio/rendimento», «da quanto è aperta?», «quale va peggio?», «se chiudo tutto adesso
+  quanto guadagno?».
+- Perché: «perché non ha copiato l'ultimo segnale di X?», «cosa ha fatto con l'ultimo messaggio?», «X ha mandato
+  qualcosa oggi?», «perché lo SL è a pareggio?», «perché ha aperto 2 operazioni per un segnale?», «perché il lotto è
+  diverso?», «perché i miei risultati sono diversi da quelli del canale?».
+- Consigli con i numeri: «X conviene ancora?», «devo smettere di copiare X?», «aumento il lotto?», «come guadagno di
+  più senza rischiare di più?». Problemi: «MetaTrader non si collega», «perché non apre operazioni?» (controlla cosa
+  lo blocca adesso), notifiche, Telegram, come collegare l'AI.
+- Il programma: Radar affidabile?, Mac spento, MetaTrader chiuso, costi, conto reale, crypto e indici, segnali in
+  foto, velocità, bottone «Pareggio», impostazioni per canale… e nuove parole spiegate (rischio/rendimento, scalping,
+  swing, notizie, stop out, hedging, copy trading, prop firm, conti ECN).
+- «Stop» in una domanda è lo Stop Loss: «quanti stop ho preso?» li conta, «mi avvisi se prendo 3 stop di fila?»
+  risponde sull'avviso. «Stop» da solo resta la pausa (sempre con conferma).
+- Se una domanda non la capisce, cerca la risposta in tutto quello che sa del programma e dice «ho capito così».
+- Con l'AI collegata, l'AI riceve anche come funziona il programma con le tue impostazioni: risposte più giuste.
+- Corretti: «segnale in ritardo» veniva spiegato come «doppione»; lo spread ora dice se è basso, normale o alto; «il
+  mercato è aperto?» dice anche quando riapre.
+RILEVATORE DI ONESTÀ TOLTO
+- Niente più messaggi del «detective» e niente interruttore nelle Notifiche. «Quanto fidarsi di X» lo dice il Radar:
+  operazioni, vinte, risultato e quanti segnali arrivano in ritardo (quelli che non si possono copiare). Il Radar
+  continua a non contare come vinti i segnali in ritardo, quindi anche il cacciatore di canali vede i numeri veri.
+
+Nella 3.59 (pareggio esatto e Radar realistico):
 Pareggio al prezzo del canale (davvero) e Radar corretto: niente più guadagni impossibili.
 PAREGGIO
 - Lo SL va ESATTAMENTE al prezzo di entrata scritto dal canale, anche se il programma è entrato più su o più giù

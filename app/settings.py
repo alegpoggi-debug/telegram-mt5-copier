@@ -87,7 +87,6 @@ DEFAULTS = {
     "notify_summary_time": "22:00",      # canali tolti dall'elenco con il cestino
     "notify_chat": True,                # il bot risponde quando gli scrivi (assistente)
     "notify_summary_format": "text",    # riepilogo serale: "text" (scritto) o "video" (video animato)
-    "honesty_watch": True,              # rilevatore di onestà: segnali cancellati/modificati dopo lo SL, TP falsi
     "hunter_auto": True,                # cacciatore di canali: la domenica cerca canali nuovi da solo
     "streak_alert": True,               # avviso con il motivo dopo 3 Stop Loss di fila sullo stesso canale
     "zone_wait": False,

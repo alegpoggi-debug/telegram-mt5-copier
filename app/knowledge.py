@@ -113,6 +113,41 @@ TERMS: list[tuple[list[str], str, str]] = [
     (["magic number", "magic"], "Magic number",
      "È un numero che il programma scrive su ogni sua operazione: così riconosce le sue e non tocca quelle aperte "
      "a mano."),
+    (["risk reward", "rischio rendimento", "rapporto rischio rendimento", "rischio/rendimento", "rr", "r r", "risk to reward"],
+     "Rischio/rendimento (risk reward)",
+     "È il rapporto tra quanto puoi guadagnare e quanto puoi perdere in un'operazione: SL a 10 $ e TP a 20 $ = 1:2 "
+     "(rischi 1 per guadagnarne 2). Con 1:2 basta vincere più di 1 volta su 3 per guadagnare; con 1:0,5 (TP vicino e SL "
+     "lontano, come molti canali) serve vincere più di 2 volte su 3. Chiedimi «rischio rendimento della buy» per le "
+     "operazioni aperte."),
+    (["scalping", "scalp", "scalper"], "Scalping",
+     "Operazioni molto brevi (minuti), con TP e SL vicini. Contano molto lo spread e la velocità: qualche secondo di "
+     "ritardo nella copia cambia il prezzo di entrata."),
+    (["swing", "swing trading"], "Swing trading",
+     "Operazioni che durano giorni, con SL e TP lontani: conta meno la velocità, contano di più lo swap e le notizie."),
+    (["notizie", "news", "nfp", "cpi", "fomc", "calendario economico"], "Notizie (news)",
+     "I dati economici importanti (NFP, inflazione CPI, tassi della FED…) fanno muovere l'oro di molti dollari in pochi "
+     "secondi: lo spread si allarga e SL e TP possono essere presi con scivolamento. Molti canali non mandano segnali "
+     "durante le notizie."),
+    (["stop out", "margin call", "chiusura forzata"], "Stop out / margin call",
+     "Se il conto scende troppo rispetto al margine usato, il broker prima avvisa (margin call) e poi chiude da solo le "
+     "operazioni in perdita (stop out). Si evita con lotti adatti al saldo e con lo SL sempre presente."),
+    (["hedging", "copertura", "buy e sell insieme"], "Hedging",
+     "Avere aperte insieme un BUY e un SELL sullo stesso strumento. Su MetaTrader 5 con conto «hedging» è possibile: il "
+     "programma copia i segnali dei canali come arrivano, anche opposti."),
+    (["copy trading", "copiare i segnali", "copytrading"], "Copy trading",
+     "Copiare in automatico le operazioni di qualcun altro: è quello che fa questo programma con i segnali dei canali "
+     "Telegram, con le tue impostazioni di rischio."),
+    (["prop firm", "conto finanziato", "challenge", "ftmo"], "Prop firm",
+     "Società che ti affidano un conto se superi una prova con limiti di perdita giornaliera e totale. Il programma "
+     "funziona anche lì: imposta lotti piccoli e i limiti di posizioni aperte."),
+    (["ecn", "stp", "raw spread", "conto raw"], "Conto ECN / raw spread",
+     "Tipo di conto con spread molto basso e una commissione per lotto. Per lo scalping sull'oro di solito conviene."),
+    (["entry", "entrata", "prezzo di entrata", "punto di entrata"], "Prezzo di entrata",
+     "Il prezzo a cui il segnale dice di entrare (o la fascia, es. 2345-2340). Il programma entra al prezzo di mercato del "
+     "momento, oppure aspetta il prezzo del segnale se l'opzione è accesa; il pareggio va all'entrata scritta dal canale."),
+    (["pareggio dopo il primo tp", "be dopo tp1", "pareggio al tp1"], "Pareggio dopo il primo TP",
+     "Con una posizione per ogni TP: quando la prima posizione prende il suo TP, lo SL delle altre va a pareggio "
+     "(all'entrata scritta dal canale). Così il resto dell'operazione non può più finire in perdita."),
     (["win rate", "percentuale di vincite", "percentuale vinte"], "Percentuale di vincite",
      "È quante operazioni chiuse sono andate in guadagno su 100. Da sola non basta: conta anche quanto si vince e "
      "quanto si perde in media."),

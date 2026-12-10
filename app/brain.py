@@ -318,7 +318,12 @@ RULES = [
               r"non (aprire|copiare) (piu|altro|nient\w*)|per oggi basta|basta per oggi|basta cosi per oggi)\b"
               r"|\bstop\b(?! ?loss)",
      r"\b(quanto|perche|e in pausa|sei in pausa|dove|gli stop|lo stop|sposta|spostare|metti lo stop|"
-     r"stop (a|in|al) (pareggio|pari|be|entrata)|loro stop|con (gli |i loro )?stop|stop delle|stop dell)\b"),
+     r"stop (a|in|al) (pareggio|pari|be|entrata)|loro stop|con (gli |i loro )?stop|stop delle|stop dell"
+     # «quanti stop ho preso?», «3 stop di fila»: lo Stop Loss, non «fermati»
+     r"|quant[ei] (\w+ ){0,2}stop|stop (\w+ ){0,2}(di fila|consecutiv\w*|pres[oi]|pers[oi])|\d+ stop|(due|tre) stop"
+     r"|(pres[oi]|pers[oi]|prend[eio]|prendere|beccat\w*|bloccat\w*|toccat\w*) (\w+ ){0,3}stop"
+     # «trailing stop», «buy stop», «stop out»: nomi, non «fermati»
+     r"|trailing stop|(buy|sell|ordine|ordini) stop|stop (out|limit))\b"),
     ("resume", r"\b(riprendi|riparti|riattiva|riattivati|ricomincia|sblocca|riavvia la copia|torna a copiare|"
                r"ricomincia a copiare|torna operativo|rimettiti a copiare|torna a lavorare|tornare a (copiare|operare|"
                r"lavorare)|riprendere|ripartire|riattivare|ricominciare)\b",
@@ -477,7 +482,7 @@ LABELS = {
     "joke": "😄 Una battuta", "channel_info": "📡 Un canale", "radar": "📡 I risultati del Radar",
     "optimizer": "🔧 Le impostazioni consigliate", "improve": "⚡ Analizzare e migliorare un canale",
     "combo": "🧩 I canali che funzionano meglio insieme",
-    "video": "🎬 Il video della giornata", "hunt": "🔎 Cercare canali nuovi", "honesty": "🕵️ L'onestà dei canali",
+    "video": "🎬 Il video della giornata", "hunt": "🔎 Cercare canali nuovi", "honesty": "🔎 Quanto fidarsi di un canale",
     "screen": "📸 Uno screenshot di MetaTrader", "at_risk": "🛡 Quanto rischi con le aperte",
     "navigation": "🧭 Dove trovare qualcosa nell'app",
     "change_settings": "⚙️ Cambiare un'impostazione", "safety": "🛡 La sicurezza", "next_signal": "⏳ Il prossimo segnale",

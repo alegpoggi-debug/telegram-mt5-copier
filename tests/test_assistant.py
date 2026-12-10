@@ -449,6 +449,8 @@ def main():
     t, _d = reply("calo massimo del mese")
     check("Calo massimo" in t and "−18,20 €" in t and "1 perdita di fila" in t, "calo massimo", t)
     t, _d = reply("che lotto uso?")
+    check("<b>Lotto</b>: lotto fisso <b>0,01</b>" in t and "Dimensione" in t, "il lotto attuale e dove si cambia", t)
+    t, _d = reply("che impostazioni ho?")
     check("Lotto" in t and "Modalità reale" in t, "impostazioni attuali", t)
     t, _d = reply("sto guadagnando?")
     check("stai guadagnando" in t and "+8,20 €" in t, "profitto in corso", t)
@@ -800,6 +802,64 @@ def main():
           "due canali nominati: quel gruppo e ciascuno da solo", t)
     eng.settings.update({"radar_channels": saved_radar})
 
+    # ------------------------------------------------ 4g) domande precise e spinose (mai un'azione)
+    eng.journal.append({"t": time.time() - 300, "channel": "Segnali Pro", "cid": -100, "kind": "signal",
+                        "text": "BUY GOLD 2020 SL 2010 TP 2030", "edited": False,
+                        "reading": "SEGNALE BUY MARKET XAUUSD — entrata 2020, SL 2010, TP 2030",
+                        "results": ["NON eseguito: prezzo 2031 già oltre il primo TP 2030: segnale in ritardo"]})
+    ncl = len([c for c in ea.received if c["action"] in ("CLOSE", "MODIFY", "OPEN")])
+    qa_cases = [
+        ("quanti stop ho preso con canale oro vip?", ["🔢 <b>0</b> operazioni chiuse allo Stop Loss", "Canale Oro VIP"]),
+        ("quante volte segnali pro ha preso lo stop?", ["🔢 <b>2</b> operazioni chiuse allo Stop Loss", "−18,20 €"]),
+        ("quanti tp ho preso questo mese?", ["operazioni chiuse al Take Profit di questo mese"]),
+        ("mi avvisi se prendo 3 stop di fila?", ["Avviso dopo 3 Stop Loss di fila</b>: acceso"]),
+        ("cosa succede se il canale scrive chiudete metà?", ["Se il canale scrive «chiudete metà»", "50%"]),
+        ("se il canale scrive tp1 preso cosa fai?", ["Se il canale scrive «TP1 preso»"]),
+        ("cosa succede se due canali mandano lo stesso segnale?", ["Vale anche tra canali diversi"]),
+        ("cosa succede se il segnale arriva a mercato chiuso?", ["Se il segnale arriva a mercato chiuso"]),
+        ("ho il trailing stop attivo?", ["<b>Trailing stop</b>: spento"]),
+        ("quanto aspetta il programma il prezzo del segnale?", ["Aspetta il prezzo del segnale",
+                                                              "Tempo massimo di attesa del prezzo"]),
+        ("cosa vuol dire margine del pareggio?", ["<b>Margine del pareggio</b>"]),
+        ("cosa fa il bottone pareggio?", ["Il bottone «Pareggio»"]),
+        ("perché ha aperto 2 operazioni per un solo segnale?", ["Perché più posizioni per un segnale",
+                                                              "una posizione per ogni TP"]),
+        ("perché il lotto è diverso da quello che ho messo?", ["Perché il lotto può essere diverso", "lotto fisso"]),
+        ("perché non ha copiato l'ultimo segnale?", ["BUY GOLD 2020", "già oltre il primo TP"]),
+        ("quanto perdo se tutte le operazioni aperte prendono lo stop?", ["Se prendono tutte lo SL", "#5001", "#5002"]),
+        ("a quanti pips dal tp è la sell?", ["#5002", "al TP mancano", "pips"]),
+        ("da quanto è aperta la sell?", ["#5002", "aperta il"]),
+        ("quale operazione aperta va peggio?", ["Quella che va peggio", "#5002"]),
+        ("se chiudo tutto adesso quanto guadagno?", ["Se chiudi tutte e 2", "chiudi tutto"]),
+        ("qual è stata la peggior operazione di segnali pro", ["Operazione peggiore", "−18,20 €"]),
+        ("il programma copia anche le crypto?", ["Quali strumenti copia", "BTCUSD"]),
+        ("cosa succede se spengo il mac?", ["Se spegni il Mac", "SL e TP sono su MetaTrader"]),
+        ("il programma è gratis?", ["gratis", "niente abbonamenti"]),
+        ("la notte copia?", ["<b>Orari di lavoro</b>"]),
+        ("cosa sono le impostazioni per canale?", ["Impostazioni per canale", "⚙ accanto al canale"]),
+        # non capite dalle regole: la risposta dalla ricerca in tutto quello che so
+        ("il canale manda il segnale in due messaggi separati", ["Se SL e TP arrivano in un messaggio dopo il segnale",
+                                                                "Ho capito così"]),
+        # «AI, …» con l'AI spenta: risponde il bot alla domanda, non sullo stato dell'AI
+        ("AI, quanto ho fatto oggi?", ["Resoconto di oggi"]),
+        ("l'intelligenza artificiale è collegata?", ["Lettore AI"]),
+    ]
+    for q, want in qa_cases:
+        t, d = reply(q)
+        check(all(w in t for w in want) and '"y:' not in d.get("reply_markup", ""),
+              f"domanda precisa: «{q}»", t)
+    check(len([c for c in ea.received if c["action"] in ("CLOSE", "MODIFY", "OPEN")]) == ncl,
+          "le domande non fanno mai niente su MetaTrader")
+    t, d = reply("stop")
+    check("Metto in <b>pausa</b>" in t and '"y:' in d.get("reply_markup", ""), "«stop» da solo è ancora la pausa", t)
+    press("n:" + d["reply_markup"].split('"y:')[1].split('"')[0])
+    QTest.qWait(300)
+    check(not eng.settings["paused"], "pausa annullata")
+    from app.qa import knowledge_text
+    kt = knowledge_text(eng.settings.get())
+    check("Pareggio: dove va lo SL" in kt and "Se due canali mandano lo stesso segnale" in kt and "Il bottone" in kt
+          and "<b>" not in kt, "l'AI del bot riceve tutto come funziona il programma, in testo semplice", kt[:300])
+
     # ------------------------------------------------ 5) foto del grafico
     n = len(PHOTOS)
     write("fammi vedere l'ultima operazione")
@@ -957,7 +1017,7 @@ def main():
     sysmsg = body["systemInstruction"]["parts"][0]["text"]
     check(f"OPERAZIONI APERTE ({len(ea.positions)})" in sysmsg and "#5002 SELL XAUUSD" in sysmsg and "Ultime operazioni chiuse" in sysmsg and
           "Demo-Server" not in sysmsg and "Mario Rossi" not in sysmsg and "IC Markets" not in sysmsg and
-          "COSA SA FARE IL BOT" in sysmsg and "chiudi tutto" in sysmsg,
+          "COSA SA FARE IL BOT" in sysmsg and "chiudi tutto" in sysmsg and "COME FUNZIONA IL PROGRAMMA" in sysmsg,
           "l'AI riceve tutti i dati del programma ma non nome, server o numero del conto",
           sysmsg[sysmsg.find("DATI DEL PROGRAMMA:"):][:5000])
     gen = body["generationConfig"]
@@ -1007,9 +1067,9 @@ def main():
     check(not t.startswith("🧠") and len(asked) == n, "interruttore «AI nel bot» spento: come prima", t)
     eng.settings.update({"ai_bot": True, "ai_key": "", "ai_enabled": True})
 
-    # onestà dei canali e cacciatore
+    # affidabilità dei canali (il rilevatore di onestà non c'è più) e cacciatore
     t, _d = reply("quali canali sono disonesti?")
-    check("Onestà dei canali" in t, "«canali disonesti»: voto di onestà", t)
+    check("Quanto fidarsi" in t and "rilevatore di onestà non c'è più" in t, "«canali disonesti»: dal Radar", t)
     t, _d = reply("cerca canali nuovi")
     check("Cacciatore" in t or "servono Telegram" in t, "«cerca canali nuovi»: cacciatore", t)
 

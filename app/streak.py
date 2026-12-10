@@ -15,7 +15,6 @@ Al 3° SL di fila (e di nuovo al 6°) il programma guarda i dati veri di MetaTra
   · il prezzo era arrivato al TP1 e poi è tornato indietro (con il pareggio al TP1 avresti salvato)
   · la storia del canale nel Radar: serie così sono normali per lui oppure non gli erano mai capitate
   · le ultime operazioni vanno molto peggio di prima
-  · il canale ha cancellato o modificato messaggi (rilevatore di onestà)
 
 Ogni motivo ha un punteggio in base a quanto è evidente nei dati: si mostrano il principale e al massimo altri due,
 più un consiglio. L'avviso arriva nell'app e su Telegram, con i pulsanti per smettere di copiare il canale (le
@@ -165,7 +164,7 @@ class Reason:
 def analyze(cases: list, ctx: dict) -> list[Reason]:
     """cases: le operazioni perse (vedi Watcher._case). ctx: dati in più
     {m15: {simbolo: candele}, h1: {...}, m1: {key: candele}, report: stats del Radar, results: [1/0…],
-     settings: impostazioni del canale, honesty: [eventi], now: ora del broker}.
+     settings: impostazioni del canale, now: ora del broker}.
     Funzione pura: tutti i dati arrivano da fuori (così si prova senza MetaTrader)."""
     out: list[Reason] = []
     n = len(cases)
@@ -339,13 +338,6 @@ def analyze(cases: list, ctx: dict) -> list[Reason]:
                               f"Le ultime 10 operazioni di questo canale ne hanno vinte il {a:.0f}%, prima il {b:.0f}%: "
                               "sta andando chiaramente peggio.", "canale"))
 
-    # 12) onestà
-    hon = ctx.get("honesty") or []
-    if hon:
-        out.append(Reason("honesty", 3 + len(hon),
-                          f"In questi giorni il canale ha cancellato o modificato {len(hon)} "
-                          f"{'messaggio' if len(hon) == 1 else 'messaggi'} di segnali (vedi rilevatore di onestà): "
-                          "non sempre i suoi risultati sono quelli che mostra.", "canale"))
     out.sort(key=lambda r: -r.score)
     return out
 
@@ -440,12 +432,6 @@ class Watcher:
                 ctx["report"] = dict(rep.stats, days=rep.days)
         except Exception as e:      # noqa: BLE001
             log.info("serie SL, Radar: %s", e)
-        hon = getattr(eng, "honesty", None)
-        if hon is not None:
-            try:
-                ctx["honesty"] = hon.recent(cid, days=7)
-            except Exception:       # noqa: BLE001
-                pass
         if eng.bridge is None or not eng.mt5_connected():
             return ctx
         from .chart import fetch, parse_rates

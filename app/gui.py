@@ -1859,16 +1859,12 @@ class SettingsDialog(QDialog):
                   "MetaTrader e ti dico il motivo più probabile (ritardo, SL stretti, notizie, mercato agitato, canale "
                   "che sbaglia…), con il pulsante per smettere di copiarlo. Appare anche qui nell'app.",
                   self.sw_n_streak)
-        self.sw_n_honest = Switch(s.get("honesty_watch", True))
-        self._row(l2, "Rilevatore di onestà", "Ti avviso se un canale (copiato o nel Radar) cancella o modifica un "
-                  "segnale dopo che ha preso lo SL, o scrive «TP preso» quando il prezzo vero non ci è arrivato. "
-                  "Il Radar dà a ogni canale un voto di onestà.", self.sw_n_honest)
         self.sw_n_chat = Switch(s.get("notify_chat", True))
         self._row(l2, "Rispondi quando gli scrivi", "Scrivi al bot come in una chat: «com'è andata oggi?», "
                   "«fammi vedere l'ultima operazione», «operazioni aperte», «chiudi tutto», «pausa»… "
                   "Per chiudere o mettere in pausa chiede sempre conferma con un pulsante.", self.sw_n_chat)
         for sw in (self.sw_n_open, self.sw_n_close, self.sw_n_sum, self.sw_n_chat, self.sw_n_streak,
-                   self.sw_n_honest, self.sw_n_video):
+                   self.sw_n_video):
             sw.toggled.connect(lambda _c: self._notify_prefs())
         self.tm_sum.timeChanged.connect(lambda _t: self._notify_prefs())
         btns = QHBoxLayout()
@@ -1888,7 +1884,6 @@ class SettingsDialog(QDialog):
         vals = {"notify_open": self.sw_n_open.isChecked(), "notify_close": self.sw_n_close.isChecked(),
                 "notify_summary": self.sw_n_sum.isChecked(), "notify_summary_time": self.tm_sum.time().toString("HH:mm"),
                 "notify_chat": self.sw_n_chat.isChecked(), "streak_alert": self.sw_n_streak.isChecked(),
-                "honesty_watch": self.sw_n_honest.isChecked(),
                 "notify_summary_format": "video" if self.sw_n_video.isChecked() else "text"}
         self.engine.settings.update(vals)
         self.s.update(vals)

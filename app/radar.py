@@ -1558,13 +1558,6 @@ async def scan(engine, cid: int, name: str, days: int, progress=lambda text: Non
     progress("Calcolo i risultati…")
     signals, rmsgs, stats, equity = analyze(msgs, s, engine.resolve_symbol, rates_for, spreads, points, specs,
                                             parsed=parsed)
-    # 7) onestà del canale: messaggi cancellati, segnali corretti dopo lo SL, «TP preso» falsi
-    try:
-        from .honesty import radar_check
-        stats["honesty"] = radar_check(all_ids, msgs, parsed, signals, rates_for, spreads,
-                                       lambda u: int(u + server_offset(u, base)) + shift)
-    except Exception as e:      # noqa: BLE001 - il resto dell'analisi vale lo stesso
-        log.warning("onestà nel Radar: %s", e)
     acc = (engine.state or {}).get("account") or {}
     currency = acc.get("currency") or "USD"
     usd_to_acc = 1.0 if currency == "USD" else None
@@ -1585,10 +1578,4 @@ async def scan(engine, cid: int, name: str, days: int, progress=lambda text: Non
                  precise=precise and bool(specs), settings_sig=settings_sig(s), specs=specs, points=points,
                  reader=READER, sim=SIM)
     save_report(rep)
-    if stats.get("honesty"):
-        try:
-            from .honesty import notify_radar
-            await notify_radar(engine, cid, name, stats["honesty"])
-        except Exception as e:      # noqa: BLE001
-            log.info("onestà, messaggio: %s", e)
     return rep

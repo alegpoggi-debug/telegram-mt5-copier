@@ -1,5 +1,5 @@
 """Cacciatore di canali: trova canali di segnali NUOVI, li prova col Radar e ti propone solo quelli che avrebbero
-guadagnato davvero (e che sono onesti).
+guadagnato davvero.
 
 Perché non propone sempre gli stessi:
 - cerca in posti diversi e ogni volta da un'altra parte:
@@ -10,7 +10,7 @@ Perché non propone sempre gli stessi:
   riproposti; quelli che segui già sono esclusi;
 - prima un controllo veloce sugli ultimi messaggi (manda segnali veri con SL? è attivo? non è solo pubblicità?),
   poi il Radar completo (6 mesi) solo sui migliori (al massimo 4 per volta, per non rallentare niente);
-- se con le TUE impostazioni non guadagna ma è onesto e ha abbastanza segnali, prova anche «Migliora impostazioni»
+- se con le TUE impostazioni non guadagna ma ha abbastanza segnali, prova anche «Migliora impostazioni»
   (con gli stessi controlli contro le combinazioni fortunate): un canale buono con impostazioni su misura non
   viene più scartato. Il calcolo gira a priorità bassa, la copia dei segnali ha sempre la precedenza.
 Non si iscrive a niente da solo: ti propone il canale e decidi tu («📡 Mettilo nel Radar»).
@@ -31,8 +31,7 @@ FORGET_REJECTED = 90 * 86400
 RETRY_SKIPPED = 7 * 86400          # canali non letti per un errore passeggero (limiti di Telegram…): riprovati dopo
 STATE_V = 3                        # 2: controllo veloce più giusto → i canali scartati da quello vecchio si riprovano
                                    # 3: arriva «Migliora impostazioni» → si riprovano quelli bocciati dal Radar
-# motivi del Radar che dipendono dalle impostazioni (con impostazioni su misura il canale può diventare buono);
-# «poco onesto» no: l'onestà non cambia con le impostazioni
+# motivi del Radar che dipendono dalle impostazioni (con impostazioni su misura il canale può diventare buono)
 SETTINGS_WHY = ("avrebbe perso", "vince solo", "guadagno più piccolo", "troppo poche operazioni")
 KEYWORDS = ["gold signals", "xauusd signals", "forex signals", "segnali forex", "segnali oro", "segnali trading",
             "gold vip", "xauusd vip", "forex vip signals", "scalping gold", "gold scalping signals", "señales forex",
@@ -295,16 +294,13 @@ class Hunter:
         """Quasi buono: avrebbe guadagnato ma non passa un altro criterio (te lo mostro, decidi tu)."""
         st = rep.stats or {}
         val = st.get("money") if st.get("money") is not None else st.get("points", 0)
-        hon = (st.get("honesty") or {}).get("score", 100)
-        return bool(st) and not rep.error and (val or 0) > 0 and hon >= 60 and st.get("wins", 0) + st.get("losses", 0) >= 5
+        return bool(st) and not rep.error and (val or 0) > 0 and st.get("wins", 0) + st.get("losses", 0) >= 5
 
     @staticmethod
     def can_tailor(rep) -> bool:
-        """Vale la pena provare impostazioni su misura: dati giusti, abbastanza segnali, onesto (l'onestà non cambia
-        con le impostazioni)."""
+        """Vale la pena provare impostazioni su misura: dati giusti e abbastanza segnali."""
         st = rep.stats or {}
-        hon = (st.get("honesty") or {}).get("score", 100)
-        return bool(st) and not rep.error and st.get("executed", 0) >= 10 and hon >= 60
+        return bool(st) and not rep.error and st.get("executed", 0) >= 10
 
     async def tailor(self, c: dict, rep) -> dict | None:
         """«Migliora impostazioni» sul canale (gli stessi calcoli del pulsante): la proposta consigliata, cioè la
@@ -357,15 +353,12 @@ class Hunter:
             return False, rep.error or "analisi vuota"
         closed = st.get("wins", 0) + st.get("losses", 0)
         val = st.get("money") if st.get("money") is not None else st.get("points", 0)
-        hon = (st.get("honesty") or {}).get("score", 100)
         if closed < 8:
             return False, f"troppo poche operazioni simulate ({closed})"
         if val is None or val <= 0:
             return False, "avrebbe perso"
         if (st.get("winrate") or 0) < 50:
             return False, f"vince solo il {st.get('winrate') or 0:.0f}%"
-        if hon < 60:
-            return False, f"poco onesto ({hon}/100)"
         if st.get("max_drawdown") and val < st["max_drawdown"]:
             return False, "guadagno più piccolo del calo massimo"
         return True, ""
@@ -560,7 +553,6 @@ def summary_text(res: dict) -> str:
 def found_text(c: dict, rep, why: str = "") -> str:
     import html
     st = rep.stats
-    hon = (st.get("honesty") or {}).get("score")
     val = (f"{st['money']:+.2f} {rep.currency}" if st.get("money") is not None else f"{st.get('points', 0):+.0f} punti")
     tl = c.get("tailored")
     if tl and tl.get("cfg"):
@@ -570,8 +562,7 @@ def found_text(c: dict, rep, why: str = "") -> str:
                  f"Trovato: {html.escape(c['source'])}",
                  f"Con le tue impostazioni ({rep.days} giorni): {html.escape(val)} · vinti {st.get('winrate') or 0:.0f}%",
                  f"Con impostazioni su misura: <b>{tl['money']:+.2f} {html.escape(tl.get('currency') or '')}</b> · "
-                 f"vinti {tl['winrate']:.0f}% · {tl['n']} operazioni · calo massimo {tl['dd']:.2f}"
-                 + (f" · onestà {hon}/100" if hon is not None else "")]
+                 f"vinti {tl['winrate']:.0f}% · {tl['n']} operazioni · calo massimo {tl['dd']:.2f}"]
         if tl.get("changes"):
             lines.append("Cosa cambia: " + "; ".join(f"{html.escape(k)}: {html.escape(b)}" for k, _a, b in tl["changes"][:5]))
         lines.append("<i>Provate su mesi vecchi e controllate su quelli mai visti. Se lo metti nel Radar, il canale "
@@ -583,6 +574,5 @@ def found_text(c: dict, rep, why: str = "") -> str:
         + (f" — quasi buono: {html.escape(why)}" if why else ""),
         f"Trovato: {html.escape(c['source'])}",
         f"Radar {rep.days} giorni: {st.get('executed', 0)} segnali · vinti {st.get('winrate') or 0:.0f}% · "
-        f"risultato {html.escape(val)} · serie peggiore {st.get('worst_streak', 0)}"
-        + (f" · onestà {hon}/100" if hon is not None else ""),
+        f"risultato {html.escape(val)} · serie peggiore {st.get('worst_streak', 0)}",
         "<i>Simulazione con i prezzi veri: non apre niente.</i>"])

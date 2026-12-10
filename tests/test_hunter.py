@@ -141,8 +141,9 @@ class FakeEngine:
 
 def rep_for(cid, good=True, honest=True):
     st = {"executed": 20, "wins": 14 if good else 6, "losses": 6 if good else 14, "winrate": 70.0 if good else 30.0,
-          "money": 250.0 if good else -120.0, "points": 900 if good else -500, "max_drawdown": 80.0, "worst_streak": 3,
-          "honesty": {"score": 95 if honest else 30}}
+          "money": 250.0 if good else -120.0, "points": 900 if good else -500, "max_drawdown": 80.0, "worst_streak": 3}
+    if not honest:              # voto di onestà delle analisi vecchie: il rilevatore non c'è più, non conta
+        st["honesty"] = {"score": 30}
     return R.Report(cid, "x", 30, "oggi", [], [], st, [], currency="EUR")
 
 
@@ -259,9 +260,9 @@ async def run():
     check(h.is_new(-103), "scartato 3 mesi fa: si può riprovare")
     check(not h.is_new(-101) and not h.is_new(-1), "proposto o già seguito: no")
 
-    # canale disonesto: scartato anche se guadagna
+    # voto di onestà delle analisi vecchie: il rilevatore non c'è più e non scarta niente
     ok, why = HU.Hunter.good(rep_for(1, honest=False))
-    check(not ok and "onesto" in why, "guadagna ma poco onesto: scartato", why)
+    check(ok, "il vecchio voto di onestà non conta più", why)
     ok, why = HU.Hunter.good(rep_for(1, good=False))
     check(not ok and "perso" in why, "avrebbe perso: scartato", why)
     # quasi buono: guadagna ma vince poco → mostrato a parte, decidi tu
@@ -269,8 +270,7 @@ async def run():
     r.stats.update(winrate=45.0)
     ok, why = HU.Hunter.good(r)
     check(not ok and HU.Hunter.near(r), "guadagna ma con un difetto: «quasi buono»", why)
-    check(not HU.Hunter.near(rep_for(1, good=False)) and not HU.Hunter.near(rep_for(1, honest=False)),
-          "chi perde o non è onesto non è «quasi buono»")
+    check(not HU.Hunter.near(rep_for(1, good=False)), "chi perde non è «quasi buono»")
     ft = HU.found_text({"id": 1, "name": "Q", "source": "ricerca"}, r, why)
     check("🤏" in ft and "quasi buono" in ft, "testo del quasi buono", ft)
     st = HU.summary_text({"candidates": 9, "sources": {}, "checked": 9, "tested": 2, "found": [],
@@ -350,8 +350,8 @@ async def run():
     ov = (eng.settings.get().get("channel_overrides") or {}).get(str(tried[0])) or {}
     check(ov.get("multi_tp_mode") == "first" and ov.get("sl_adjust_points") == 300,
           "nel Radar con le impostazioni su misura (solo quel canale)", ov)
-    check(HU.Hunter.can_tailor(rep_for(1, good=False)) and not HU.Hunter.can_tailor(rep_for(1, honest=False)),
-          "su misura solo se onesto")
+    check(HU.Hunter.can_tailor(rep_for(1, good=False)) and HU.Hunter.can_tailor(rep_for(1, honest=False)),
+          "su misura anche con il vecchio voto di onestà (non conta più)")
 
     # ---- «Migliora impostazioni» vero, su dati di prova (6+ settimane di prezzi e segnali)
     import tests.test_optimizer as TO
