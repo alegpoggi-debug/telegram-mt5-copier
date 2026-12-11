@@ -1,4 +1,16 @@
-3.60
+3.61
+Prova un messaggio anche dal bot di Telegram.
+- Scrivi al bot «prova:» seguito dal messaggio del canale (anche su più righe), oppure «prova un messaggio» e poi
+  incollalo. Ti dice come lo legge (segnale, entrata, SL, TP, istruzione…) e cosa farebbe con le impostazioni di
+  adesso: le posizioni che aprirebbe, con i lotti, oppure perché non lo copierebbe. Non apre e non cambia mai niente.
+- Ancora più comodo: INOLTRA al bot un messaggio direttamente dal canale. Se è un canale che copi usa le SUE
+  impostazioni (lotto, pareggio…), altrimenti quelle generali.
+- «prova per Segnali Pro: …» usa le impostazioni di quel canale.
+- Per le istruzioni («chiudete metà», «SL a pareggio», «TP1 preso»…) dice cosa farebbe davvero, con le tue
+  impostazioni. Per «GOLD BUY NOW» senza SL ricorda che dal vivo aspetta 3 minuti SL e TP nel messaggio dopo.
+- Nell'app la chiusura parziale si legge «50%» invece di «50.0%».
+
+Nella 3.60 (bot molto più bravo, tolto il rilevatore di onestà):
 Il bot di Telegram risponde a (quasi) tutto, e il rilevatore di onestà non c'è più.
 BOT DI TELEGRAM, MOLTO PIÙ BRAVO
 - Impostazioni: «ho il trailing attivo?», «quanto aspetta il prezzo?», «cosa fa non entrare oltre il primo TP?»,

@@ -843,7 +843,7 @@ def describe(r: dict) -> str:
         "add_entry": (f"Gestione: entrata in più a {r.get('entry'):g}" if r.get("entry") is not None
                       else "Gestione: entrata in più"),
         "close": "Gestione: chiudere le posizioni",
-        "partial": f"Gestione: chiusura parziale {r.get('percent') or ''}{'%' if r.get('percent') else ''}"
+        "partial": f"Gestione: chiusura parziale {format(r['percent'], 'g') + '%' if r.get('percent') else ''}"
                    + (" + SL a pareggio" if r.get("also_breakeven") else ""),
         "cancel": "Gestione: cancellare gli ordini pendenti",
         "tp_hit": "Info: TP raggiunto",

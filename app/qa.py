@@ -639,6 +639,50 @@ _CHANNEL_SAYS = re.compile(r"\b(canale|segnale|messaggio|canali|scrive|scrivono|
                            r"modifica|cancella|pubblica)\b")
 
 
+_KIND_BEH = {"breakeven": _beh_be, "move_sl": _beh_move_sl, "move_tp": _beh_move_tp, "add_entry": _beh_add,
+             "close": _beh_close, "partial": _beh_partial, "cancel": _beh_cancel, "tp_hit": _beh_tp_hit,
+             "levels": _beh_levels_later}
+
+
+def kind_answer(kind: str, s: dict, r: dict | None = None, text: str = "") -> str | None:
+    """«Prova un messaggio» sul bot: cosa farebbe il programma con questo tipo di messaggio, con le impostazioni s
+    (per i segnali lo dice già il calcolo degli ordini)."""
+    r = r or {}
+    unknown = ("non riconosco lo strumento del segnale. Se il tuo broker lo chiama in un altro modo, aggiungilo in "
+               "Impostazioni → Orari e simboli → Nomi alternativi.")
+    if kind == "signal":
+        if not r.get("symbol"):
+            return "niente: " + unknown
+        if r.get("sl") is None and not r.get("sl_pips") and s.get("no_sl_mode", "ignore") == "ignore" \
+                and not s.get("reverse"):
+            from .parser import LEVELS_WAIT          # come Engine.process: «GOLD BUY NOW», poi SL e TP
+            return (f"dal vivo non lo scarterei subito: molti canali mandano SL e TP nel messaggio dopo, quindi "
+                    f"aspetterei fino a {LEVELS_WAIT // 60} minuti quei livelli e poi aprirei con quelli. Se non "
+                    "arrivano, niente.")
+        return None
+    if kind == "none":
+        if re.search(r"(?i)\b(buy|sell|long|short|compra|vendi)\b", text) and \
+                re.search(r"(?i)\b(sl|tp\d?|stop|take|target)\b", text):
+            return "niente: sembra un segnale, ma non lo riconosco come tale. Probabilmente " + unknown
+        return ("niente: non è un segnale né un'istruzione" + (" (la protezione dai messaggi che non sono istruzioni "
+                                                               "è accesa)" if s.get("protect_chatter", True) else "")
+                + ".")
+    if kind == "ignore":
+        return f"niente: {_esc(r.get('info') or 'messaggio da ignorare')}."
+    fn = _KIND_BEH.get(kind)
+    if fn is None:
+        return None
+    try:
+        txt = fn(s)
+    except Exception:   # noqa: BLE001 - una spiegazione in meno, non un errore
+        return None
+    body = txt.split("\n", 1)[1] if "\n" in txt else txt
+    if "risponde a un segnale" in body:
+        return body
+    return (body + " Vale solo per le operazioni di quel canale: se il messaggio risponde a un segnale solo per quello, "
+            f"altrimenti per {value_text('updates_target', s)}.")
+
+
 def behavior_answer(t: str, s: dict) -> str | None:
     """«Cosa succede se il canale scrive chiudete metà?» → cosa fa il programma, con le impostazioni attuali."""
     if not HYPO.search(t) and not _any(t, r"\b(come (gestisc\w*|fa con|tratta)|cosa fa con|che fa con)\b"):
@@ -696,8 +740,9 @@ FEATURES = [  # (domanda, risposta); {…} = valori del momento
      "più segnali nuovi di quel canale; le operazioni già aperte continuano a essere gestite e il Radar lo osserva lo "
      "stesso. Dopo l'avviso «3 SL di fila» c'è anche il pulsante qui su Telegram. Per riprendere: «riprendi»."),
     (r"\b(prova un messaggio|provare un messaggio|testare un messaggio|come legge|come capisce i messaggi|come leggi)\b",
-     "🧪 <b>Prova un messaggio</b>\nNell'app: Impostazioni → «Prova un messaggio»: incolli un messaggio di un canale e vedi "
-     "come lo legge il programma (segnale, SL, TP, istruzione…) senza aprire niente."),
+     "🧪 <b>Prova un messaggio</b>\nAnche qui: scrivimi «prova:» seguito dal messaggio (o «prova per NOME: …» per usare "
+     "le impostazioni di un canale), oppure <b>inoltrami</b> il messaggio direttamente dal canale. Ti dico come lo leggo "
+     "(segnale, SL, TP, istruzione…) e cosa farei, senza aprire niente. Nell'app: Impostazioni → «Prova un messaggio»."),
     (r"\b(registro|attivita|log)\b.*\b(dove|vedo|trovo|guardo|leggo)\b|\bdove (vedo|trovo) (cosa ha fatto|i messaggi)\b",
      "📜 <b>Cosa ha fatto il programma</b>\nNell'app, nella Home, l'Attività mostra ogni messaggio dei canali, come l'ha letto "
      "e cosa ha fatto (aperto, ignorato e perché). Da qui: «ultimi segnali», «perché non ha copiato?»."),

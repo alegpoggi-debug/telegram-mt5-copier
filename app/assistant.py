@@ -60,6 +60,8 @@ HELP = ("Scrivimi come scriveresti a una persona, anche con errori o abbreviazio
         "aggiorna da sola ogni 5 secondi\n"
         "📡 <b>Canali e segnali</b>: «quale canale rende di più?», «ultimo segnale», «perché non ha copiato?», "
         "«aggiornami»\n"
+        "🧪 <b>Prova un messaggio</b>: «prova: BUY GOLD 2350 SL 2340 TP 2360», «prova per Segnali Pro: …», oppure "
+        "<b>inoltrami</b> un messaggio dal canale: ti dico come lo leggo e cosa farei (senza aprire niente)\n"
         "💰 <b>Conto e mercato</b>: «quanto ho sul conto?», «come si chiama il conto?», «quanto rischio adesso?», "
         "«prezzo dell'oro», «il mercato è aperto?»\n"
         "📡 <b>Radar</b>: «cosa dice il radar?», «quanto potrebbe guadagnare Segnali Pro?», «analizza Segnali Pro col "
@@ -202,6 +204,19 @@ AI_CALL = re.compile(r"^\s*(?:🧠|AI\b|A\.I\.)\s*[,:;.!-]*\s*")
 AI_CALL_I = re.compile(r"^\s*(?:ai\s*[,:]|(?:chiedi|domanda|chiedo)\s+(?:all'?\s*|a\s+)(?:ai|a\.i\.|intelligenza "
                        r"artificiale|gemini|chatgpt)\b|(?:l')?intelligenza artificiale\s*[,:]|gemini\s*[,:]|"
                        r"chatgpt\s*[,:])\s*", re.I)
+# «prova: BUY GOLD 2000 SL 1990 TP 2010», «prova questo messaggio per Segnali Pro: …», «come leggi questo: …»:
+# come il programma leggerebbe un messaggio del canale (come «Prova un messaggio» nell'app). Non apre mai niente.
+TEST_CMD = re.compile(r"^\s*(?:🧪\s*)?(?:prova(?:mi)?|testa|test|leggi(?:mi)?|come (?:lo |la |li )?legg(?:i|eresti)|"
+                      r"cosa (?:ci )?legg(?:i|eresti))(?:\s+(?:questo|questa|il|un|una|sto|sta|qui|qua))?"
+                      r"(?P<what>\s+(?:messaggio|segnale|msg|testo))?(?![\w'’])", re.I)
+TEST_CHAN = re.compile(r"^\s+(?:per|di|del canale|con le impostazioni di|come se fosse di)\s+(?P<name>[^:\n]{2,60}?)"
+                       r"\s*(?::|\n|$)", re.I)
+# senza «:» o a capo, il resto deve sembrare un messaggio di trading (prezzi, BUY/SELL, SL, TP, pareggio…)
+TEST_LOOKS = re.compile(r"\d|\b(buy|sell|long|short|sl|tp\d?|stop|take|pareggio|break ?even|be|chiud\w*|close|entry|"
+                        r"entrata|gold|xau\w*|oro|limit|target)\b", re.I)
+# «prova a chiudere la sell», «prova di nuovo»: non sono prove di un messaggio
+TEST_NOT = re.compile(r"^(a|ad|di nuovo|ancora|piu tardi|più tardi|dopo|tu|te|pure)\b", re.I)
+TEST_CANCEL = re.compile(r"^\s*(annulla|lascia (stare|perdere)|niente|no|nessuno|basta|stop|esci)\s*[.!]*\s*$", re.I)
 # domande di opinione e di analisi: le regole danno numeri, l'AI li ragiona
 AI_OPINION = re.compile(
     r"\b(conviene|converrebbe|conveniva|secondo te|cosa ne pensi|che ne pensi|cosa mi consigli|che mi consigli|"
@@ -261,6 +276,7 @@ class Assistant:
         self.semantic = Semantic(list(_example_pairs()) + [(i, t) for i, t in self.learned])
         from .qa import QA
         self.qa = QA(self)              # domande precise: impostazioni, cosa succede se…, dati, registro, problemi
+        self._test_wait: dict | None = None     # «prova un messaggio»: aspetto il messaggio da provare
 
     # ------------------------------------------------------------ memoria (frasi imparate)
     @staticmethod
@@ -371,6 +387,20 @@ class Assistant:
         if m.get("date") and m["date"] < self.started - 120:
             return                  # messaggi vecchi (scritti mentre il programma era chiuso)
         text = m.get("text") or m.get("caption") or ""
+        # messaggio INOLTRATO (per esempio da un canale): ti dico come lo leggerei e cosa farei, senza aprire niente
+        origin = m.get("forward_origin")
+        if origin is None and any(m.get(k) for k in ("forward_from_chat", "forward_from", "forward_date",
+                                                     "forward_sender_name")):
+            origin = {"chat": m.get("forward_from_chat") or {}}             # Telegram di prima della 7.0
+        if isinstance(origin, dict):
+            self._test_wait = None
+            chat = origin.get("chat") or origin.get("sender_chat") or {}
+            if not text:
+                await self.say("📷 Questo messaggio inoltrato non ha testo (solo foto, vocale o file): il programma legge "
+                               "solo il testo dei messaggi e la didascalia delle foto, quindi non lo copierebbe.")
+                return
+            await self.do_test_message(text, chat.get("id"), chat.get("title"), forwarded=True)
+            return
         audio = m.get("voice") or m.get("audio") or m.get("video_note")
         if not text and audio:
             # trascrivere può richiedere un po' (la prima volta anche minuti): non blocco gli altri messaggi
@@ -567,7 +597,118 @@ class Assistant:
         return out
 
     # ------------------------------------------------------------ capire e rispondere
+    # ------------------------------------------------------------ prova un messaggio (come nell'app)
+    async def _test_command(self, text: str) -> bool:
+        """«prova: …», «prova per Segnali Pro: …», «prova un messaggio» (poi il messaggio). True se ha risposto."""
+        wait = self._test_wait
+        if wait is not None:
+            self._test_wait = None
+            menu = {b for row in MENU["keyboard"] for b in row}
+            if time.time() - wait["t"] < 600 and text.strip() and text.strip() not in menu:
+                if TEST_CANCEL.match(text):
+                    await self.say("👌 Va bene, niente prova.")
+                    return True
+                if not TEST_CMD.match(text):                # il messaggio da provare, così com'è
+                    await self.do_test_message(text, wait.get("cid"), wait.get("name"))
+                    return True
+        m = TEST_CMD.match(text or "")
+        if not m:
+            return False
+        rest = text[m.end():]
+        cid = name = None
+        ch = TEST_CHAN.match(rest)
+        if ch:
+            found = find_channels(ch.group("name"), self._channel_names())
+            if found:
+                name = found[0]
+                cid = self.qa._cid(name)
+                rest = rest[ch.end():]
+        sep = bool(re.match(r"^\s*(?::|\n|[-–—]\s)", rest))
+        body = re.sub(r"^\s*[:\-–—]?\s*", "", rest).strip()
+        if re.fullmatch(r"[\s?!.,;:…]*", body):
+            body = ""                                       # «come leggeresti questo messaggio?»: aspetto il messaggio
+        explicit = bool(m.group("what")) or bool(name)
+        if not body:
+            if not explicit:
+                return False                                # «prova», «leggi»: niente da provare
+            self._test_wait = {"t": time.time(), "cid": cid, "name": name}
+            await self.say("🧪 <b>Prova un messaggio</b>\nMandami il messaggio così com'è (copia e incolla), oppure "
+                           "<b>inoltramelo</b> direttamente dal canale: ti dico come lo leggo e cosa farei"
+                           + (f" con le impostazioni di <b>{html.escape(name)}</b>" if name else "")
+                           + ". Non apro niente.")
+            return True
+        if TEST_NOT.match(body) and not sep:
+            return False                                    # «prova a chiudere la sell»: è un'altra richiesta
+        if not (explicit or sep or TEST_LOOKS.search(body)):
+            return False
+        await self.do_test_message(body, cid, name)
+        return True
+
+    async def do_test_message(self, body: str, cid=None, title: str | None = None, forwarded: bool = False):
+        """Come il programma leggerebbe questo messaggio di un canale e cosa farebbe, con le impostazioni di adesso
+        (quelle del canale, se si sa qual è). Solo una prova: non manda niente a MetaTrader."""
+        from .parser import parse_message
+        from .qa import kind_answer
+        eng = self.engine
+        body = (body or "").strip()
+        try:
+            icid = int(cid) if cid is not None else None
+        except (TypeError, ValueError):
+            icid = None
+        name = eng.channels.get(icid) if icid is not None else None       # un canale che copi
+        copied = name is not None
+        if icid is not None and not name:                                  # osservato solo dal Radar
+            name = next((c.get("name") for c in eng.settings.get().get("radar_channels", [])
+                         if str(c.get("id")) == str(icid) and c.get("name")), None)
+        s = eng.settings_for(icid) if icid is not None else eng.settings.get()
+        await self.typing()
+        try:
+            r = parse_message(body, s, eng.broker_symbols())
+            # in un altro thread: il Lettore AI (se acceso) può metterci qualche secondo e la copia non deve aspettare
+            out = await asyncio.get_running_loop().run_in_executor(None, eng.test_message, body, s)
+        except Exception:       # noqa: BLE001
+            log.exception("prova un messaggio")
+            await self.say("😕 Non sono riuscito a provare il messaggio, riprova tra un attimo.")
+            return
+        if name:
+            head = (f"🧪 <b>Prova del messaggio{' inoltrato' if forwarded else ''}</b> con le impostazioni di "
+                    f"<b>{html.escape(name)}</b>" + ("" if copied else " (lo osservi col Radar, non lo copi)"))
+        elif forwarded and title:
+            head = (f"🧪 <b>Prova del messaggio inoltrato</b> da «{html.escape(str(title))}» (non lo copi: uso le "
+                    "impostazioni generali)")
+        else:
+            head = "🧪 <b>Prova del messaggio</b> (impostazioni generali)"
+        lines = [head, f"<blockquote>{html.escape(body[:500])}{'…' if len(body) > 500 else ''}</blockquote>"]
+        rows = out.splitlines()
+        if rows:
+            lines.append(f"📖 <b>Come lo leggo</b>: {html.escape(rows[0])}")
+        opens = []
+        for row in rows[1:]:
+            if row.startswith("Verrebbe inviato: "):
+                opens.append(html.escape(row[len("Verrebbe inviato: "):]))
+            elif row.startswith("Non verrebbe eseguito: "):
+                lines.append("⛔️ <b>Non lo copierei</b>: " + self._explain(row[len("Non verrebbe eseguito: "):]))
+            elif row.startswith("Lettura finale: "):
+                lines.append(f"📖 <b>Lettura finale</b> (con l'AI): {html.escape(row[len('Lettura finale: '):])}")
+            elif row.startswith("Lettore AI: "):
+                lines.append("🧠 " + html.escape(row))
+            elif row.strip():
+                lines.append(html.escape(row))
+        if opens:
+            lines.append("✅ <b>Aprirei</b>:" + ("".join(f"\n• {o}" for o in opens) if len(opens) > 1 else f" {opens[0]}"))
+        what = kind_answer(r.get("kind", "none"), s, r, body)
+        if what:
+            lines.append(f"⚙️ <b>Cosa farei</b>: {what}")
+        lines.append("<i>Solo una prova, con il prezzo e le impostazioni di adesso: non ho aperto né cambiato niente."
+                     + ("" if name else " Per provarlo con le impostazioni di un canale: «prova per NOME: …», oppure "
+                        "inoltrami il messaggio dal canale.") + "</i>")
+        self.ctx = {"intent": "test", "time": time.time()}
+        await self.say("\n".join(lines))
+
     async def on_text(self, text: str):
+        # «prova: …», «prova un messaggio» e il messaggio che aspettavo: come lo leggerei, senza aprire niente
+        if await self._test_command(text):
+            return
         # «AI, …» / «🧠 …»: la domanda va all'AI (se è attiva)
         call = AI_CALL.match(text) or AI_CALL_I.match(text)
         if call and self.ai_on():

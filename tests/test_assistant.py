@@ -180,6 +180,21 @@ def write(text, chat=CHAT):
                                                    "text": text}})
 
 
+def forward(text, chan_id, title, photo=False):
+    """Un messaggio inoltrato al bot da un canale (come lo manda Telegram)."""
+    UID[0] += 1
+    m = {"chat": {"id": CHAT, "type": "private"}, "date": int(time.time()),
+         "forward_origin": {"type": "channel", "chat": {"id": chan_id, "title": title, "type": "channel"},
+                            "message_id": 77, "date": int(time.time()) - 60}}
+    if photo:
+        m["photo"] = [{"file_id": "f1", "width": 90, "height": 90}]
+        if text:
+            m["caption"] = text
+    else:
+        m["text"] = text
+    INBOX.append({"update_id": UID[0], "message": m})
+
+
 def speak(file_id, duration=3):
     UID[0] += 1
     INBOX.append({"update_id": UID[0], "message": {"chat": {"id": CHAT, "type": "private"}, "date": int(time.time()),
@@ -859,6 +874,58 @@ def main():
     kt = knowledge_text(eng.settings.get())
     check("Pareggio: dove va lo SL" in kt and "Se due canali mandano lo stesso segnale" in kt and "Il bottone" in kt
           and "<b>" not in kt, "l'AI del bot riceve tutto come funziona il programma, in testo semplice", kt[:300])
+
+    # ------------------------------------------------ 4h) prova un messaggio (come nell'app, ma da Telegram)
+    def acts():
+        return len([c for c in ea.received if c["action"] in ("OPEN", "MODIFY", "CLOSE", "CANCEL")])
+    nact = acts()
+    saved_over = eng.settings.get().get("channel_overrides") or {}
+    eng.channels[-200] = "Canale Copiato"                       # un canale che copi, con il suo lotto
+    eng.settings.update({"channel_overrides": dict(saved_over, **{"-200": {"fixed_lot": 0.05}})})
+    t, _d = reply("prova: BUY GOLD 2000 SL 1990 TP 2010")
+    check("Prova del messaggio</b> (impostazioni generali)" in t and "<blockquote>BUY GOLD 2000 SL 1990 TP 2010</blockquote>"
+          in t and "SEGNALE BUY MARKET XAUUSD" in t and "Aprirei" in t and "lotti 0.01" in t and "non ho aperto" in t,
+          "«prova: …»: come lo legge e cosa farebbe", t)
+    t, _d = reply("prova un messaggio")
+    check("Mandami il messaggio" in t and "inoltramelo" in t, "«prova un messaggio»: chiede il messaggio", t)
+    t, _d = reply("SL a pareggio")
+    check("Prova del messaggio" in t and "Gestione: SL a pareggio" in t and "Cosa farei" in t
+          and "prezzo di entrata scritto dal canale" in t, "il messaggio dopo viene provato: cosa farebbe col pareggio",
+          t)
+    t, _d = reply("prova per Segnali Pro: chiudete metà")
+    check("con le impostazioni di <b>Segnali Pro</b> (lo osservi col Radar" in t and "chiusura parziale 50%" in t,
+          "«prova per NOME: …»: con le impostazioni di quel canale", t)
+    t, _d = reply("prova questo messaggio:\nGood morning traders! Today we will make money 💰")
+    check("Prova del messaggio" in t and "niente: non è un segnale" in t, "un messaggio di chiacchiere: niente", t)
+    t, _d = reply("prova: GOLD BUY NOW")
+    check("Non lo copierei" in t and "aspetterei fino a 3 minuti" in t,
+          "segnale senza SL: dice che dal vivo aspetta SL e TP nel messaggio dopo", t)
+    t, _d = reply("prova il segnale XYZABC BUY 12 SL 10 TP 15")
+    check("Prova del messaggio" in t and "non riconosco lo strumento" in t, "strumento sconosciuto: lo dice", t)
+    n = len(SENT)
+    forward("BUY GOLD 2000 SL 1990 TP 2010", -200, "Canale Copiato")
+    check(wait_until(lambda: any("Prova del messaggio inoltrato" in x for x in texts(n))), "messaggio inoltrato: provato")
+    t = next(x for x in texts(n) if "Prova del messaggio inoltrato" in x)
+    check("con le impostazioni di <b>Canale Copiato</b>" in t and "lotti 0.05" in t,
+          "inoltrato da un canale che copi: le SUE impostazioni (lotto 0,05)", t)
+    n = len(SENT)
+    forward("SELL GOLD 2010 SL 2020 TP 2000", -999, "Canale Sconosciuto")
+    check(wait_until(lambda: any("Canale Sconosciuto" in x for x in texts(n))), "inoltrato da un canale che non copi")
+    t = next(x for x in texts(n) if "Canale Sconosciuto" in x)
+    check("non lo copi: uso le impostazioni generali" in t and "SEGNALE SELL" in t, "canale che non copi: generali", t)
+    n = len(SENT)
+    forward("", -200, "Canale Copiato", photo=True)
+    check(wait_until(lambda: any("non ha testo" in x for x in texts(n))), "foto inoltrata senza testo: lo dice")
+    t, d = reply("prova a chiudere la sell")
+    check("Prova del messaggio" not in t, "«prova a chiudere…» non è una prova di un messaggio", t)
+    if '"y:' in d.get("reply_markup", ""):
+        press("n:" + d["reply_markup"].split('"y:')[1].split('"')[0])
+        QTest.qWait(300)
+    t, _d = reply("come leggi i segnali?")
+    check("Prova del messaggio" not in t, "domanda su come legge: non è una prova", t)
+    check(acts() == nact, "la prova di un messaggio non manda mai niente a MetaTrader")
+    del eng.channels[-200]
+    eng.settings.update({"channel_overrides": saved_over})
 
     # ------------------------------------------------ 5) foto del grafico
     n = len(PHOTOS)
