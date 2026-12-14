@@ -130,6 +130,12 @@ SETTINGS: list[tuple[str, str, str, list[str], str]] = [
      "posizione per tp", "ogni tp"],
      "Con più TP nel segnale: una posizione per ogni TP (ognuna si chiude al suo TP), oppure una posizione sola con "
      "il primo, l'ultimo o un TP scelto."),
+    ("max_tps", "Usa solo i primi TP", TRADING + " → Entrata (o " + GEAR + ")", ["primi tp", "solo i primi tp",
+     "primi 3 tp", "primi tre tp", "primi 2 tp", "primi due tp", "primi 4 tp", "solo 3 tp", "solo tre tp", "massimo tp",
+     "massimo di tp", "numero di tp", "quanti tp copia", "quanti tp usa", "tp massimi", "max tp", "ignora gli altri tp",
+     "tp in piu"],
+     "Se il segnale ha tanti TP, copia solo i primi (per esempio 3: con TP1…TP5 usa TP1, TP2 e TP3; gli altri vengono "
+     "ignorati). Vale anche per «solo l'ultimo TP», che diventa l'ultimo dei primi. 0 = tutti i TP."),
     ("lot_split", "Ripartizione del lotto tra i TP", GEAR, ["ripartizione", "ripartizione del lotto",
      "dividere il lotto", "percentuali dei tp", "lotto tra i tp", "split"],
      "Con «una posizione per ogni TP» dice quanta parte del lotto va a ogni TP (es. 50,30,20). Vuoto = parti uguali."),
@@ -352,6 +358,8 @@ def value_text(key: str, s: dict, ccy: str = "EUR") -> str:
         return {"split": "una posizione per ogni TP", "first": "una posizione, solo il primo TP",
                 "last": "una posizione, solo l'ultimo TP",
                 "index": f"una posizione, solo il TP n° {s.get('tp_index', 1)}"}.get(v, str(v))
+    if key == "max_tps":
+        return f"<b>solo i primi {int(v)} TP</b>" if v else "tutti i TP del segnale"
     if key == "lot_split":
         return v or "parti uguali"
     if key == "order_type_mode":
@@ -533,6 +541,7 @@ def _beh_no_tp(s):
 def _beh_multi_tp(s):
     return ("🎯 <b>Se il segnale ha più TP (TP1, TP2, TP3…)</b>\n"
             f"Con le tue impostazioni: <b>{value_text('multi_tp_mode', s)}</b>"
+            + (f", usando {value_text('max_tps', s)} (gli altri TP li ignoro)" if s.get("max_tps") else "")
             + (f", lotto diviso: {value_text('lot_split', s)}" if s.get("multi_tp_mode") == "split" else "") + "."
             + (" Quando la prima prende il TP, le altre vanno a pareggio." if s.get("be_on_tp1") else ""))
 

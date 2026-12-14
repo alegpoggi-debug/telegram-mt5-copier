@@ -796,6 +796,8 @@ class ChannelSettingsDialog(QDialog):
                     [("split", "Una posizione per ogni TP"), ("first", "Solo il primo TP"), ("last", "Solo l'ultimo TP")]
                     + ([("index", f"Solo il TP n° {eff['tp_index']}")] if "index" in
                        (eff["multi_tp_mode"], self.general["multi_tp_mode"]) else []), eff)
+        self._spin(cl, "Usa solo i primi TP", "Per esempio 3: con TP1…TP5 copia solo TP1, TP2 e TP3.", "max_tps",
+                   0, 10, " TP", eff, special="tutti")
         self._combo(cl, "Segnali senza Stop Loss", None, "no_sl_mode",
                     [("ignore", "Ignora il segnale"), ("default", "Usa uno SL predefinito"), ("none", "Apri senza SL")], eff)
         self._spin(cl, "SL predefinito", "Se usi «SL predefinito».", "default_sl_points",
@@ -903,10 +905,12 @@ class ChannelSettingsDialog(QDialog):
         self._item(lay, title, desc, [key], cb, lambda: {key: cb.currentData()},
                    lambda src: cb.setCurrentIndex(max(0, cb.findData(src[key]))), eff)
 
-    def _spin(self, lay, title, desc, key, lo, hi, suffix, eff):
+    def _spin(self, lay, title, desc, key, lo, hi, suffix, eff, special=None):
         sp = QSpinBox()
         sp.setRange(lo, hi)
         sp.setSuffix(suffix)
+        if special:
+            sp.setSpecialValueText(special)     # al valore minimo (es. 0 = «tutti»)
         _clean_spin(sp, 130)
         self._item(lay, title, desc, [key], sp, lambda: {key: sp.value()}, lambda src: sp.setValue(int(src[key])), eff)
 
@@ -1510,6 +1514,14 @@ class SettingsDialog(QDialog):
             self.cb_tp.addItem(t, v)
         self.cb_tp.setCurrentIndex(max(0, self.cb_tp.findData(s["multi_tp_mode"])))
         self._row(l3, "Segnali con più TP", "Con «una posizione per ogni TP» il lotto si applica a ciascuna posizione.", self.cb_tp)
+        self.sp_max_tps = QSpinBox()
+        self.sp_max_tps.setRange(0, 10)
+        self.sp_max_tps.setSuffix(" TP")
+        self.sp_max_tps.setSpecialValueText("tutti")
+        self.sp_max_tps.setValue(int(s.get("max_tps") or 0))
+        _clean_spin(self.sp_max_tps)
+        self._row(l3, "Usa solo i primi TP", "Per esempio 3: se il segnale ha TP1…TP5 copia solo TP1, TP2 e TP3 "
+                  "(gli altri TP vengono ignorati). «tutti» = tutti i TP del segnale.", self.sp_max_tps)
         self.cb_nosl = QComboBox()
         for v, t in (("ignore", "Ignora il segnale"), ("default", "Usa uno SL predefinito"), ("none", "Apri senza SL")):
             self.cb_nosl.addItem(t, v)
@@ -1774,6 +1786,7 @@ class SettingsDialog(QDialog):
             "max_lot_per_trade": maxlot,
             "max_open_trades": maxpos,
             "multi_tp_mode": self.cb_tp.currentData(),
+            "max_tps": self.sp_max_tps.value(),
             "no_sl_mode": self.cb_nosl.currentData(),
             "default_sl_points": self.sp_slpts.value(),
             "be_on_tp1": self.sw_be.isChecked(),

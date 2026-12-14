@@ -514,6 +514,22 @@ def main():
           [x.status for x in sig])
     sig, *_ = run([(T0, "BUY GOLD 2000 SL 1990 TP 2010 TP 2020 TP 2030", None)], S(max_open_trades=2), b)
     check(sig[0].n_pos == 2, "TP in eccesso tagliati come nella copia", sig[0].n_pos)
+    # «usa solo i primi N TP»: come la copia vera
+    five = "BUY GOLD 2000 SL 1990 TP 2005 TP 2010 TP 2015 TP 2020 TP 2030"
+    room = dict(max_open_trades=10, max_trades_per_symbol=10)        # senza il limite di posizioni per strumento
+    sig, *_ = run([(T0, five, None)], S(max_tps=3, **room), b)
+    check(sig[0].n_pos == 3 and sig[0].status == "vinto", "Radar: solo i primi 3 TP", (sig[0].n_pos, sig[0].status))
+    sig, *_ = run([(T0, five, None)], S(max_tps=0, **room), b)
+    check(sig[0].n_pos == 5, "Radar: «tutti» (0) = tutti i TP, come prima", sig[0].n_pos)
+    sig, *_ = run([(T0, five, None)], S(max_tps=4, **room), b)
+    check(sig[0].n_pos == 4, "Radar: solo i primi 4 TP", sig[0].n_pos)
+    sig, *_ = run([(T0, five, None)], S(max_tps=2, multi_tp_mode="last"), b)
+    check(sig[0].n_pos == 1 and abs(sig[0].points - 1000) < 1, "Radar: primi 2 TP + «solo l'ultimo» = TP2 (2010)",
+          (sig[0].n_pos, sig[0].points))
+    base_sig = radar.settings_sig(S())
+    check("max_tps" not in base_sig and radar.settings_sig(S(max_tps=0)) == base_sig
+          and radar.settings_sig(S(max_tps=3)) != base_sig,
+          "le analisi già fatte restano valide con «tutti i TP»; con un numero il Radar rifà i conti")
 
     # 31) ordine pendente senza scadenza (0 = mai, come la copia)
     b = bars_from([2005.0] * 15 + [2005.0] * 2880 + ramp(2005, 1999, 10) + ramp(1999, 2012, 20))

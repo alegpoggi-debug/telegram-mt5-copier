@@ -67,6 +67,7 @@ DEFAULTS = {
     # Ingresso
     "multi_tp_mode": "split",
     "tp_index": 1,
+    "max_tps": 0,                     # usa solo i primi N TP del segnale (0 = tutti, come sempre)
     "lot_split": "",
     "order_type_mode": "as_signal",
     "max_entry_distance_points": 0,
@@ -163,6 +164,9 @@ SCHEMA = {
     "Ingresso": [
         ("multi_tp_mode", "Segnali con più TP", "choice", [("split", "Una posizione per ogni TP"), ("first", "Una posizione, solo primo TP"), ("last", "Una posizione, solo ultimo TP"), ("index", "Una posizione, TP numero…")], None),
         ("tp_index", "TP numero (se scelto sopra)", "int", (1, 10), None),
+        ("max_tps", "Usa solo i primi TP del segnale (0 = tutti)", "int", (0, 10),
+         "Esempio 3: con TP1…TP5 copia solo TP1, TP2 e TP3 (gli altri TP vengono ignorati). Vale anche per «solo "
+         "l'ultimo TP» (diventa il TP3)."),
         ("lot_split", "Ripartizione lotto tra i TP (es. 50,30,20 — vuoto = uguale)", "str", None, "Percentuali del lotto/rischio per TP1, TP2, TP3… Con lotto fisso, il lotto fisso diventa il totale del segnale."),
         ("order_type_mode", "Tipo di ordine", "choice", [("as_signal", "Come indicato nel segnale"), ("market", "Sempre a mercato"), ("limit", "Sempre pendente al prezzo di entrata")], None),
         ("max_entry_distance_points", "Distanza massima dal prezzo di entrata (punti, 0 = nessun controllo)", "int", (0, 1000000), "Se il prezzo è già troppo lontano dall'entrata del segnale, non entra."),
@@ -249,7 +253,7 @@ SCHEMA = {
 CHANNEL_KEYS = ["lot_mode", "fixed_lot", "risk_percent", "risk_money", "multi_tp_mode", "no_sl_mode",
                 "default_sl_points", "follow_breakeven", "be_price", "be_on_tp1", "be_after_points", "be_offset_points",
                 "tp_hit_action", "tp_hit_partial_percent", "zone_wait", "zone_wait_seconds", "zone_margin_points", "skip_past_tp1",
-                "min_sl_distance_pips", "tp_index", "lot_split", "sl_adjust_points", "tp_adjust_points",
+                "min_sl_distance_pips", "tp_index", "max_tps", "lot_split", "sl_adjust_points", "tp_adjust_points",
                 "trailing_points", "trailing_step_points", "direction_filter", "follow_move_sl", "follow_move_tp",
                 "follow_add_entry", "add_entry_max", "protect_chatter"]
 

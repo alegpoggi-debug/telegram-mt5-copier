@@ -466,6 +466,24 @@ async def main():
         p = eng.my_positions()
         check(len(p) == 1 and p[0]["tp"] == exp, f"multi TP = {mode}", (p, ui.logs[-4:]))
 
+    # ---------------------------------------------------------- 5b. solo i primi N TP del segnale
+    five = "XAUUSD BUY 2000\nSL 1990\nTP1 2005\nTP2 2010\nTP3 2015\nTP4 2020\nTP5 2030"
+    await reset(max_tps=3, max_open_trades=10, max_trades_per_symbol=10)
+    await send(3201, five)
+    check(sorted(p["tp"] for p in eng.my_positions()) == [2005, 2010, 2015], "solo i primi 3 TP: TP1, TP2, TP3",
+          eng.my_positions())
+    await reset(max_tps=0, max_open_trades=10, max_trades_per_symbol=10)
+    await send(3202, five)
+    check(len(eng.my_positions()) == 5, "«tutti» (0): tutti e 5 i TP, come prima", eng.my_positions())
+    for i, (mode, exp) in enumerate((("last", 2015), ("first", 2005), ("index", 2015))):
+        await reset(max_tps=3, multi_tp_mode=mode, tp_index=5)
+        await send(3203 + i, five)
+        p = eng.my_positions()
+        check(len(p) == 1 and p[0]["tp"] == exp, f"primi 3 TP + {mode}: TP {exp}", p)
+    await reset(max_tps=3, max_open_trades=10, max_trades_per_symbol=10)
+    await send(3206, "XAUUSD BUY 2000\nSL 1990\nTP 2010")
+    check([p["tp"] for p in eng.my_positions()] == [2010], "segnale con un solo TP: come sempre")
+
     # ---------------------------------------------------------- 6. segnale senza SL
     await reset(no_sl_mode="ignore")
     await send(40, "BUY GOLD 2000 TP 2010")

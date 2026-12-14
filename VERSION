@@ -1,4 +1,15 @@
-3.61
+3.62
+Nuova impostazione: usa solo i primi TP del segnale.
+- Impostazioni → Trading → Segnali → «Usa solo i primi TP» (o nella ⚙ di un singolo canale). Per esempio 3: se il
+  segnale ha TP1…TP5, copia solo TP1, TP2 e TP3; TP4 e TP5 vengono ignorati.
+- Con «una posizione per ogni TP» apre una posizione per ciascuno dei primi TP; con «solo l'ultimo TP» usa l'ultimo
+  dei primi (con 3: il TP3). Il pareggio dopo il primo TP e la ripartizione del lotto funzionano come prima.
+- Anche il Radar e «Migliora impostazioni» fanno i conti con i soli primi TP, come la copia vera.
+- Di base è su «tutti»: finché non lo cambi non cambia niente. Nessun dato e nessuna impostazione di prima è stato
+  cancellato o modificato, e le analisi del Radar già fatte restano valide.
+- Il bot lo sa: «posso copiare solo i primi 3 TP?».
+
+Nella 3.61 («prova un messaggio» anche dal bot):
 Prova un messaggio anche dal bot di Telegram.
 - Scrivi al bot «prova:» seguito dal messaggio del canale (anche su più righe), oppure «prova un messaggio» e poi
   incollalo. Ti dice come lo legge (segnale, entrata, SL, TP, istruzione…) e cosa farebbe con le impostazioni di
