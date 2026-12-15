@@ -130,9 +130,11 @@ def main():
     d.sp_maxlot.setValue(0.5)
     d.sp_maxpos.setValue(8)
     d.cb_tp.setCurrentIndex(d.cb_tp.findData("first"))
-    check(d.sp_max_tps.value() == 0 and d.sp_max_tps.text() == "tutti", "«Usa solo i primi TP»: di base «tutti»",
-          d.sp_max_tps.text())
-    d.sp_max_tps.setValue(3)
+    check(d.tp_pick.value() == [] and d.tp_pick.text() == "Tutti i TP", "«TP da copiare»: di base tutti",
+          d.tp_pick.text())
+    d.tp_pick.acts[3].trigger()                  # tolgo TP4 e TP5 dal menu: restano TP1, TP2, TP3
+    d.tp_pick.acts[4].trigger()
+    check(d.tp_pick.value() == [1, 2, 3] and d.tp_pick.text() == "TP 1, 2, 3", "menu: spunte dei TP", d.tp_pick.text())
     d.cb_nosl.setCurrentIndex(d.cb_nosl.findData("ignore"))
     d.sw_be.setChecked(True)
     d.cb_tphit.setCurrentIndex(d.cb_tphit.findData("breakeven"))
@@ -153,8 +155,13 @@ def main():
     check(eng.settings["ignore_duplicates"] is True and eng.settings["duplicate_window_min"] == 5, "impostazione doppi salvata")
     check(eng.settings["be_price"] == "program" and eng.settings["skip_past_tp1"] is False,
           "«Pareggio: dove va lo SL» e «Non entrare oltre il primo TP» salvati")
-    check(eng.settings["max_tps"] == 3, "«Usa solo i primi TP» salvato", eng.settings["max_tps"])
-    eng.settings.update({"be_price": "channel", "skip_past_tp1": True, "max_tps": 0})
+    check(eng.settings["tp_pick"] == [1, 2, 3] and eng.settings["max_tps"] == 0, "«TP da copiare» salvato",
+          eng.settings["tp_pick"])
+    eng.settings.update({"be_price": "channel", "skip_past_tp1": True, "tp_pick": [], "max_tps": 3})
+    d2 = gui.SettingsDialog(win, eng, "Trading")
+    check(d2.tp_pick.value() == [1, 2, 3], "la scelta di prima («primi 3 TP» della 3.62) si vede nel menu",
+          d2.tp_pick.text())
+    eng.settings.update({"max_tps": 0})
     d = gui.SettingsDialog(win, eng, "Trading")
     check(d.sw_follow_be.isChecked() == eng.settings["follow_breakeven"] and d.sp_be_off.value() == eng.settings["be_offset_points"],
           "pareggio del copiatore: valori attuali mostrati")
@@ -324,11 +331,11 @@ def main():
     check(over == {str(row.cid): {"lot_mode": "fixed", "fixed_lot": 0.25, "be_offset_points": 33, "be_on_tp1": False}},
           "salvate solo le voci personalizzate", over)
     for keys in (["sl_adjust_points"], ["tp_adjust_points"], ["trailing_points"], ["direction_filter"], ["be_price"],
-                 ["skip_past_tp1"], ["max_tps"]):
+                 ["skip_past_tp1"], ["tp_pick", "max_tps"]):
         check(any(it[0] == keys for it in cd.items), f"«{keys[0]}» personalizzabile nel ⚙ del canale")
-    mt_item = next(it for it in cd.items if it[0] == ["max_tps"])
-    check(mt_item[2].findChildren(gui.QSpinBox)[0].text() == "tutti", "⚙ del canale: «Usa solo i primi TP» = tutti",
-          mt_item[2].findChildren(gui.QSpinBox)[0].text())
+    mt_item = next(it for it in cd.items if it[0] == ["tp_pick", "max_tps"])
+    check(mt_item[2].findChildren(gui.TpPicker)[0].text() == "Tutti i TP", "⚙ del canale: «TP da copiare» = tutti",
+          mt_item[2].findChildren(gui.TpPicker)[0].text())
     d.s["channel_overrides"] = over
     row.set_custom(True)
     after = eng.settings.get()

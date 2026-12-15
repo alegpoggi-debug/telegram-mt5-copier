@@ -851,7 +851,8 @@ def main():
         ("cosa succede se spengo il mac?", ["Se spegni il Mac", "SL e TP sono su MetaTrader"]),
         ("il programma è gratis?", ["gratis", "niente abbonamenti"]),
         ("la notte copia?", ["<b>Orari di lavoro</b>"]),
-        ("posso copiare solo i primi 3 tp?", ["<b>Usa solo i primi TP</b>: tutti i TP del segnale", "Entrata"]),
+        ("posso copiare solo i primi 3 tp?", ["<b>TP da copiare</b>: tutti i TP del segnale", "Segnali"]),
+        ("come faccio a copiare solo il secondo tp?", ["<b>TP da copiare</b>", "menu a tendina"]),
         ("cosa sono le impostazioni per canale?", ["Impostazioni per canale", "⚙ accanto al canale"]),
         # non capite dalle regole: la risposta dalla ricerca in tutto quello che so
         ("il canale manda il segnale in due messaggi separati", ["Se SL e TP arrivano in un messaggio dopo il segnale",

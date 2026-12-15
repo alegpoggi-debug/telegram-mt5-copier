@@ -68,6 +68,7 @@ DEFAULTS = {
     "multi_tp_mode": "split",
     "tp_index": 1,
     "max_tps": 0,                     # usa solo i primi N TP del segnale (0 = tutti, come sempre)
+    "tp_pick": [],                    # TP da copiare scelti dal menu (es. [1, 2, 3] o [2]); vuoto = tutti
     "lot_split": "",
     "order_type_mode": "as_signal",
     "max_entry_distance_points": 0,
@@ -164,6 +165,9 @@ SCHEMA = {
     "Ingresso": [
         ("multi_tp_mode", "Segnali con più TP", "choice", [("split", "Una posizione per ogni TP"), ("first", "Una posizione, solo primo TP"), ("last", "Una posizione, solo ultimo TP"), ("index", "Una posizione, TP numero…")], None),
         ("tp_index", "TP numero (se scelto sopra)", "int", (1, 10), None),
+        ("tp_pick", "TP da copiare (TP1…TP5; vuoto = tutti)", "tp_pick", None,
+         "Spunta i TP da copiare: tutti, solo i primi 3, solo il TP2… Se il segnale non ha nessuno dei TP scelti si usa il "
+         "suo ultimo TP. Con tutti e 5 spuntati si copiano anche TP6, TP7…"),
         ("max_tps", "Usa solo i primi TP del segnale (0 = tutti)", "int", (0, 10),
          "Esempio 3: con TP1…TP5 copia solo TP1, TP2 e TP3 (gli altri TP vengono ignorati). Vale anche per «solo "
          "l'ultimo TP» (diventa il TP3)."),
@@ -253,9 +257,29 @@ SCHEMA = {
 CHANNEL_KEYS = ["lot_mode", "fixed_lot", "risk_percent", "risk_money", "multi_tp_mode", "no_sl_mode",
                 "default_sl_points", "follow_breakeven", "be_price", "be_on_tp1", "be_after_points", "be_offset_points",
                 "tp_hit_action", "tp_hit_partial_percent", "zone_wait", "zone_wait_seconds", "zone_margin_points", "skip_past_tp1",
-                "min_sl_distance_pips", "tp_index", "max_tps", "lot_split", "sl_adjust_points", "tp_adjust_points",
+                "min_sl_distance_pips", "tp_index", "max_tps", "tp_pick", "lot_split", "sl_adjust_points", "tp_adjust_points",
                 "trailing_points", "trailing_step_points", "direction_filter", "follow_move_sl", "follow_move_tp",
                 "follow_add_entry", "add_entry_max", "protect_chatter"]
+
+
+def picked_tps(s: dict, n: int) -> list[int]:
+    """Quali TP del segnale copiare (1 = TP1…), su n TP: «TP da copiare» (menu) e «solo i primi N».
+    Se il segnale non ha nessuno dei TP scelti si usa il suo ultimo TP (non si perde il segnale)."""
+    idx = list(range(1, n + 1))
+    mt = int(s.get("max_tps") or 0)
+    if mt > 0:
+        idx = idx[:mt]
+    pick = set()
+    for x in s.get("tp_pick") or []:
+        try:
+            if int(x) >= 1:
+                pick.add(int(x))
+        except (TypeError, ValueError):
+            continue
+    if pick and not {1, 2, 3, 4, 5} <= pick:          # tutti e 5 spuntati = tutti i TP (anche TP6, TP7…)
+        chosen = [i for i in idx if i in pick]
+        idx = chosen or idx[-1:]
+    return idx
 
 
 def for_channel(general: dict, cid) -> dict:

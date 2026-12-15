@@ -1,4 +1,17 @@
-3.63
+3.64
+«TP da copiare»: un menu a tendina dove spunti quali TP copiare.
+- Impostazioni → Trading → Segnali → «TP da copiare» (o nella ⚙ di un singolo canale): un menu con TP1…TP5 da
+  spuntare. Tutti (di base), solo i primi 3, solo il TP2, TP1 e TP3… Con «una posizione per ogni TP» apre una
+  posizione per ciascun TP spuntato.
+- Se il segnale non ha nessuno dei TP scelti (per esempio hai scelto solo il TP2 ma il segnale ha un solo TP) usa il
+  suo ultimo TP, così il segnale non si perde. Con tutti e 5 spuntati copia anche TP6, TP7…
+- Prende il posto del numero «Usa solo i primi TP» della 3.62: se avevi messo 3, nel menu trovi già spuntati TP1, TP2
+  e TP3. Nessun dato cancellato o modificato.
+- Anche il Radar e «Migliora impostazioni» copiano solo i TP spuntati, come la copia vera; il bot lo sa («come faccio a
+  copiare solo il secondo TP?»).
+- La correzione della 3.63 (TP che finivano tutti al primo) vale anche qui: ogni posizione tiene il suo TP.
+
+Nella 3.63 (TP che finivano tutti al primo):
 Corretto: le posizioni di un segnale con più TP finivano tutte al primo TP.
 - Cosa succedeva: dopo il segnale (per esempio 5 TP, copiati i primi 3) molti canali scrivono messaggi corti come
   «Tp 4310», «TP: 4310» o «TP1 4310 🎯» (un promemoria, o il TP1 preso). Il programma li leggeva come «nuovo TP per

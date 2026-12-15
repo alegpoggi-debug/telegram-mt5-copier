@@ -556,9 +556,10 @@ def simulate_signal(sig: RSignal, bars: list, events: list, s: dict, spread: flo
         tps = [entry_p + side * p_ * 10 * pt for p_ in sig.tp_pips]
     slots = list(range(1, len(tps) + 1))       # quale TP del segnale è ogni posizione (TP1, TP2…)
     mode = s["multi_tp_mode"]
-    max_tps = int(s.get("max_tps") or 0)
-    if tps and max_tps > 0:
-        tps, slots = tps[:max_tps], slots[:max_tps]     # come la copia: «solo i primi 3 TP»
+    if tps:                                     # come la copia: «TP da copiare» (tutti, i primi 3, solo il TP2…)
+        from .settings import picked_tps
+        keep = picked_tps(s, len(tps))
+        tps, slots = [tps[i - 1] for i in keep], [slots[i - 1] for i in keep]
     if tps:
         if mode == "first":
             tps, slots = tps[:1], slots[:1]
@@ -1241,7 +1242,7 @@ def make_spark(bars, sig, max_points=90, times=None):
 # ============================================================================ impostazioni usate dal Radar
 # Il Radar non ha impostazioni proprie (a parte lotto e commissione per la stima in denaro):
 # usa le impostazioni generali con le personalizzazioni del canale, come la copia vera.
-SIM_KEYS = ["multi_tp_mode", "tp_index", "max_tps", "lot_split", "no_sl_mode", "default_sl_points", "no_tp_mode",
+SIM_KEYS = ["multi_tp_mode", "tp_index", "max_tps", "tp_pick", "lot_split", "no_sl_mode", "default_sl_points", "no_tp_mode",
             "default_tp_points", "sl_adjust_points", "tp_adjust_points", "reverse", "direction_filter",
             "order_type_mode", "pending_expiry_min", "ignore_duplicates", "duplicate_window_min", "skip_past_tp1",
             "follow_breakeven", "be_price", "follow_move_sl", "follow_close", "follow_partial", "follow_cancel",
@@ -1268,6 +1269,8 @@ def settings_sig(s: dict) -> str:
         d.pop("trailing_step_points", None)
     if not d.get("max_tps"):
         d.pop("max_tps", None)      # «tutti i TP» (come prima): le analisi già fatte restano valide
+    if not d.get("tp_pick"):
+        d.pop("tp_pick", None)
     return json.dumps(d, sort_keys=True, default=str)
 
 

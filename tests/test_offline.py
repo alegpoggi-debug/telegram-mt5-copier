@@ -480,6 +480,15 @@ async def main():
         await send(3203 + i, five)
         p = eng.my_positions()
         check(len(p) == 1 and p[0]["tp"] == exp, f"primi 3 TP + {mode}: TP {exp}", p)
+    # «TP da copiare» dal menu: solo il TP2, oppure TP1 e TP3
+    for i, (pick, exp) in enumerate((([2], [2010]), ([1, 3], [2005, 2015]), ([2, 3, 4], [2010, 2015, 2020]),
+                                     ([1, 2, 3, 4, 5], [2005, 2010, 2015, 2020, 2030]))):
+        await reset(tp_pick=pick, max_open_trades=10, max_trades_per_symbol=10)
+        await send(3211 + i, five)
+        check(sorted(p["tp"] for p in eng.my_positions()) == exp, f"TP da copiare {pick}", eng.my_positions())
+    await reset(tp_pick=[2], max_open_trades=10, max_trades_per_symbol=10)
+    await send(3216, "XAUUSD BUY 2000\nSL 1990\nTP 2010")
+    check([p["tp"] for p in eng.my_positions()] == [2010], "solo il TP2 ma il segnale ha un TP: usa quello")
     await reset(max_tps=3, max_open_trades=10, max_trades_per_symbol=10)
     await send(3206, "XAUUSD BUY 2000\nSL 1990\nTP 2010")
     check([p["tp"] for p in eng.my_positions()] == [2010], "segnale con un solo TP: come sempre")

@@ -16,7 +16,7 @@ from .config import DATA_DIR
 from . import ai_reader
 from .parser import (LEVELS_WAIT, complete_signal, describe, entry_window, find_duplicate, fingerprint, first_tp,
                      parse_message)
-from .settings import SettingsStore, for_channel, split_words
+from .settings import SettingsStore, for_channel, picked_tps, split_words
 
 log = logging.getLogger("engine")
 
@@ -1044,9 +1044,8 @@ class Engine:
             tp_points = s["default_tp_points"]
 
         mode = s["multi_tp_mode"]
-        max_tps = int(s.get("max_tps") or 0)
-        if tps_in and max_tps > 0:
-            tps_in = tps_in[:max_tps]                 # «solo i primi 3 TP»: TP4, TP5… non si usano
+        if tps_in:                                    # «TP da copiare»: tutti, solo i primi 3, solo il TP2…
+            tps_in = [tps_in[i - 1] for i in picked_tps(s, len(tps_in))]
         if tps_in:
             if mode == "first":
                 tps_in = tps_in[:1]

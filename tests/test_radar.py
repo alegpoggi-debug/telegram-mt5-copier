@@ -535,8 +535,15 @@ def main():
     check(abs(sig[0].points - (500 + 1000 + 2500)) < 1, "Radar: TP nuovo senza numero solo sull'ultimo", sig[0].points)
     sig, *_ = run([(T0, three, None), (T0 + 60, "TP2 a 2012", 1)], S(), b)
     check(abs(sig[0].points - (500 + 1200 + 1500)) < 1, "Radar: «TP2 a 2012» solo sul TP2", sig[0].points)
+    sig, *_ = run([(T0, five, None)], S(tp_pick=[2], **room), b)
+    check(sig[0].n_pos == 1 and abs(sig[0].points - 1000) < 1, "Radar: «TP da copiare» = solo il TP2", sig[0].points)
+    sig, *_ = run([(T0, five, None)], S(tp_pick=[1, 3], **room), b)
+    check(sig[0].n_pos == 2 and abs(sig[0].points - 2000) < 1, "Radar: TP1 e TP3", sig[0].points)
+    sig, *_ = run([(T0, five, None), (T0 + 60, "TP2 a 2012", 1)], S(tp_pick=[2, 3], **room), b)
+    check(abs(sig[0].points - (1200 + 1500)) < 1, "Radar: TP2 e TP3 scelti, «TP2 a 2012» sposta il TP2", sig[0].points)
     base_sig = radar.settings_sig(S())
-    check("max_tps" not in base_sig and radar.settings_sig(S(max_tps=0)) == base_sig
+    check("max_tps" not in base_sig and "tp_pick" not in base_sig and radar.settings_sig(S(max_tps=0)) == base_sig
+          and radar.settings_sig(S(tp_pick=[2])) != base_sig
           and radar.settings_sig(S(max_tps=3)) != base_sig,
           "le analisi già fatte restano valide con «tutti i TP»; con un numero il Radar rifà i conti")
 

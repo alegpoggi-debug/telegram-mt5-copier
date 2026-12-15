@@ -8,12 +8,12 @@ import time
 from pathlib import Path
 
 from PySide6.QtCore import QEvent, QObject, QPoint, QPointF, QRectF, QSize, Qt, QTime, QTimer, QUrl, Signal
-from PySide6.QtGui import QColor, QDesktopServices, QPainter, QPixmap
+from PySide6.QtGui import QAction, QColor, QDesktopServices, QPainter, QPixmap
 from PySide6.QtWidgets import (
     QAbstractButton, QAbstractItemView, QApplication, QComboBox, QDialog, QDoubleSpinBox, QFileDialog, QFrame,
     QHBoxLayout, QHeaderView, QInputDialog, QLabel, QLineEdit, QListWidget, QListWidgetItem, QMainWindow,
     QMessageBox, QPlainTextEdit, QPushButton, QScrollArea, QSpinBox, QSplitter, QStackedWidget, QTableWidget,
-    QTableWidgetItem, QTextEdit, QTimeEdit, QVBoxLayout, QWidget,
+    QTableWidgetItem, QTextEdit, QTimeEdit, QToolButton, QMenu, QVBoxLayout, QWidget,
 )
 
 from . import updater
@@ -51,6 +51,13 @@ QLineEdit:focus, QSpinBox:focus, QDoubleSpinBox:focus, QComboBox:focus, QTimeEdi
 QComboBox::drop-down {{ border: none; width: 20px; }}
 QComboBox {{ min-width: 190px; }}
 QAbstractSpinBox::up-button, QAbstractSpinBox::down-button {{ width: 0px; border: none; }}
+QToolButton#tpPick {{ background: {SURFACE}; border: 1px solid {BORDER}; border-radius: 8px; padding: 6px 8px;
+  min-width: 174px; min-height: 18px; text-align: left; }}
+QToolButton#tpPick:hover {{ border-color: {GOLD}; }}
+QToolButton#tpPick::menu-indicator {{ subcontrol-position: right center; right: 6px; }}
+QMenu {{ background: {SURFACE}; border: 1px solid {BORDER}; padding: 4px; }}
+QMenu::item {{ padding: 6px 22px 6px 22px; border-radius: 6px; }}
+QMenu::item:selected {{ background: {SURFACE2}; }}
 QComboBox QAbstractItemView {{ background: {SURFACE}; border: 1px solid {BORDER}; selection-background-color: {SURFACE2};
   selection-color: {TEXT}; }}
 QPushButton {{ background: {SURFACE}; border: 1px solid {BORDER}; border-radius: 8px; padding: 6px 14px; }}
@@ -157,6 +164,80 @@ class UiBridge(QObject):
 
 
 # ----------------------------------------------------------------------------- piccoli componenti
+class _StayOpenMenu(QMenu):
+    """Menu che resta aperto quando spunti una voce (per sceglierne più di una)."""
+    def mouseReleaseEvent(self, e):
+        a = self.activeAction()
+        if a is not None and a.isCheckable() and a.isEnabled():
+            a.trigger()
+            return
+        super().mouseReleaseEvent(e)
+
+
+class TpPicker(QToolButton):
+    """«TP da copiare»: menu a tendina con TP1…TP5 da spuntare (tutti, solo i primi 3, solo il TP2…).
+    value() = [] se sono tutti (anche TP6, TP7…), altrimenti i numeri scelti."""
+    N = 5
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.setObjectName("tpPick")
+        self.setPopupMode(QToolButton.InstantPopup)
+        self.setToolButtonStyle(Qt.ToolButtonTextOnly)
+        self.menu_ = _StayOpenMenu(self)
+        self.all_act = QAction("Tutti i TP", self.menu_)
+        self.all_act.setCheckable(True)
+        self.menu_.addAction(self.all_act)
+        self.menu_.addSeparator()
+        self.acts = []
+        for i in range(1, self.N + 1):
+            a = QAction(f"TP{i}", self.menu_)
+            a.setCheckable(True)
+            a.toggled.connect(self._sync)
+            self.menu_.addAction(a)
+            self.acts.append(a)
+        self.all_act.triggered.connect(self._all)
+        self.setMenu(self.menu_)
+        self.set_value([])
+
+    def _all(self, _on=True):
+        for a in self.acts:
+            a.blockSignals(True)
+            a.setChecked(True)
+            a.blockSignals(False)
+        self._sync()
+
+    def _sync(self, *_):
+        picked = [i for i, a in enumerate(self.acts, 1) if a.isChecked()]
+        if not picked:                       # nessuno spuntato non ha senso: torna a «tutti»
+            self._all()
+            return
+        everything = len(picked) == self.N
+        self.all_act.blockSignals(True)
+        self.all_act.setChecked(everything)
+        self.all_act.blockSignals(False)
+        if everything:
+            self.setText("Tutti i TP")
+        elif len(picked) == 1:
+            self.setText(f"Solo il TP{picked[0]}")
+        else:
+            self.setText("TP " + ", ".join(str(i) for i in picked))
+
+    def value(self) -> list[int]:
+        picked = [i for i, a in enumerate(self.acts, 1) if a.isChecked()]
+        return [] if len(picked) == self.N else picked
+
+    def set_value(self, pick, max_tps=0):
+        pick = [int(x) for x in (pick or []) if str(x).isdigit() and 1 <= int(x) <= self.N]
+        if not pick and max_tps:             # impostazione di prima («solo i primi N»)
+            pick = list(range(1, min(int(max_tps), self.N) + 1))
+        for i, a in enumerate(self.acts, 1):
+            a.blockSignals(True)
+            a.setChecked(not pick or i in pick)
+            a.blockSignals(False)
+        self._sync()
+
+
 class Switch(QAbstractButton):
     """Interruttore on/off minimale."""
 
@@ -796,8 +877,10 @@ class ChannelSettingsDialog(QDialog):
                     [("split", "Una posizione per ogni TP"), ("first", "Solo il primo TP"), ("last", "Solo l'ultimo TP")]
                     + ([("index", f"Solo il TP n° {eff['tp_index']}")] if "index" in
                        (eff["multi_tp_mode"], self.general["multi_tp_mode"]) else []), eff)
-        self._spin(cl, "Usa solo i primi TP", "Per esempio 3: con TP1…TP5 copia solo TP1, TP2 e TP3.", "max_tps",
-                   0, 10, " TP", eff, special="tutti")
+        picker = TpPicker()
+        self._item(cl, "TP da copiare", "Tutti, solo i primi 3, solo il TP2…", ["tp_pick", "max_tps"], picker,
+                   lambda: {"tp_pick": picker.value(), "max_tps": 0},
+                   lambda src: picker.set_value(src.get("tp_pick"), src.get("max_tps")), eff)
         self._combo(cl, "Segnali senza Stop Loss", None, "no_sl_mode",
                     [("ignore", "Ignora il segnale"), ("default", "Usa uno SL predefinito"), ("none", "Apri senza SL")], eff)
         self._spin(cl, "SL predefinito", "Se usi «SL predefinito».", "default_sl_points",
@@ -1514,14 +1597,10 @@ class SettingsDialog(QDialog):
             self.cb_tp.addItem(t, v)
         self.cb_tp.setCurrentIndex(max(0, self.cb_tp.findData(s["multi_tp_mode"])))
         self._row(l3, "Segnali con più TP", "Con «una posizione per ogni TP» il lotto si applica a ciascuna posizione.", self.cb_tp)
-        self.sp_max_tps = QSpinBox()
-        self.sp_max_tps.setRange(0, 10)
-        self.sp_max_tps.setSuffix(" TP")
-        self.sp_max_tps.setSpecialValueText("tutti")
-        self.sp_max_tps.setValue(int(s.get("max_tps") or 0))
-        _clean_spin(self.sp_max_tps)
-        self._row(l3, "Usa solo i primi TP", "Per esempio 3: se il segnale ha TP1…TP5 copia solo TP1, TP2 e TP3 "
-                  "(gli altri TP vengono ignorati). «tutti» = tutti i TP del segnale.", self.sp_max_tps)
+        self.tp_pick = TpPicker()
+        self.tp_pick.set_value(s.get("tp_pick"), s.get("max_tps"))
+        self._row(l3, "TP da copiare", "Spunta quali TP del segnale copiare: tutti, solo i primi 3, solo il TP2… "
+                  "Se il segnale non ha nessuno dei TP scelti si usa il suo ultimo TP.", self.tp_pick)
         self.cb_nosl = QComboBox()
         for v, t in (("ignore", "Ignora il segnale"), ("default", "Usa uno SL predefinito"), ("none", "Apri senza SL")):
             self.cb_nosl.addItem(t, v)
@@ -1786,7 +1865,8 @@ class SettingsDialog(QDialog):
             "max_lot_per_trade": maxlot,
             "max_open_trades": maxpos,
             "multi_tp_mode": self.cb_tp.currentData(),
-            "max_tps": self.sp_max_tps.value(),
+            "tp_pick": self.tp_pick.value(),
+            "max_tps": 0,                       # ora si sceglie dal menu «TP da copiare»
             "no_sl_mode": self.cb_nosl.currentData(),
             "default_sl_points": self.sp_slpts.value(),
             "be_on_tp1": self.sw_be.isChecked(),

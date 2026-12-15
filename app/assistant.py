@@ -1336,8 +1336,9 @@ class Assistant:
                "risk_money": f"rischio <b>{num(s['risk_money'])} {ccy}</b> per segnale"}.get(s["lot_mode"], s["lot_mode"])
         tp = {"split": "una posizione per ogni TP", "first": "solo il primo TP", "last": "solo l'ultimo TP",
               "index": f"solo il TP n° {s.get('tp_index', 1)}"}.get(s["multi_tp_mode"], s["multi_tp_mode"])
-        if s.get("max_tps"):
-            tp += f" (usa solo i primi {s['max_tps']} TP)"
+        from .qa import value_text as _vt
+        if _vt("tp_pick", s) != "tutti i TP del segnale":
+            tp += f" (copia {_vt('tp_pick', s)})"
         lines = [title,
                  ("🧪 Modalità prova (non apre ordini)" if s["dry_run"] else "💼 Modalità reale")
                  + (" · ⏸ in pausa" if s["paused"] else ""),

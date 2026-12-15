@@ -67,6 +67,8 @@ def values_for(key, kind, opts):
         return [v for v, _l in opts]
     if key == "max_tps":
         return [0, 1, 2, 3, 10]
+    if key == "tp_pick":
+        return [[], [1], [2], [1, 2, 3], [2, 3], [3, 5], [1, 2, 3, 4, 5], [7]]
     if kind in ("int", "float"):
         lo, hi = opts[0], opts[1]
         d = DEFAULTS[key]
@@ -106,13 +108,14 @@ def plan_invariants(o_list, s, r):
     n_tps = max(1, len(r["tps"]))
     if len(o_list) > n_tps:
         PROBLEMS.append(("più ordini dei TP", s.get("multi_tp_mode"), len(o_list), n_tps))
-    if s.get("max_tps") and len(o_list) > s["max_tps"]:
-        PROBLEMS.append(("più ordini dei primi TP", s["max_tps"], len(o_list)))
-    if s.get("max_tps") and r["tps"]:
-        allowed = set(r["tps"][:s["max_tps"]])
+    if r["tps"] and not s["reverse"]:
+        from app.settings import picked_tps
+        allowed = {r["tps"][i - 1] for i in picked_tps(s, len(r["tps"]))}
+        if len(o_list) > len(allowed):
+            PROBLEMS.append(("più ordini dei TP scelti", s.get("tp_pick"), s.get("max_tps"), len(o_list)))
         for o in o_list:
-            if o.get("tp") and not s["reverse"] and o["tp"] not in allowed:
-                PROBLEMS.append(("TP oltre i primi", s["max_tps"], o["tp"], r["tps"]))
+            if o.get("tp") and o["tp"] not in allowed:
+                PROBLEMS.append(("TP non scelto", s.get("tp_pick"), s.get("max_tps"), o["tp"], r["tps"]))
     for o in o_list:
         if s["lot_mode"] == "fixed" and o["volume"] > s["max_lot_per_trade"] + 1e-9:
             PROBLEMS.append(("lotto oltre il massimo", o["volume"], s["max_lot_per_trade"]))
@@ -243,12 +246,14 @@ def main():
     f.write_text(json.dumps(old))
     st = SettingsStore(f).get()
     saved = json.loads(f.read_text())
-    check(st["max_tps"] == 0 and all(st[k] == v and saved[k] == v for k, v in old.items()),
+    check(st["max_tps"] == 0 and st["tp_pick"] == [] and all(st[k] == v and saved[k] == v for k, v in old.items()),
           "3.62: «Usa solo i primi TP» spento (tutti i TP) e le impostazioni di prima restano identiche",
           {k: st[k] for k in list(old) + ["max_tps"]})
     check(for_channel(dict(DEFAULTS, channel_overrides={"-5": {"max_tps": 3}}), -5)["max_tps"] == 3
           and for_channel(dict(DEFAULTS, channel_overrides={"-5": {"max_tps": 3}}), -6)["max_tps"] == 0,
           "«Usa solo i primi TP» si può scegliere anche per un solo canale")
+    check(for_channel(dict(DEFAULTS, channel_overrides={"-5": {"tp_pick": [2]}}), -5)["tp_pick"] == [2],
+          "«TP da copiare» si può scegliere anche per un solo canale")
     # file delle impostazioni rovinato: si riprende l'ultima copia buona (canali e accesso non si perdono)
     import json
     d = Path(tempfile.mkdtemp())
