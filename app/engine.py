@@ -683,13 +683,11 @@ class Engine:
                     out += await self.process(dict(r, new_sl=lv, sl_tp_n=None), s, cid, channel, msg_id, reply_id,
                                               text, edited)
                 return out or ["«SL al TP» ignorato: nessun segnale con quel TP"]
-            items = targets
-            if kind == "move_tp" and r.get("tp_n"):
-                # «TP2 a …»: la seconda posizione del segnale (una per ogni TP, in ordine di apertura)
-                ordered = sorted(targets, key=lambda x: x[1]["ticket"])
-                if len(ordered) >= r["tp_n"]:
-                    items = [ordered[r["tp_n"] - 1]]
-            out, tickets = [], []
+            items, out = targets, []
+            if kind == "move_tp":
+                # una posizione per ogni TP: ogni posizione tiene il SUO TP (mai tutti uguali al primo)
+                items, out = self._tp_targets(targets, r.get("tp_n"), level)
+            tickets = []
             for _k, it in items:
                 why = level_problem(kind, it, level)
                 if why:
@@ -697,8 +695,10 @@ class Engine:
                 else:
                     tickets.append(it["ticket"])
             if tickets:
+                if kind == "move_tp":
+                    self._remember_tp(tickets, level)
                 out += await self.modify(tickets, **({"sl": level} if kind == "move_sl" else {"tp": level}))
-            return out
+            return out or [f"nuovo {what} {level:g}: nessuna posizione da cambiare"]
         if kind == "add_entry":
             return await self._add_entry(r, s, targets)
         if kind == "close":
@@ -851,6 +851,84 @@ class Engine:
             last = max(x[2] for x in keyed)
             keyed = [x for x in keyed if x[2] == last]
         return [(a, b) for a, b, _, _ in keyed]
+
+    def _tp_slot(self, it, sig) -> int | None:
+        """Quale TP del segnale (1 = TP1, 2 = TP2…) ha questa posizione o ordine; None se non si sa."""
+        if not sig:
+            return None
+        tps = [float(x) for x in (sig.get("tps") or []) if isinstance(x, (int, float)) and x]
+        tp = float(it.get("tp") or 0)
+        if tp and tps:
+            pt = self._point(it["symbol"])
+            buy = it.get("side") == "buy" or "BUY" in str(it.get("type", "")).upper()
+            adj = float(self.pos_settings(it).get("tp_adjust_points") or 0) * pt
+            tol = pt * 0.6 if pt else abs(tp) * 1e-7
+            for i, x in enumerate(tps, 1):
+                if abs(tp - (x - adj if buy else x + adj)) <= tol:
+                    return i
+        # TP non riconoscibile: l'ordine di apertura (le posizioni di un segnale si aprono TP1, TP2, TP3…)
+        own = [t for t in (sig.get("tickets") or []) if t not in (sig.get("add_tickets") or [])]
+        if it["ticket"] in own and len(own) > 1:
+            return own.index(it["ticket"]) + 1
+        return None
+
+    def _tp_targets(self, targets, tp_n, level):
+        """A quali posizioni va un «nuovo TP» del canale. Con «una posizione per ogni TP» ognuna ha il suo TP:
+        - «TP2 a …»: solo la posizione del TP2 (nessuna se non c'è più: per esempio è già chiusa al TP);
+        - un TP senza numero («TP 2005», «nuovo TP 2010», livelli rimandati dal canale): se le posizioni del segnale
+          hanno TP diversi NON li rende tutti uguali. Se è uno dei TP che ci sono già (il canale li ripete) non cambia
+          niente; se è un TP nuovo cambia solo l'ultimo TP. Con una sola posizione (o TP tutti uguali) come sempre.
+        Ritorna (posizioni, note per il registro)."""
+        if level is None:
+            return targets, []
+        groups: dict = {}
+        for k_, it in targets:
+            groups.setdefault(self.db.key_for(it["ticket"], it.get("comment", "")), []).append((k_, it))
+        items, notes = [], []
+        for key, grp in groups.items():
+            sig = self.db.get(key) if key is not None else None
+            if tp_n:
+                slots = {it["ticket"]: self._tp_slot(it, sig) for _k, it in grp}
+                hit = [x for x in grp if slots[x[1]["ticket"]] == tp_n]
+                if not hit and len(grp) == 1 and slots[grp[0][1]["ticket"]] is None:
+                    hit = grp                       # una sola posizione di cui non si sa il TP: come prima
+                if not hit:
+                    notes.append(f"nuovo TP{tp_n} {level:g}: nessuna posizione aperta ha il TP{tp_n}, non cambio "
+                                 "gli altri TP")
+                items += hit
+                continue
+            tps_now = {round(float(it.get("tp") or 0), 6) for _k, it in grp if it.get("tp")}
+            if len(grp) <= 1 or len(tps_now) <= 1:
+                items += grp
+                continue
+            pt = self._point(grp[0][1]["symbol"])
+            tol = pt / 2 if pt else abs(level) * 1e-7
+            known = list(tps_now) + [float(x) for x in ((sig or {}).get("tps") or []) if isinstance(x, (int, float))]
+            if any(abs(level - x) <= tol for x in known):
+                notes.append(f"TP {level:g}: è già uno dei TP del segnale, lascio a ogni posizione il suo TP")
+                continue
+            buy = grp[0][1].get("side") == "buy" or "BUY" in str(grp[0][1].get("type", "")).upper()
+            last = (max if buy else min)([x for x in grp if x[1].get("tp")], key=lambda x: float(x[1]["tp"]))
+            notes.append(f"nuovo TP {level:g} senza numero: lo metto solo sull'ultimo TP (#{last[1]['ticket']}), "
+                         "le altre posizioni tengono il loro TP")
+            items.append(last)
+        return items, notes
+
+    def _remember_tp(self, tickets, level):
+        """Il segnale ricorda il TP spostato, così un «TP2 a …» dopo trova ancora la posizione giusta."""
+        changed = False
+        for t in tickets:
+            kind, it = self._find(int(t))
+            key = self.db.key_for(t, (it or {}).get("comment", "")) if it else None
+            sig = self.db.get(key) if key is not None else None
+            n = self._tp_slot(it, sig) if sig else None
+            tps = list(sig.get("tps") or []) if sig else []
+            if n and n <= len(tps):
+                tps[n - 1] = level
+                sig["tps"] = tps
+                changed = True
+        if changed:
+            self.db.save()
 
     async def _update_from_edit(self, r, sig) -> list[str]:
         tickets = [t for t in sig["tickets"] if self._find(t)[1]]

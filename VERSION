@@ -1,4 +1,17 @@
-3.62
+3.63
+Corretto: le posizioni di un segnale con più TP finivano tutte al primo TP.
+- Cosa succedeva: dopo il segnale (per esempio 5 TP, copiati i primi 3) molti canali scrivono messaggi corti come
+  «Tp 4310», «TP: 4310» o «TP1 4310 🎯» (un promemoria, o il TP1 preso). Il programma li leggeva come «nuovo TP per
+  tutte le posizioni» e così TP1, TP2 e TP3 diventavano tutti uguali al TP1.
+- Adesso, con una posizione per ogni TP, ognuna tiene il SUO TP:
+  • un TP che è già uno di quelli del segnale («Tp 4310» = il TP1 ripetuto): non cambia niente;
+  • «TP2 a 4320»: cambia solo la posizione del TP2 (anche se il TP1 è già chiuso);
+  • un TP nuovo senza numero («nuovo TP 4340»): cambia solo l'ultimo TP, le altre restano.
+  Con una sola posizione per segnale tutto come prima.
+- Il Radar fa lo stesso, quindi i suoi conti seguono la copia vera.
+- Nessun dato e nessuna impostazione cancellati o modificati.
+
+Nella 3.62 (usa solo i primi TP):
 Nuova impostazione: usa solo i primi TP del segnale.
 - Impostazioni → Trading → Segnali → «Usa solo i primi TP» (o nella ⚙ di un singolo canale). Per esempio 3: se il
   segnale ha TP1…TP5, copia solo TP1, TP2 e TP3; TP4 e TP5 vengono ignorati.

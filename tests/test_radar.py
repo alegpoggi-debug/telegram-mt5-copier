@@ -526,6 +526,15 @@ def main():
     sig, *_ = run([(T0, five, None)], S(max_tps=2, multi_tp_mode="last"), b)
     check(sig[0].n_pos == 1 and abs(sig[0].points - 1000) < 1, "Radar: primi 2 TP + «solo l'ultimo» = TP2 (2010)",
           (sig[0].n_pos, sig[0].points))
+    # «Tp 2005» del canale dopo il segnale: le 3 posizioni NON finiscono tutte al TP1 (come la copia vera)
+    three = "BUY GOLD 2000 SL 1990 TP 2005 TP 2010 TP 2015"
+    sig, *_ = run([(T0, three, None), (T0 + 60, "Tp 2005", 1)], S(), b)
+    check(sig[0].n_pos == 3 and abs(sig[0].points - 3000) < 1, "Radar: «Tp 2005» ripetuto non mette tutti i TP al primo",
+          (sig[0].n_pos, sig[0].points))
+    sig, *_ = run([(T0, three, None), (T0 + 60, "nuovo TP 2025", 1)], S(), b)
+    check(abs(sig[0].points - (500 + 1000 + 2500)) < 1, "Radar: TP nuovo senza numero solo sull'ultimo", sig[0].points)
+    sig, *_ = run([(T0, three, None), (T0 + 60, "TP2 a 2012", 1)], S(), b)
+    check(abs(sig[0].points - (500 + 1200 + 1500)) < 1, "Radar: «TP2 a 2012» solo sul TP2", sig[0].points)
     base_sig = radar.settings_sig(S())
     check("max_tps" not in base_sig and radar.settings_sig(S(max_tps=0)) == base_sig
           and radar.settings_sig(S(max_tps=3)) != base_sig,

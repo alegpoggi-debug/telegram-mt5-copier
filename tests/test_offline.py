@@ -484,6 +484,35 @@ async def main():
     await send(3206, "XAUUSD BUY 2000\nSL 1990\nTP 2010")
     check([p["tp"] for p in eng.my_positions()] == [2010], "segnale con un solo TP: come sempre")
 
+    # ---------------------------------------------------------- 5c. «TP 2005» del canale: MAI tutte le posizioni al TP1
+    def tps_now():
+        return sorted(p["tp"] for p in eng.my_positions())
+    await reset(max_open_trades=10, max_trades_per_symbol=10)
+    await send(3301, "XAUUSD BUY 2000\nSL 1990\nTP1 2005\nTP2 2010\nTP3 2015")
+    check(tps_now() == [2005, 2010, 2015], "una posizione per ogni TP", tps_now())
+    await send(3302, "TP 2005")
+    check(tps_now() == [2005, 2010, 2015], "«TP 2005» (il TP1 ripetuto): ogni posizione tiene il suo TP", tps_now())
+    await send(3303, "Tp 2005 🎯", reply=3301)
+    check(tps_now() == [2005, 2010, 2015], "«Tp 2005 🎯» in risposta al segnale: niente TP tutti uguali", tps_now())
+    await send(3304, "SL 1992 TP 2005")
+    check(tps_now() == [2005, 2010, 2015] and all(p["sl"] == 1992 for p in eng.my_positions()),
+          "livelli rimandati dal canale: SL nuovo, TP diversi come prima", eng.my_positions())
+    await send(3305, "nuovo TP 2025")
+    check(tps_now() == [2005, 2010, 2025], "TP nuovo senza numero: cambia solo l'ultimo TP", tps_now())
+    await send(3306, "TP2 a 2012")
+    check(tps_now() == [2005, 2012, 2025], "«TP2 a 2012»: solo la posizione del TP2", tps_now())
+    tp1 = min(eng.my_positions(), key=lambda p: p["tp"])["ticket"]
+    ea.positions.pop(tp1)                                # il TP1 è stato preso
+    await refresh()
+    await send(3307, "TP2 a 2013")
+    check(tps_now() == [2013, 2025], "dopo il TP1 chiuso «TP2 a …» trova ancora la posizione giusta", tps_now())
+    await send(3308, "TP1 a 2006")
+    check(tps_now() == [2013, 2025], "TP1 già chiuso: «TP1 a …» non tocca gli altri", tps_now())
+    await reset(multi_tp_mode="first")
+    await send(3309, "XAUUSD BUY 2000\nSL 1990\nTP1 2005\nTP2 2010")
+    await send(3310, "nuovo TP 2008")
+    check(tps_now() == [2008], "una sola posizione: il nuovo TP del canale si applica come sempre", tps_now())
+
     # ---------------------------------------------------------- 6. segnale senza SL
     await reset(no_sl_mode="ignore")
     await send(40, "BUY GOLD 2000 TP 2010")
@@ -664,12 +693,14 @@ async def main():
     pos = sorted(eng.my_positions(), key=lambda x: x["ticket"])
     check([x["tp"] for x in pos] == [2010, 2030], "«TP2 a 2030»: solo la seconda posizione", pos)
     await send(965, "Sposta il TP a 2025")
-    check(all(x["tp"] == 2025 for x in eng.my_positions()), "«sposta il TP a 2025»: tutte le posizioni")
+    pos = sorted(eng.my_positions(), key=lambda x: x["ticket"])
+    check([x["tp"] for x in pos] == [2010, 2025],
+          "«sposta il TP a 2025» senza numero: solo l'ultimo TP, il primo tiene il suo", pos)
     await send(966, "Move TP to 1995")
-    check(all(x["tp"] == 2025 for x in eng.my_positions()), "TP sotto il prezzo su un BUY: ignorato")
+    check(sorted(x["tp"] for x in eng.my_positions()) == [2010, 2025], "TP sotto il prezzo su un BUY: ignorato")
     eng.settings.update({"follow_move_tp": False})
     await send(967, "Sposta il TP a 2040")
-    check(all(x["tp"] == 2025 for x in eng.my_positions()), "«nuovo TP» disattivato")
+    check(sorted(x["tp"] for x in eng.my_positions()) == [2010, 2025], "«nuovo TP» disattivato")
     await send(968, "Ho spostato lo SL a 1996 e ho chiuso in profitto 🔥")
     check(all(p["sl"] == 1994 for p in eng.my_positions()) and any("non è un'istruzione" in t for _l, t in ui.logs[-6:]),
           "racconto di qualcuno: nessuna modifica")

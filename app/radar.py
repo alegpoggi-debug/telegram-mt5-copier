@@ -392,6 +392,27 @@ def channel_be_level(side: str, fill: float, written: float | None, sl: float | 
     return written, ""
 
 
+def tp_targets(subs, tp_n, level, buy, signal_tps, pt):
+    """Le posizioni (ancora aperte) a cui va un «nuovo TP» del canale, come Engine._tp_targets:
+    - «TP2 a …»: solo la posizione del TP2 (nessuna se non c'è);
+    - un TP senza numero: se le posizioni hanno TP diversi non li rende tutti uguali: se è uno dei TP che ci sono già
+      (il canale li ripete) non cambia niente, altrimenti cambia solo l'ultimo TP."""
+    live = [x for x in subs if x["open"] > 0]
+    if tp_n:
+        hit = [x for x in live if x.get("slot") == tp_n]
+        if not hit and len(live) == 1 and live[0].get("slot") is None:
+            return live
+        return hit
+    tps_now = {round(x["tp"], 6) for x in live if x["tp"] is not None}
+    if len(live) <= 1 or len(tps_now) <= 1:
+        return live
+    tol = (pt or 0.0) / 2 + abs(level) * 1e-9
+    if any(abs(level - t) <= tol for t in list(tps_now) + [float(v) for v in (signal_tps or []) if v]):
+        return []
+    with_tp = [x for x in live if x["tp"] is not None]
+    return [(max if buy else min)(with_tp, key=lambda x: x["tp"])] if with_tp else []
+
+
 def simulate_signal(sig: RSignal, bars: list, events: list, s: dict, spread: float = 0.0, point: float | None = None,
                     spec: dict | None = None, max_positions: int | None = None, times: list | None = None):
     """Simula un segnale sulle candele M1 (prezzi bid, come in MetaTrader).
@@ -533,27 +554,30 @@ def simulate_signal(sig: RSignal, bars: list, events: list, s: dict, spread: flo
     tps = [] if s["reverse"] else list(sig.tps)
     if not tps and sig.tp_pips and not s["reverse"]:
         tps = [entry_p + side * p_ * 10 * pt for p_ in sig.tp_pips]
+    slots = list(range(1, len(tps) + 1))       # quale TP del segnale è ogni posizione (TP1, TP2…)
     mode = s["multi_tp_mode"]
     max_tps = int(s.get("max_tps") or 0)
     if tps and max_tps > 0:
-        tps = tps[:max_tps]                     # come la copia: «solo i primi 3 TP»
+        tps, slots = tps[:max_tps], slots[:max_tps]     # come la copia: «solo i primi 3 TP»
     if tps:
         if mode == "first":
-            tps = tps[:1]
+            tps, slots = tps[:1], slots[:1]
         elif mode == "last":
-            tps = tps[-1:]
+            tps, slots = tps[-1:], slots[-1:]
         elif mode == "index":
-            tps = [tps[min(max(1, s["tp_index"]) - 1, len(tps) - 1)]]
+            i_ = min(max(1, s["tp_index"]) - 1, len(tps) - 1)
+            tps, slots = [tps[i_]], [slots[i_]]
     if not tps:
         tps = [entry_p + side * s["default_tp_points"] * pt] if (s["no_tp_mode"] == "default" or s["reverse"]) else [None]
+        slots = [None]
     if max_positions is not None:
-        tps = tps[:max(1, max_positions)]        # come la copia: oltre il limite si tagliano i TP in eccesso
+        tps, slots = tps[:max(1, max_positions)], slots[:max(1, max_positions)]   # come la copia: TP in eccesso tagliati
     if sl is not None and s["sl_adjust_points"]:
         sl -= side * s["sl_adjust_points"] * pt
     tps = [tp - side * s["tp_adjust_points"] * pt if (tp is not None and s["tp_adjust_points"]) else tp for tp in tps]
     weights = _weights(len(tps), s)
     # come la copia vera: un TP con 0% nella ripartizione (es. «100») non apre nessuna posizione
-    pairs = [(tp, w) for tp, w in zip(tps, weights) if w > 0]
+    pairs = [(tp, w, n_) for tp, w, n_ in zip(tps, weights, slots) if w > 0]
     # come MetaTrader («Invalid stops»): con lo SL o il TP già superati al momento dell'entrata la posizione viene
     # rifiutata. Prima il Radar la apriva e la chiudeva subito «al TP» (e metteva le altre a pareggio): i canali che
     # mandano i segnali in ritardo sembravano senza perdite
@@ -564,13 +588,13 @@ def simulate_signal(sig: RSignal, bars: list, events: list, s: dict, spread: flo
         sig.status = "ignorato: prezzo già oltre lo Stop Loss"
         sig.entry_t = sig.entry_p = None
         return
-    pairs = [(tp, w) for tp, w in pairs if tp is None or (tp > bid_e if buy else tp < ask_e)]
+    pairs = [(tp, w, n_) for tp, w, n_ in pairs if tp is None or (tp > bid_e if buy else tp < ask_e)]
     if not pairs:
         sig.status = "ignorato: prezzo già oltre il TP (MetaTrader rifiuta l'ordine)"
         sig.entry_t = sig.entry_p = None
         return
     tps, weights = [p[0] for p in pairs], [p[1] for p in pairs]
-    subs = [{"tp": tp, "sl": sl, "w": w, "open": w, "pnl": 0.0, "exit": None} for tp, w in zip(tps, weights)]
+    subs = [{"tp": tp, "sl": sl, "w": w, "open": w, "pnl": 0.0, "exit": None, "slot": n_} for tp, w, n_ in pairs]
     sig.lots = sum(weights)
     sig.n_pos = len(subs)
     sig.tp_first = next((tp for tp in tps if tp is not None), None)
@@ -721,9 +745,8 @@ def simulate_signal(sig: RSignal, bars: list, events: list, s: dict, spread: flo
                 for sub in subs:
                     sub["sl"] = prm
             elif et < entry_t and kind == "move_tp" and sig.otype != "market" and level_ok(kind, buy, sig.entry, prm[0]):
-                for n_, sub in enumerate(subs, 1):
-                    if not prm[1] or len(subs) < prm[1] or n_ == prm[1]:
-                        sub["tp"] = prm[0]
+                for sub in tp_targets(subs, prm[1], prm[0], buy, sig.tps, pt):
+                    sub["tp"] = prm[0]
         ev = [e for e in ev if e[0] >= entry_t]
     k = 0
     be_auto_done = False
@@ -799,9 +822,8 @@ def simulate_signal(sig: RSignal, bars: list, events: list, s: dict, spread: flo
             elif kind == "move_tp":
                 level, tp_n = prm
                 if level_ok(kind, buy, pb if buy else pb + sp(pj), level):
-                    for n_, sub in enumerate(subs, 1):
-                        if sub["open"] > 0 and (not tp_n or len(subs) < tp_n or n_ == tp_n):
-                            sub["tp"] = level
+                    for sub in tp_targets(subs, tp_n, level, buy, sig.tps, pt):
+                        sub["tp"] = level
             elif kind == "close":
                 for sub in subs:
                     if sub["open"] > 0:

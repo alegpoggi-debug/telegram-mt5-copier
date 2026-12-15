@@ -486,8 +486,10 @@ def _beh_move_sl(s):
 
 def _beh_move_tp(s):
     return ("🎯 <b>Se il canale scrive «nuovo TP a …»</b>\n"
-            f"Sposto il TP {_yn(s.get('follow_move_tp', True))} (se dice «TP2 a …», solo quello del secondo TP), "
-            "se è dalla parte giusta del prezzo.")
+            f"Sposto il TP {_yn(s.get('follow_move_tp', True))}, se è dalla parte giusta del prezzo. Con una posizione "
+            "per ogni TP ognuna tiene il suo: «TP2 a …» cambia solo quella del TP2; un TP senza numero («Tp 4310», "
+            "«nuovo TP 4330») non li rende mai tutti uguali: se è uno dei TP che ci sono già non cambio niente, se è "
+            "nuovo cambio solo l'ultimo TP.")
 
 
 def _beh_tp_hit(s):
