@@ -689,7 +689,7 @@ class Engine:
             if not s["follow_breakeven"]:
                 return ["'SL a pareggio' del canale disattivato nelle impostazioni"]
             off = int(round(r["be_offset_pips"] * 10)) if r.get("be_offset_pips") else None   # «SL a +20 pips»
-            return await self.breakeven([p[1]["ticket"] for p in pos], offset_points=off, channel=True)
+            return await self.breakeven([p[1]["ticket"] for p in pos], offset_points=off, channel=True, smart=True)
         if kind in ("move_sl", "move_tp"):
             what = "SL" if kind == "move_sl" else "TP"
             if not s["follow_move_sl" if kind == "move_sl" else "follow_move_tp"]:
@@ -741,11 +741,13 @@ class Engine:
             if r.get("worst"):
                 out = await self._close_worst(pos, r, s)
             else:
-                out = await self.close([p[1]["ticket"] for p in pos], r.get("percent") or s["partial_percent"])
+                pos_ok, out = self._in_profit(pos, r)
+                if pos_ok:
+                    out += await self.close([p[1]["ticket"] for p in pos_ok], r.get("percent") or s["partial_percent"])
             if r.get("also_breakeven") and s["follow_breakeven"]:
                 await asyncio.sleep(1.2)
                 self.state = self.bridge.read_state() if self.bridge else self.state
-                out += await self.breakeven([p[1]["ticket"] for p in pos], channel=True)
+                out += await self.breakeven([p[1]["ticket"] for p in pos], channel=True, smart=True)
             elif r.get("also_new_sl") is not None and s["follow_move_sl"]:
                 # «Close half and move SL to 2350»: anche il nuovo SL sulla parte che resta
                 await asyncio.sleep(1.2)
@@ -881,6 +883,24 @@ class Engine:
             out += await self.modify([t], sl=new_sl, tp=tp)
         return out
 
+    def _in_profit(self, pos, r) -> tuple[list, list[str]]:
+        """«Take some profits», «milk profits»: si prende profitto solo dalle posizioni in guadagno. Chiudere una parte
+        di una posizione in perdita non è «prendere profitto» (il programma magari è entrato peggio del canale):
+        quelle restano come sono, con il loro SL. Gli altri parziali («close half») valgono per tutte."""
+        if not r.get("profits"):
+            return pos, []
+        ok, notes = [], []
+        for k_, p in pos:
+            sgn = 1 if p["side"] == "buy" else -1
+            if (p["price_current"] - p["price_open"]) * sgn > 0:
+                ok.append((k_, p))
+            else:
+                notes.append(f"#{p['ticket']}: in perdita (entrata {p['price_open']:g}, prezzo {p['price_current']:g}): "
+                             "«prendere profitto» qui non ha senso, la lascio com'è")
+        if not ok and not notes:
+            notes.append("nessuna posizione")
+        return ok, notes
+
     async def _close_worst(self, pos, r, s) -> list[str]:
         """«Close worst entries»: si chiudono per intero le posizioni peggiori (BUY: entrate più alte; SELL: più
         basse; a parità quelle col TP più vicino), circa la metà (o quante ne dice il messaggio). Con una sola
@@ -954,7 +974,7 @@ class Engine:
             return ["nessuna posizione aperta a cui applicare il messaggio"]
         out = []
         act = {k: v for k, v in r.items() if k in ("kind", "percent", "worst", "worst_n", "also_breakeven",
-                                                    "be_offset_pips")}
+                                                    "be_offset_pips", "profits")}
         for key, its in keys.items():
             sig = self.db.get(key) or {}
             tps = [float(x) for x in (sig.get("tps") or []) if isinstance(x, (int, float)) and x]
@@ -997,7 +1017,10 @@ class Engine:
             elif act.get("worst"):
                 out += await self._close_worst(pos, act, s)
             else:
-                out += await self.close([p[1]["ticket"] for p in pos], act.get("percent") or s["partial_percent"])
+                pos_ok, notes = self._in_profit(pos, act)
+                out += notes
+                if pos_ok:
+                    out += await self.close([p[1]["ticket"] for p in pos_ok], act.get("percent") or s["partial_percent"])
             if not act.get("also_breakeven"):
                 return out
         if s["follow_breakeven"]:
@@ -1005,7 +1028,7 @@ class Engine:
                 await asyncio.sleep(1.2)
                 self.state = self.bridge.read_state() if self.bridge else self.state
             left = [p["ticket"] for p in self.my_positions() if self.db.key_for(p["ticket"], p["comment"]) == key]
-            out += await self.breakeven(left, channel=True)
+            out += await self.breakeven(left, channel=True, smart=True)
         else:
             out.append("'SL a pareggio' del canale disattivato nelle impostazioni")
         return out
@@ -1673,7 +1696,7 @@ class Engine:
                                         f"modifica {it['symbol']} #{t} SL {sl if sl is not None else '='} TP {tp if tp is not None else '='}"))
         return out
 
-    async def breakeven(self, tickets, offset_points=None, channel: bool = False) -> list[str]:
+    async def breakeven(self, tickets, offset_points=None, channel: bool = False, smart: bool = False) -> list[str]:
         """SL a pareggio. channel=True (pareggi del canale e automatici: «SL a pareggio», «TP raggiunto», «chiudete
         metà e pareggio», dopo il TP1, dopo X punti): lo SL va ESATTAMENTE all'entrata scritta dal canale (vedi
         radar.channel_be_level), anche se il programma è entrato più su o più giù, così non si chiude «a pareggio»
@@ -1701,10 +1724,45 @@ class Engine:
             if p["sl"] and not back and ((sgn > 0 and p["sl"] >= be) or (sgn < 0 and p["sl"] <= be)):
                 out.append(f"#{t} già a pareggio o meglio (SL {p['sl']:g})")
                 continue
+            if smart:
+                why = self._be_senseless(p, be)
+                if why:
+                    out.append(f"#{t}: pareggio del canale NON messo: {why}")
+                    continue
             if note:
                 out.append(note)
             out += await self.modify([t], sl=round(be, 8))
         return out or ["nessuna posizione da portare a pareggio"]
+
+    def _be_senseless(self, p, be) -> str | None:
+        """Il «metti a pareggio» del canale ha senso adesso per questa posizione? Il prezzo deve essere già andato in
+        guadagno oltre il pareggio di almeno il 10% del rischio del segnale (distanza tra entrata e SL; senza SL: il
+        10% della strada verso il TP1) e di almeno 2 volte lo spread. Se è appena sopra, lo SL a pareggio verrebbe preso
+        subito dal normale movimento del prezzo e la posizione si chiuderebbe a zero invece di arrivare al TP.
+        Ritorna il motivo per NON farlo, o None."""
+        sgn = 1 if p["side"] == "buy" else -1
+        gain = (p["price_current"] - be) * sgn
+        k = self.db.key_for(p["ticket"], p.get("comment", ""))
+        sig = self.db.get(k) if k is not None else None
+        try:
+            entry = float((sig or {}).get("entry") or p["price_open"])
+            sl = float((sig or {}).get("sl") or p.get("sl") or 0)
+        except (TypeError, ValueError):
+            entry, sl = p["price_open"], 0.0
+        risk = (entry - sl) * sgn if sl else 0.0
+        if risk > 0:
+            need = 0.1 * risk
+        else:
+            tps = [float(x) for x in ((sig or {}).get("tps") or []) if isinstance(x, (int, float)) and x]
+            tp1 = next((x for x in tps if (x - be) * sgn > 0), None) or (float(p["tp"]) if p.get("tp") else None)
+            need = 0.1 * abs(tp1 - be) if tp1 and (tp1 - be) * sgn > 0 else 0.0
+        info = ((self.state or {}).get("symbols") or {}).get(p["symbol"]) or {}
+        spread = (info.get("ask") or 0) - (info.get("bid") or 0)
+        need = max(need, 2 * spread if spread > 0 else 0.0)
+        if gain < need:
+            return (f"il prezzo {p['price_current']:g} è solo {max(gain, 0):.5g} oltre il pareggio {be:g} (serve almeno "
+                    f"{need:.5g}): lo SL lì verrebbe preso subito dal normale movimento. Lo tengo dov'è")
+        return None
 
     def _be_level(self, p, ps, pips_pts=None) -> tuple[float | None, str]:
         """(livello del pareggio, nota per il registro). Di base esattamente l'entrata scritta dal canale (+ i pips di

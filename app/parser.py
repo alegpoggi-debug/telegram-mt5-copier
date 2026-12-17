@@ -560,6 +560,8 @@ def _parse(text: str, s: dict, broker_symbols: list[str] | None = None) -> dict:
         res["kind"] = "signal"
         res["side"] = side
         res["info"] = "; ".join(x for x in (res.get("info"), "segnale senza SL e senza TP") if x)
+    if res["kind"] == "partial" and not res.get("worst") and re.search(r"PROFI|\bMILK", t):
+        res["profits"] = True                    # «take some profits»: solo dalle posizioni in guadagno
     if res["kind"] == "close" and not res.get("at_tp") and _IF_COND.search(t):
         res["guarded"] = res["kind"]             # «Will close it if it passes 99», «If I close all now…»: condizione
         res["kind"] = "ignore"

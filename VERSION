@@ -1,5 +1,16 @@
-3.65
-Lettore molto più preciso per i canali dell'oro come GTMoFx (provato su tutti i 19.849 messaggi di un anno).
+3.66
+Le istruzioni del canale si seguono solo quando hanno senso in quel momento, non parola per parola.
+- «SL a pareggio» del canale: lo mette solo se il prezzo è già andato in guadagno oltre il pareggio (almeno il 10%
+  del rischio del segnale, cioè della distanza tra entrata e SL, e almeno 2 volte lo spread). Col prezzo appena sopra
+  l'entrata lo SL verrebbe preso subito dal normale movimento e chiuderebbe a zero una posizione che poteva arrivare
+  al TP: in quel caso non lo mette e il registro dice perché. Se lo SL è già a pareggio o meglio (per esempio dopo il
+  TP1) non lo rifà. Vale anche per «chiudete metà e pareggio» e per «al TP2 metti pareggio».
+- «Take some profits», «milk profits»: chiude una parte solo delle posizioni in guadagno. Quelle in perdita (il
+  programma magari è entrato peggio del canale) restano con il loro SL. «Close half» e simili valgono per tutte.
+- Per seguire i pareggi del canale deve essere acceso «Esegui 'SL a pareggio' del canale» (Impostazioni).
+- «BUY NOW senza livelli: entra subito» resta acceso di base. Nessun dato e nessuna impostazione cancellati.
+
+Nella 3.65 (lettore per i canali dell'oro come GTMoFx, provato su 19.849 messaggi di un anno):
 - «Gold buy now» senza livelli: il programma entra SUBITO a mercato con uno SL provvisorio (la distanza tipica tra
   entrata e SL degli ultimi segnali del canale) e senza TP; quando un minuto dopo arriva il segnale completo mette il
   SUO SL e i SUOI TP sulle stesse posizioni (nessuna posizione doppia). Se il prezzo è già oltre lo SL del canale la

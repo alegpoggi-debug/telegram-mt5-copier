@@ -333,6 +333,45 @@ async def engine_tests():
     await send("If it hits 1990 I'll cut loss and close ok")
     check(all(x["sl"] == 1996 for x in pos()), "SL già più stretto: non lo allarga", pos())
 
+    # ------------------------------------------------- E. solo quando ha senso
+    # «Set breakeven» col prezzo appena sopra l'entrata: lo SL verrebbe preso subito dal normale movimento → no
+    await reset(tp_pick=[1, 2])
+    await at(2000.0)
+    await send(FULL)                                     # entrata 2000, SL 1994: rischio 6 $, serve almeno 0,6 $
+    await at(2000.3)
+    await send("Set breakeven")
+    check(all(x["sl"] == 1994 for x in pos()), "pareggio col prezzo a +0,3 $: non messo", pos())
+    check(any("pareggio del canale NON messo" in t for _l, t in ui.logs[-4:]), "il registro dice perché")
+    # prima del TP1 ma con il prezzo andato in guadagno: sì
+    await at(2002.0)
+    await send("Set breakeven")
+    check(all(abs(x["sl"] - 2000) < 1e-6 for x in pos()), "pareggio prima del TP1, prezzo a +2 $: messo", pos())
+    # già a pareggio (per esempio dopo il TP1): non lo rifà
+    n0 = len(ea.received)
+    await send("Set breakeven now")
+    check(not [c for c in ea.received[n0:] if c["action"] == "MODIFY"], "già a pareggio: nessuna modifica")
+
+    # «Take some profits» solo dalle posizioni in guadagno
+    await reset(tp_pick=[1, 2])
+    await at(2000.0)
+    await send(FULL)
+    p = pos()
+    ea.positions[p[0]["ticket"]]["price"] = 2003.0          # questa entrata è peggiore del prezzo attuale
+    await refresh()
+    await at(2001.0)
+    v = {x["ticket"]: x["volume"] for x in pos()}
+    await send("Take some profitssss")
+    after = {x["ticket"]: x["volume"] for x in pos()}
+    check(after[p[0]["ticket"]] == v[p[0]["ticket"]] and after[p[1]["ticket"]] < v[p[1]["ticket"]],
+          "«take some profits»: chiude una parte solo di quella in guadagno", after)
+    # «close half» (non parla di profitti): vale per tutte
+    await send("Close half")
+    after2 = {x["ticket"]: x["volume"] for x in pos()}
+    check(after2[p[0]["ticket"]] < after[p[0]["ticket"]], "«close half»: anche quella in perdita", after2)
+
+    # di base «entra subito» è acceso
+    check(DEFAULTS["instant_entry"] is True, "«BUY NOW senza livelli: entra subito» acceso di base")
+
     task.cancel()
 
 
