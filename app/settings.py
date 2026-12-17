@@ -98,6 +98,7 @@ DEFAULTS = {
     "max_spread_points": 0,
     "pending_expiry_min": 0,
     "no_sl_mode": "ignore",
+    "instant_entry": True,           # «GOLD BUY NOW» senza livelli: entra subito con SL provvisorio, poi SL e TP del canale
     "default_sl_points": 300,
     "no_tp_mode": "open",
     "default_tp_points": 300,
@@ -181,6 +182,12 @@ SCHEMA = {
         ("pending_expiry_min", "Scadenza ordini pendenti (minuti, 0 = mai)", "int", (0, 100000), None),
         ("no_sl_mode", "Segnali senza Stop Loss", "choice", [("ignore", "Ignora il segnale"), ("default", "Usa lo SL predefinito"), ("none", "Apri senza SL (rischioso)")], None),
         ("default_sl_points", "SL predefinito (punti)", "int", (1, 1000000), None),
+        ("instant_entry", "«BUY NOW» senza livelli: entra subito", "bool", None,
+         "Quando il canale scrive solo «GOLD BUY NOW» e manda SL e TP un attimo dopo: il programma entra subito a "
+         "mercato con uno SL provvisorio (la distanza tipica tra entrata e SL degli ultimi segnali del canale, o lo SL "
+         "predefinito) e senza TP; quando arriva il segnale completo mette il SUO SL e i SUOI TP sulle stesse "
+         "posizioni (niente posizioni doppie). Spento: aspetta il segnale completo ed entra solo allora. Vale con "
+         "«Segnali senza Stop Loss: ignora il segnale»."),
         ("no_tp_mode", "Segnali senza Take Profit", "choice", [("open", "Apri senza TP"), ("default", "Usa il TP predefinito")], None),
         ("default_tp_points", "TP predefinito (punti)", "int", (1, 1000000), None),
         ("sl_adjust_points", "Allarga lo SL di (punti)", "int", (-100000, 100000), "Positivo = SL più lontano, negativo = più vicino."),

@@ -49,15 +49,35 @@ EXTRA = {
                          "BOOK SOME PROFIT", "BOOK SOME PROFITS", "TAKE SOME PROFIT", "TAKE SOME PROFITS",
                          "PARTIAL CLOSE", "PARTIAL PROFIT", "PARTIAL PROFITS", "PARTIALS", "CLOSE SOME",
                          "CLOSE PARTIALLY", "CHIUDETE PARZIALE", "INCASSATE METÀ", "INCASSATE META",
-                         "PRENDETE METÀ", "PRENDETE META", "CHIUDETE LA METÀ", "CHIUDETE LA META"),
+                         "PRENDETE METÀ", "PRENDETE META", "CHIUDETE LA METÀ", "CHIUDETE LA META",
+                         "MILK PROFIT", "MILK PROFITS", "MILK SOME PROFIT", "MILK SOME PROFITS", "MILK FEW PROFITS",
+                         "MILK A FEW PROFITS", "MILK MORE PROFITS", "MILK SOME MORE PROFITS", "MILKING PROFITS",
+                         "MILKING SOME PROFITS", "TAKE HALF", "TAKE HALF PROFIT", "TAKE HALF PROFITS",
+                         "TAKE PARTIALLY PROFITS", "TAKE PARTIAL PROFITS", "TAKE MORE PROFITS", "TAKE SOME MORE PROFITS",
+                         "TAKING SOME PROFITS", "TAKING PARTIAL PROFITS", "TAKING SOME MORE PROFITS",
+                         "CLOSING SOME PROFITS", "CLOSE SOME PROFITS", "CLOSE SOME MORE PROFITS", "CLOSING PARTIAL PROFITS",
+                         "CLOSE HALF PROFITS", "CLOSING HALF", "SECURE SOME MORE PROFITS"),
     "kw_close_all": ("TAKE PROFIT NOW", "TAKE PROFITS NOW", "TAKE YOUR PROFIT NOW", "CLOSE YOUR BUY", "CLOSE YOUR SELL",
                      "CLOSE BUY", "CLOSE SELL", "CLOSE THE TRADE", "CLOSE TRADE", "CHIUDETE ORA",
                      "CHIUDETE SUBITO", "EXIT", "CERRAR TODO", "CERRAR", "CIERREN", "CIERRA",
-                     "FERMEZ", "FERMER TOUT", "FECHAR TUDO", "FECHEM", "SCHLIESSEN", "اغلاق", "إغلاق"),
+                     "FERMEZ", "FERMER TOUT", "FECHAR TUDO", "FECHEM", "SCHLIESSEN", "اغلاق", "إغلاق",
+                     "CLOSE EVERYTHING", "CLOSING EVERYTHING", "CLOSED EVERYTHING", "CLOSING ALL", "CLOSED ALL",
+                     "CLOSE ALL ENTRIES", "CLOSE ALL TRADES", "CLOSE ALL POSITIONS", "CLOSE ALL THE TRADES",
+                     "CLOSE ALL THE ENTRIES", "OUT OF ALL TRADES", "OUT OF ALL ENTRIES", "OUT OF ALL POSITIONS",
+                     "OUT OF ALL THE TRADES", "OUT OF EVERYTHING", "ALL CLOSE NOW", "CLOSE THE ENTRIES",
+                     "CLOSE THE TRADES", "CLOSING THE ENTRIES", "CLOSING THE TRADE", "CLOSED THE TRADE",
+                     "OUT OF THE TRADE", "OUT OF THE TRADES"),
     "kw_breakeven": ("SET BREAKEVEN", "SET BE", "BREAK-EVEN", "B/E", "SL AT ENTRY", "SL ON ENTRY", "SL ENTRY",
-                     "MOVE STOP TO ENTRY", "MOVE STOPLOSS TO ENTRY", "MOVE STOP LOSS TO ENTRY", "RISK-FREE"),
+                     "MOVE STOP TO ENTRY", "MOVE STOPLOSS TO ENTRY", "MOVE STOP LOSS TO ENTRY", "RISK-FREE",
+                     "ZERO RISK NOW", "FULLY ZERO RISK", "RISK TO ZERO", "INTO ZERO RISK", "INTO A ZERO RISK",
+                     "TO ZERO RISK NOW"),
     "kw_move_sl": ("MOVER SL", "MOVER EL SL", "MOVER STOP", "DEPLACER SL", "DÉPLACER SL", "TRAIL SL", "TRAIL STOP", "RAISE SL", "LOWER SL", "UPDATE SL", "UPDATED SL", "MOVE STOPLOSS",
-                   "MOVE STOP LOSS", "NEW STOP LOSS", "NEW STOPLOSS"),
+                   "MOVE STOP LOSS", "NEW STOP LOSS", "NEW STOPLOSS", "ADJUST SL", "ADJUSTING SL", "ADJUSTED SL",
+                   "ADJUST THE SL", "ADJUST MY SL", "ADJUST YOUR SL", "ADJUST STOP LOSS", "ADJUST THE STOP LOSS",
+                   "SET SL", "SET THE SL", "SET STOP LOSS", "SL ADJUSTED TO", "SL UPDATED TO", "SL MOVED TO",
+                   "MOVE SL", "MOVE THE SL", "MOVE YOUR SL", "MOVED SL", "MOVED THE SL", "MOVE MY SL", "MOVING SL",
+                   "MOVING THE SL", "MOVING MY SL", "ADJUSTING THE SL", "ADJUSTING MY SL", "PLACE THE SL", "PLACE SL",
+                   "PLACING THE SL", "SET MY SL", "ADJUSTMENT OF SL", "ADJUSTMENT OF THE SL"),
     "kw_move_tp": ("UPDATE TP", "UPDATED TP", "CHANGE TARGET", "MOVE TARGET"),
 }
 
@@ -143,6 +163,10 @@ _FORMAT = re.compile(r"[*_`~|]")
 _GLUED_TYPE = re.compile(r"\b(BUY|SELL)(LIMIT|STOP)\b")
 
 
+_STRETCH = re.compile(r"([A-Z])\1{2,}")
+_STRETCH_S = re.compile(r"(?<=[TP])SS\b")            # «PROFITSS», «PIPSS» (non «LOSS», «LESS»)
+
+
 @functools.lru_cache(maxsize=4096)
 def normalize(text: str) -> str:
     t = text or ""
@@ -152,7 +176,11 @@ def normalize(text: str) -> str:
     t = _ICON_TP.sub(" TP ", t)                 # 🎯 2350 = TP 2350
     t = _ICON_SL.sub(" SL ", t)                 # 🛑 2338 = SL 2338
     t = _ARROWS.sub(" : ", t)                   # «TP1 ➡️ 2360», «SL ↓ 2338»
-    t = t.upper().replace("\u00a0", " ")
+    t = t.upper().replace("\u00a0", " ").replace("‘", "'")   # «I‘ll», «don‘t»: l'apostrofo storto vale come «'»
+    # parole allungate per enfasi: «NOWWWW», «CHECKKK», «BREAKEVENNN», «PROFITSSSS», «SELLLL» → la parola normale
+    t = _GLUED_TYPE.sub(r"\1 \2", t)            # «SELLLIMIT» prima di accorciare le lettere ripetute
+    t = _STRETCH.sub(lambda m: m.group(1) * (2 if m.group(1) in "LSEOF" else 1), t)
+    t = _STRETCH_S.sub("S", t)
     t = _THOUSANDS.sub(_commas, t)
     t = _DASHES.sub("-", t)
     t = _TILDE.sub(" - ", t)                    # 2345~2342
@@ -218,7 +246,9 @@ def parse_message(text: str, s: dict, broker_symbols: list[str] | None = None) -
 
 
 # frasi al negativo: «Don't close yet», «Non chiudete ancora», «Never move SL to entry», «no breakeven yet»
-_NEG = re.compile(r"(?<![A-Z])(?:DON['’]?T|DONT|DO\s+NOT|DOES\s+NOT|NOT|NEVER|NO|NON|MAI|AVOID|WITHOUT|SENZA|NIENTE|"
+_NEG = re.compile(r"(?<![A-Z])(?!(?:DON['’]?T|DONT|DO\s+NOT|NOT)\s+(?:WANT\s+TO\s+|TO\s+)?(?:GET\s+|BE\s+)?WICK)"
+                  r"(?:DON['’]?T|DONT|DO\s+NOT|DOES\s+NOT|DIDN['’]?T|DIDNT|DID\s+NOT|WON['’]?T|HAVEN['’]?T|HAVENT|HAVE\s+NOT|NOT|NEVER|"
+                  r"NO(?!\s+(?:MORE\s+)?(?:RISK|LOSS(?:ES)?|WORRIES|STRESS|PROBLEMS?|DRAWDOWN)\b)|NON|MAI|AVOID|WITHOUT|SENZA|NIENTE|"
                   r"NESSUN[AO]?|STOP\s+(?=CLOSING|MOVING|TAKING))(?![A-Z])")
 _CLAUSE = re.compile(r"[!?;\n]|(?<!\d)[.,]|[.,](?!\d)|\bBUT\b|\bMA\b|\bPERÒ\b", re.I)
 
@@ -235,8 +265,16 @@ def _without_negated(text: str, res: dict, s: dict, broker_symbols) -> dict:
     if not _NEG.search(normalize(text)):
         return res
     parts = [p for p in _CLAUSE.split(text or "") if p and p.strip()]
-    keep = [p for p in parts if not _NEG.search(normalize(p))]
-    if len(keep) == len(parts):
+    keep = []
+    for p in parts:
+        m = _NEG.search(normalize(p))
+        if not m:
+            keep.append(p)
+        elif m.start() > 0:          # «Move SL to 5096 as we haven't placed…»: vale la parte prima del «non»
+            head = normalize(p)[:m.start()]
+            if re.search(r"\d|[A-Z]{3,}\s+[A-Z]{3,}", head):
+                keep.append(head)
+    if len(keep) == len(parts) and all(not _NEG.search(normalize(p)) for p in parts):
         return res
     r2 = _parse("\n".join(keep), s, broker_symbols) if keep else None
     if r2 is None or r2["kind"] in ("none", "ignore"):
@@ -406,9 +444,60 @@ def _parse(text: str, s: dict, broker_symbols: list[str] | None = None) -> dict:
 
     # --- messaggi di gestione
     words = len(re.findall(r"[A-ZÀ-Ü]{2,}", t))
-    if _has(t, _kw(s, "kw_cancel")):
+    be_set = _BE_SET.search(t)
+    worst = _WORST.search(t)
+    if worst and re.match(r"CLOSED|.*\bHAVE\s+CLOSED", worst.group(0)) and _move(t, _kw(s, "kw_move_sl"), {}, "x"):
+        worst = None                             # «as I have closed some worst entries, I'll adjust SL to 4817»
+    cond = _AT_TP.search(t)
+    if cond and (_PAST_ACT.search(t) and not _FUTURE.search(t)):
+        cond = None                              # «Closed most profits at TP3»: racconto, non una condizione
+    lvl_if = _CLOSE_IF.search(t)
+    if _has(t, _kw(s, "kw_cancel")) and not _CANCEL_NOT.search(t):
         res["kind"] = "cancel"
-    elif _kw_cmd(t, _kw(s, "kw_close_partial")) or ((pct or frac or half) and (_kw_cmd(t, _kw(s, "kw_close_all")) or
+    elif lvl_if:
+        # «If it hits 4972 I'll close everything»: chiudere tutto se il prezzo arriva lì
+        res["kind"] = "close_at"
+        res["new_sl"] = float(lvl_if.group(1) or lvl_if.group(2))
+    elif _OUT_NOW.search(t) and not worst and not cond:
+        res["kind"] = "close"                    # «Out of this trade now»
+    elif _BE_HIT.search(t) and not be_set and not worst and not cond:
+        # «Breakeven hit»: le posizioni si sono chiuse a pareggio (informazione). «Breakeven hit, out of all trades»:
+        # chiudere anche quelle rimaste
+        if _kw_cmd(t, _kw(s, "kw_close_all")) or _OUT_ALL.search(t):
+            res["kind"] = "close"
+            res["info"] = "pareggio preso, il canale è fuori da tutto"
+        else:
+            res["kind"] = "ignore"
+            res["info"] = "informazione: pareggio preso (non è un'istruzione)"
+    elif worst or (cond and (_kw_cmd(t, _kw(s, "kw_close_partial")) or be_set or _kw_cmd(t, _kw(s, "kw_breakeven"))
+                             or _BE_RE.search(t) or re.search(r"\bCLOS\w*\b|\bTAKE\b|\bMILK", t))):
+        if worst:                                # «Close worst entries»: chiudere le entrate peggiori (metà)
+            res["kind"] = "partial"
+            res["worst"] = True
+            n = re.search(r"\b(?:WORST|TOP|FIRST|BAD|HIGHEST|UPPER|EARLY|LAST)\s+(\d)\s+(?:ENTR|TRADE|POSITION)", t)
+            res["worst_n"] = int(n.group(1)) if n else None
+            res["percent"] = float(pct.group(1)) if pct else 50.0
+            if be_set or _kw_cmd(t, _kw(s, "kw_breakeven")) or _BE_RE.search(t):
+                res["also_breakeven"] = True
+        elif (_kw_cmd(t, _kw(s, "kw_close_partial")) or re.search(r"\bTAKE\b|\bMILK|\bPROFIT", t)) and \
+                not re.search(r"\bCLOSE\s+(?:ALL|EVERYTHING|THE\s+TRADE)\b", t):
+            res["kind"] = "partial"
+            res["percent"] = float(pct.group(1)) if pct else (50.0 if half else None)
+            if be_set or _kw_cmd(t, _kw(s, "kw_breakeven")) or _BE_RE.search(t):
+                res["also_breakeven"] = True
+        elif be_set or _kw_cmd(t, _kw(s, "kw_breakeven")) or _BE_RE.search(t):
+            res["kind"] = "breakeven"
+        elif re.search(r"\b(?:MORE|SOME|FEW|HALF|PARTIAL\w*)\b", t):
+            res["kind"] = "partial"              # «At TP2 I'll be closing more»: un'altra parte, non tutto
+            res["percent"] = 50.0 if half else None
+        else:
+            res["kind"] = "close"
+        if cond:                                 # «At TP1 close worst entries», «Once we hit TP2 set breakeven»
+            res["at_tp"] = int(next(g for g in cond.groups() if g))
+    elif _LAST_ENTRIES.search(t):
+        res["kind"] = "close"                    # «Closing the last 2 entries now»: fuori anche dalle ultime
+    elif _kw_cmd(t, _kw(s, "kw_close_partial")) or _PARTIAL_RE.search(t) or (be_set and re.search(
+            r"\bTAK(?:E|ING)\s+(?:THE\s+)?PROFITS\b(?!\s*(?:NOW\b|\d|:))", t)) or ((pct or frac or half) and (_kw_cmd(t, _kw(s, "kw_close_all")) or
                                                                          re.search(_PARTIAL_VERB, t))):
         res["kind"] = "partial"
         res["percent"] = float(pct.group(1)) if pct else (
@@ -426,10 +515,10 @@ def _parse(text: str, s: dict, broker_symbols: list[str] | None = None) -> dict:
         res["kind"] = "breakeven"                # «SL to +20 pips»: pareggio con 20 pips di guadagno bloccati
         v = float(mp.group(1))
         res["be_offset_pips"] = v / 10 if mp.group(2) and not mp.group(2).startswith("PIP") else v
-    elif _SL_TO_TP.search(t) and not _FIRST_ACT.search(text or ""):
+    elif _SL_TO_TP.search(t) and not _FIRST_ACT.search(text or "") and not re.search(r"\bHIT\w*\s+(?:THE\s+|MY\s+)?SL\b", t):
         res["kind"] = "move_sl"              # «Move SL to TP1»: lo SL va al prezzo del TP1 del segnale
         res["sl_tp_n"] = int(_SL_TO_TP.search(t).group(1))
-    elif _add_entry(t, _kw(s, "kw_add_entry"), res):
+    elif not (side and words <= 8 and _NOW_SIDE.search(t)) and not re.search(r"\bPIPS?\b", t) and _add_entry(t, _kw(s, "kw_add_entry"), res):
         res["kind"] = "add_entry"
         res["side"] = side
     elif _move(t, _kw(s, "kw_move_sl"), res, "new_sl"):
@@ -458,17 +547,28 @@ def _parse(text: str, s: dict, broker_symbols: list[str] | None = None) -> dict:
     elif _kw_cmd(t, _kw(s, "kw_close_all")):
         res["kind"] = "close"
         at = re.search(r"(?:\bAT\b|@|\bA\b|\bAL\b|\bAROUND\b)\s*(\d+(?:\.\d+)?)(?![\d%])", t)
-        if at and float(at.group(1)) >= 10 and not re.search(r"\b(?:NOW|ORA|SUBITO|ADESSO|ASAP)\b", t):
+        if at and float(at.group(1)) >= 10 and not re.search(r"\b(?:NOW|ORA|SUBITO|ADESSO|ASAP)\b", t) \
+                and not re.search(r"\b(?:CLOSED|CLOSING|OUT\s+OF)\b", t):
             res["kind"] = "move_tp"              # «Close gold at 2350»: chiudere a quel prezzo = TP lì
             res["new_tp"] = float(at.group(1))
     elif side and words <= 8 and not _PIPS.search(t) and (symbol or s.get("default_symbol")) \
             and not re.search(r"\b(?:MINUTES?|MINS?|HOURS?|SECONDS?|SECS?|MINUT[IO]|SECOND[IO]|DAYS?|GIORN[IO])\b", t) \
             and (res["entry"] is not None or (
-            symbol and words <= 5 and re.search(r"\b(?:NOW|ORA|SUBITO|MARKET|INSTANT|EXECUTION|ADESSO)\b", t))):
+            symbol and words <= 5 and re.search(r"\b(?:NOW|ORA|SUBITO|MARKET|INSTANT|EXECUTION|ADESSO)\b", t)) or (
+            symbol and words <= 8 and _NOW_SIDE.search(t) and "?" not in t)):
         # anche «XAUUSD BUY NOW» da solo: molti canali mandano SL e TP nel messaggio dopo
         res["kind"] = "signal"
         res["side"] = side
         res["info"] = "; ".join(x for x in (res.get("info"), "segnale senza SL e senza TP") if x)
+    if res["kind"] == "close" and not res.get("at_tp") and _IF_COND.search(t):
+        res["guarded"] = res["kind"]             # «Will close it if it passes 99», «If I close all now…»: condizione
+        res["kind"] = "ignore"
+        res["info"] = "chiusura solo se succede qualcosa (condizione non chiara): non chiudo adesso"
+    if res["kind"] in ("partial", "close", "breakeven") and not res.get("at_tp") and (_READY.search(t) or (
+            _NOT_YET.search(t) and not re.search(r"\bNOW+\b|\bADESSO\b|\bSUBITO\b", t))):
+        res["guarded"] = res["kind"]             # «Be ready to reduce risk», «I'll get ready to milk profits shortly»
+        res["kind"] = "ignore"
+        res["info"] = "si prepara, l'istruzione non è ancora arrivata"
     return res
 
 
@@ -519,6 +619,76 @@ def complete_signal(sig: dict, lv: dict) -> tuple[dict, str | None]:
     return r, None
 
 
+def _one_digit_fix(v: float, ref: float) -> float | None:
+    """«4122» scritto al posto di «4422»: cambiando UNA cifra il numero torna vicino agli altri livelli? (None se no)"""
+    whole, dot, dec = f"{v:.10g}".partition(".")
+    if not whole.isdigit() or len(whole) != len(str(int(ref))):
+        return None
+    best = None
+    for i in range(len(whole)):
+        for d in "0123456789":
+            if d == whole[i] or (i == 0 and d == "0"):
+                continue
+            c = float(whole[:i] + d + whole[i + 1:] + (dot + dec if dec else ""))
+            if abs(c - ref) / ref <= 0.015 and (best is None or abs(c - ref) < abs(best - ref)):
+                best = c
+    return best
+
+
+def _consistent(res: dict, side: str) -> bool:
+    """SL da una parte dell'entrata e TP dall'altra, come deve essere."""
+    es = [x for x in (res["entry"], res.get("entry2")) if x]
+    if not es:
+        return True
+    lo, hi = min(es), max(es)
+    if side == "buy":
+        return (res["sl"] is None or res["sl"] < hi) and all(tp > lo for tp in res["tps"])
+    return (res["sl"] is None or res["sl"] > lo) and all(tp < hi for tp in res["tps"])
+
+
+def _fix_typos(res: dict, side: str):
+    """Errori di battitura del canale nei livelli: entrata, SL e TP sono tutti vicini; un numero lontano che mette il
+    segnale al contrario (TP sotto l'entrata di un buy…) e che con UNA cifra cambiata torna in mezzo agli altri viene
+    corretto, solo se così il segnale torna giusto. Si fidano i numeri della maggioranza.
+    «Buy 4419.4-4416, SL 4413, TP 4122/4124/4126» → TP 4422/4424/4426; «Sell 4115-4119, SL 4124, TP 4412/4410/4408/
+    4406/4404» → entrata 4415-4419 e SL 4424 (i TP sono di più)."""
+    if _consistent(res, side):
+        return
+    keys = [("entry", None), ("entry2", None), ("sl", None)] + [("tps", i) for i in range(len(res["tps"]))]
+    vals = [(k, i, (res[k] if i is None else res[k][i])) for k, i in keys]
+    vals = [(k, i, v) for k, i, v in vals if v]
+    if len(vals) < 3:
+        return
+    groups: list = []
+    for k, i, v in sorted(vals, key=lambda x: x[2]):
+        if groups and abs(v - groups[-1][-1][2]) / v <= 0.03:
+            groups[-1].append((k, i, v))
+        else:
+            groups.append([(k, i, v)])
+    if len(groups) < 2:
+        return
+    main = max(groups, key=lambda g: (len(g), any(k == "entry" for k, _i, _v in g)))
+    ref = sorted(v for _k, _i, v in main)[len(main) // 2]
+    trial = dict(res, tps=list(res["tps"]))
+    fixed, keys_fixed = [], set()
+    for g in groups:
+        if g is main:
+            continue
+        for k, i, v in g:
+            c = _one_digit_fix(v, ref)
+            if c is None:
+                return                                   # un numero lontano che non si spiega: non tocco niente
+            if i is None:
+                trial[k] = c
+            else:
+                trial[k][i] = c
+            fixed.append(f"{v:g} → {c:g}")
+            keys_fixed.add(k)
+    if fixed and keys_fixed != {"sl"} and _consistent(trial, side):     # solo lo SL sbagliato: lo si scarta (come prima)
+        res.update(trial)
+        res["info"] = "; ".join(x for x in (res.get("info"), "corretto errore di battitura: " + ", ".join(fixed)) if x)
+
+
 def _sanity(res: dict, side: str):
     """Livelli impossibili nel segnale (errori di battitura del canale):
     - TP piccolissimi rispetto all'entrata («TP: 100/200» con entrata 4192): sono pips, non prezzi;
@@ -527,6 +697,7 @@ def _sanity(res: dict, side: str):
     - TP dalla parte sbagliata o a più del 10%: tolti."""
     if res["entry"] is None:
         return
+    _fix_typos(res, side)
     lo = min(res["entry"], res["entry2"] if res.get("entry2") is not None else res["entry"])
     hi = max(res["entry"], res["entry2"] if res.get("entry2") is not None else res["entry"])
     ref = (lo + hi) / 2
@@ -563,6 +734,61 @@ _SL_PLUS = re.compile(r"\b(?:SL|S/L|STOP\s*LOSS|STOPLOSS|STOP)\b[^\n0-9+]{0,12}?
 _BE_RE = re.compile(r"\b(?:SL|S/L|STOP\s*LOSS|STOPLOSS|STOP)\s*(?:(?:MOVED|IS|SET|NOW|SPOSTATO|MESSO|ORA)\s+)?"
                     r"(?:TO|AT|@|:|ON|A|IN|AL|SU|=)?\s*(?:THE\s+)?"
                     r"(?:ENTRY|ENTRATA|OPEN\s+PRICE|ENTRY\s+PRICE|OPENING\s+PRICE|BREAK\s*-?\s*EVEN|PAREGGIO|COST)\b")
+
+# «Breakeven hit», «hit breakeven», «One entry hit breakeven», «stopped out at breakeven»: è successo, non è un ordine
+_BE_HIT = re.compile(r"\b(?:BREAK\s*-?\s*EVEN|BE)\s+(?:WAS\s+|GOT\s+|IS\s+|HAS\s+BEEN\s+|JUST\s+|ALREADY\s+)?"
+                     r"(?:HIT|HITTED|TOUCHED|TRIGGERED|TAKEN)\b"
+                     r"|\bHIT(?:S|TING)?\s+(?:THE\s+|MY\s+|OUR\s+|YOUR\s+)?BREAK\s*-?\s*EVEN\b"
+                     r"|\b(?:CLOSED|STOPPED(?:\s+OUT)?|WICKED\s+(?:ME\s+|US\s+)?OUT|OUT)\s+(?:AT|ON|IN|BY)\s+(?:THE\s+|MY\s+)?"
+                     r"BREAK\s*-?\s*EVEN\b"
+                     r"|\bBREAK\s*-?\s*EVEN\s+(?:WILL|IS\s+ABOUT\s+TO|WAS\s+ABOUT\s+TO|ABOUT\s+TO|GONNA|MIGHT|COULD|MAY|ALMOST)\s+"
+                     r"(?:\w+\s+)?HIT\w*|\bCLOSE\s+TO\s+(?:MY\s+|THE\s+)?BREAK\s*-?\s*EVEN\b|\bAND\s+THEN\s+BREAK\s*-?\s*EVEN\b")
+# «Set breakeven», «I'll set breakeven now», «Breakeven set»: un pareggio da fare davvero
+_BE_SET = re.compile(r"\b(?:SET|SETTING|PUT|MOVE|MOVING)\s+(?:THE\s+|MY\s+|YOUR\s+|A\s+|SL\s+(?:TO|AT|ON)\s+)?"
+                     r"(?:BREAK\s*-?\s*EVEN|BE)\b|\bBREAK\s*-?\s*EVEN\s+(?:IS\s+)?SET\b")
+_OUT_ALL = re.compile(r"\bOUT\s+OF\s+(?:ALL|EVERYTHING|THE\s+(?:TRADES?|ENTRIES|POSITIONS?))\b"
+                      r"|\bALL\s+(?:TRADES|ENTRIES|POSITIONS)\s+(?:ARE\s+)?CLOSED\b")
+# «Close worst entries», «close my top 2 entries», «close first entries and hold only the best»: via le entrate peggiori
+_WORST = re.compile(r"\bCLOS\w*\s+(?:\w+\s+){0,3}?(?:THE\s+|YOUR\s+|MY\s+|OUR\s+|ALL\s+)?"
+                    r"(?:WORST|WORSE|TOP|FIRST|BAD|HIGHEST|UPPER|EARLY|EARLIEST)\s*(?:\d\s*)?(?:/\s*\w+\s+)?"
+                    r"(?:ENTR\w*|ENTIRES|TRADES?|POSITIONS?|ONES)\b"
+                    r"|\b(?:TAK\w*|MILK\w*)\s+(?:SOME\s+|MORE\s+)?(?:PROFITS?\s+FROM\s+)?(?:THE\s+|MY\s+|YOUR\s+)?"
+                    r"(?:WORST|TOP)\s+(?:ENTR(?:Y|IES)|TRADES?)?"
+                    r"|\bREDUCE\s+(?:THE\s+|YOUR\s+|MY\s+|SOME\s+)?RISK\b(?!\s+TO\s+ZERO)"
+                    r"|\bHOLD\s+ONLY\s+(?:THE\s+|YOUR\s+|MY\s+)?(?:BEST|BOTTOM|LOWEST)\b")
+# «Closing the last 2 entries now», «I'm closing my last position now too»: fuori da tutto
+_LAST_ENTRIES = re.compile(r"\bCLOS\w*\s+(?:THE\s+|MY\s+|YOUR\s+|OUR\s+)?(?:LAST|REMAINING)\s+(?:\d\s+|FEW\s+|COUPLE\s+)?"
+                           r"(?:ENTR(?:Y|IES)|TRADES?|POSITIONS?|RUNNERS?)\b(?![^\n]{0,40}\b(?:YESTERDAY|LAST\s+WEEK)\b)")
+# «At TP1 close worst entries», «Once we hit TP2 set breakeven», «When TP3 hits I'll take half profits»
+_AT_TP = re.compile(r"\b(?:ONCE|WHEN|IF|AS\s+SOON\s+AS)\s+(?:WE\s+|IT\s+|PRICE\s+|GOLD\s+)?"
+                    r"(?:HIT\w*|REACH\w*|GET\s+TO|GETS\s+TO|TOUCH\w*|PASS\w*)?\s*(?:THE\s+)?"
+                    r"(?:TP|TAKE\s*PROFIT|TARGET)\s*(\d)\b(?!\s*(?:IS|WAS)\b)"
+                    r"|^\W*AT\s+(?:TP|TAKE\s*PROFIT|TARGET)\s*(\d)\b(?!\s*(?:ALMOST|ALREADY|NOW|HIT|DONE|CHECK|SMASH))"
+                    r"|(?:,|\bAND\b|\bOK\b)\s*AT\s+(?:TP|TAKE\s*PROFIT|TARGET)\s*(\d)\b(?=[^\n]{0,20}\b(?:I['’]?LL|WE\s+WILL|WILL)\b)"
+                    r"|\b(?:I['’]?LL|I\s+WILL|WE\s+WILL|WE['’]?LL)\s+(?:\w+\s+){1,5}?AT\s+(?:TP|TAKE\s*PROFIT|TARGET)\s*(\d)\b"
+                    r"(?!\s*(?:ALREADY|HIT|DONE))", re.M)
+_READY = re.compile(r"\b(?:BE|GET|GETTING|STAY)\s+READY+\b|\bREADY+\s+TO\b|\bPREPAR\w*|\bTHEN\s+WE\s+(?:START|WILL|CAN)\b"
+                    r"|\bAS\s+SOON\s+AS\b")
+_NOT_YET = re.compile(r"\b(?:CLOS|TAK|MILK|SET|REDUC|SECUR)\w*\b[^\n.!]{0,40}\b(?:SHORTLY|SOON|LATER)\b")
+# «Closed another half profits», «Taking half profits now», «Keep taking profits», «I'll close more profits now»
+_PARTIAL_RE = re.compile(r"\b(?:TAKE|TAKING|TAKEN|TOOK|CLOSE|CLOSED|CLOSING|MILK|MILKED|MILKING|SECURE|SECURED|SECURING|"
+                         r"BOOK|BOOKED|BOOKING)\s+(?:\w+\s+){0,2}?"
+                         r"(?:SOME|HALF|MORE|FEW|PARTIAL\w*|ANOTHER\s+HALF)\s+(?:MORE\s+)?PROFI\w*"
+                         r"|\bKEEP\s+(?:ON\s+)?(?:TAKING|MILKING|CLOSING|SECURING)\s+(?:SOME\s+|MORE\s+|PARTIAL\w*\s+)?PROFI")
+_IF_COND = re.compile(r"\b(?:IF|WHEN|ONCE|AS\s+SOON\s+AS)\s+(?:IT|PRICE|GOLD|WE|THIS|THE|I|BOTH|ALL)\b")
+_OUT_NOW = re.compile(r"\bOUT\s+OF\s+(?:THIS|THE|ALL|ALL\s+THE|ALL\s+MY)\s+(?:TRADES?|ENTRIES|POSITIONS?)\s+NOW+\b")
+_NOW_SIDE = re.compile(r"\b(?:BUY|SELL)\s+NOW+\b")             # «Gold re-entry buy now at lower price»
+_PAST_ACT = re.compile(r"\b(?:CLOSED|TOOK|MILKED|SECURED|BOOKED|TAKEN)\b")
+_FUTURE = re.compile(r"\b(?:I['’]?LL|I\s+WILL|WE\s+WILL|WE['’]?LL|WILL|LETS|LET['’]?S|ONCE|WHEN)\b")
+# «If it hits 4972 I'll close everything», «If it hits 3782 I'll cut loss and close»
+_CLOSE_IF = re.compile(r"\bIF\s+(?:IT|PRICE|GOLD|WE)\s+(?:HITS?|REACH\w*|GOES\s+(?:TO|BELOW|ABOVE)|BREAKS?|TOUCH\w*)\s+"
+                       r"(?:THE\s+)?(\d{3,6}(?:\.\d+)?)\b[\s\S]{0,30}?\b(?:CLOS\w*|CUT\s+(?:THE\s+)?LOSS|EXIT|OUT)\b"
+                       r"|\b(?:CLOS\w*|CUT\s+(?:THE\s+)?LOSS|EXIT)\b[^\n]{0,30}?\bIF\s+(?:IT|PRICE|GOLD|WE)\s+"
+                       r"(?:HITS?|REACH\w*|GOES\s+(?:TO|BELOW|ABOVE)|BREAKS?|TOUCH\w*|CLOSES\s+(?:BELOW|ABOVE|UNDER|OVER))\s+"
+                       r"(?:THE\s+)?(\d{3,6}(?:\.\d+)?)\b")
+# «delete the link», «I'll delete the message»: non è «cancellate l'ordine»
+_CANCEL_NOT = re.compile(r"\b(?:DELETE\s+IT|DELETED\s+HERE|LINKS?|LIONK|MESSAGES?|POSTS?|SLOTS?|EBOOKS?|VIDEOS?|COMMENTS?|ACCOUNTS?|PHOTOS?|CHAT|NEWS|"
+                         r"SCREENSHOTS?|FORM|PAGES?|THINGS|STUFF|ANYTHING|LOSSES|LOST\s+TRADES?|ON\s+X)\b|\bNAVY\b")
 
 # parole chiave troppo comuni per valere da sole (es. «I'll BE glad», «nothing comes CLOSE»): valgono solo
 # usate come comando
@@ -603,7 +829,9 @@ def _kw_cmd(t: str, words) -> bool:
         for m in pat.finditer(t):
             before, after = t[:m.start()], t[m.end():]
             if w == "BE":
-                if _BE_CTX.search(before) or re.match(r"\s*(NOW|ADESSO|ORA|SUBITO)\b", after):
+                if _BE_CTX.search(before) or (re.match(r"\s*(NOW|ADESSO|ORA|SUBITO)\b", after)
+                                              and not re.search(r"\b(?:TO|WILL|CAN|MUST|SHOULD|IT|IS|ARE|WOULD|COULD|"
+                                                                r"MAY|MIGHT|GONNA|NOT|ALWAYS|JUST)\s*$", before)):
                     return True
             elif w == "STOP":
                 continue
@@ -644,9 +872,9 @@ def _add_entry(t: str, kw, res: dict) -> bool:
 
 # ============================================================================ protezione dai messaggi che non sono istruzioni
 _FIRST_ACT = re.compile(
-    r"(?<![A-Za-z])(?:I|i)(?:['’](?:ve|m|d|ll))?\s+(?:\w+\s+){0,2}?(?:close[ds]?|closing|moved|added|adding|set|took|made|"
+    r"(?<![A-Za-z])(?:I|i)(?:['’‘](?:ve|m|d|ll))?\s+(?:\w+\s+){0,2}?(?:close[ds]?|closing|moved|added|adding|set|took|made|"
     r"bought|sold|entered|opened|got|hit|secured|booked|kept|missed|lost|won|did|put|placed|followed|followed|caught)\b"
-    r"|(?<![A-Za-z])(?:we|We|WE)(?:['’]ve)?\s+(?:\w+\s+){0,1}?(?:closed|made|took|hit|secured|booked|caught|won|"
+    r"|(?<![A-Za-z])(?:we|We|WE)(?:['’‘]ve)?\s+(?:\w+\s+){0,1}?(?:closed|made|took|hit|secured|booked|caught|won|"
     r"are\s+(?:closing|ending|finishing))\b"
     r"|\b(?:ho|abbiamo|avevo|avevamo|hai|avete)\s+(?:\w+\s+){0,2}?(?:chiuso|spostato|aggiunto|messo|preso|fatto|comprato|"
     r"venduto|aperto|incassato|guadagnato|perso|vinto|portato|centrato|seguito)\b", re.I)
@@ -657,6 +885,35 @@ _SOCIAL = re.compile(
     r"recap|riepilogo|summary|announcement|notice|update|alert|promo\w*|discount|sconto|offer|offerta|winners?|"
     r"success\w*|friend\w*|amic\w*|signals?\s+(?:are|is|were)|bellissim\w*|fantastic\w*|team|guys|bos+\w*|"
     r"legend\w*|bo+m+\w*|lol|haha\w*)\b", re.I)
+# un ordine dato adesso: «Set breakeven now», «Close worst entries», «I'll set breakeven now», «I'm closing all now»
+_LIVE = re.compile(
+    r"(?:^|[.!\n,;&:]|\bguys\b|\bteam\b|\bvip\b|\bok\b)\s*(?:and\s+|then\s+)?(?:please\s+|guys\s+|team\s+|vip\s+|"
+    r"now\s+|lets\s+|let['’]s\s+|so\s+|just\s+|also\s+)?(?:set|setting|take|taking|close|closing|move|moving|adjust|"
+    r"adjusting|milk|milking|secure|reduce|make\s+sure|put|book|hold\s+only|cut)\b"
+    r"|\b(?:I['’‘]?ll|I\s+will|let['’‘]?s|lets)\s+(?:\w+\s+){0,2}?(?:set|adjust|move|place)\s+(?:the\s+|my\s+|our\s+)?"
+    r"(?:sl|stop\s*loss)\s+(?:to|at)\s+\d"
+    r"|\b(?:I['’‘]?ll|I\s+will|I['’‘]?m|I\s+am|let\s+me|we['’‘]?re|we\s+are|we['’‘]?ll|we\s+will)\s+(?:\w+\s+){0,3}?"
+    r"(?:set\w*|tak\w*|clos\w*|mov\w*|adjust\w*|milk\w*|secur\w*|reduc\w*|cut\w*|hold\w*)\b[^\n]{0,60}\bnow\w*"
+    r"|\bI(?:['’‘]?ve|\s+have)\s+(?:just\s+|already\s+|also\s+|fully\s+)?set\s+(?:my\s+|the\s+)?(?:breakeven|break\s+even|be)\b"
+    r"|\bset\s+(?:\w+\s+)?(?:breakeven|break\s+even|be)\b[^\n]{0,50}\bnow\w*"
+    r"|\bI(?:['’‘]?ve|\s+have)?\s+(?:just\s+|already\s+|also\s+|fully\s+)?closed\s+(?:all|everything|the\s+trade)\b"
+    r"[^\n]{0,40}\bnow\w*"
+    r"|\bI\s+(?:gonna|am\s+gonna)\s+clos\w*\b"
+    r"|\b(?:I['’‘]?ll|I\s+will|we\s+will|we['’‘]?ll)\s+(?:\w+\s+){0,2}?set\w*\s+(?:\w+\s+){0,2}?(?:breakeven|break\s+even|be)\b"
+    r"(?![^\n]{0,30}\b(?:then|once|when|if|after|later|soon|shortly)\b)"
+    r"|\b(?:breakeven|break\s+even)\s+(?:is\s+)?set\b|\bzero\s+risk\s+now\b"
+    r"|\b(?:once|when|at)\s+(?:we\s+hit\s+)?(?:tp|takeprofit|take\s+profit)\s*\d\b[^\n]{0,40}\b(?:I['’‘]?ll|we\s+will|set|close|take)\b",
+    re.I | re.M)
+_QUESTION = re.compile(r"\s*(?:did|do|does|are|is|who|what|how|can|should|could|would|have|has|anyone|any\s+one)\b", re.I)
+# «PM me "blues or closed all"», «Who is still in or closed all?», «If you have closed all entries…»
+_ASK_ME = re.compile(r"\b(?:PM|DM|MESSAGE|MSG|TEXT|SPAM+|WRITE|SEND|TELL|CONTACT)\s+(?:ME|US)\b|\bSEND\s+(?:A|ME\s+A)\s+MESSAGE\b"
+                     r"|\bSTILL\s+IN\s+OR\b|\bOR\s+CLOSED\b|\bWHO['’‘]?S?\s+(?:IS\s+)?STILL\s+IN\b|\bNEED\s+TO\s+KNOW\b"
+                     r"|\bIF\s+(?:YOU|U)\s+(?:HAVE|HAD|ALREADY|DID|FOLLOWED|CLOSED|TOOK|ARE\s+(?:OUT|CLOSED|STILL))\b", re.I)
+# un ordine scritto come ordine (all'inizio della frase): «Close all now», «Set breakeven», «TEAM VIP close worst entries»
+_LIVE_CMD = re.compile(r"(?:^|[.!\n])\s*(?:(?:TEAM\s+)?VIP\s+|GUYS\s+|TEAM\s+|PLEASE\s+)?(?:SET|TAKE|CLOSE|MOVE|ADJUST|MILK|"
+                       r"SECURE|REDUCE|MAKE\s+SURE)\b", re.I | re.M)
+_TESTIMONIAL = re.compile(r"@[A-Za-z]|\b(?:thanks?|thank\s+you|thx|bless\w*|mo+|bro|brother|sir|legend\w*|wizard|amazing|teacher|"
+                          r"mentor|king|master|god|grateful|appreciate\w*)\b", re.I)
 _PAST = re.compile(r"\b(?:yesterday|ieri|last\s+(?:week|night|month|trade|signal)|previous\s+(?:trade|signal)|"
                    r"earlier\s+today|this\s+morning'?s?|settimana\s+scorsa|la\s+scorsa|stamattina|"
                    r"today'?s\s+(?:signals?|trades?)|segnale\s+di\s+(?:ieri|stamattina))\b", re.I)
@@ -665,7 +922,7 @@ _MAYBE = re.compile(r"\b(?:analysis|analisi|if\s+(?:it|price|gold|the)|if\s+brea
                     r"wait\s+for|waiting\s+for|watch(?:ing)?\s+for|prepar\w*|soon|presto|forming|potential\w*)\b", re.I)
 _LESSON = re.compile(r"\b(?:important\w*|always|sempre|explained|spiegat\w*|strateg\w*|tips?|lessons?|lezion\w*|"
                      r"educat\w*|learn\w*|impara\w*|remember|ricorda\w*|rules?|regol\w*|management|tutorial|"
-                     r"video|course|corso)\b", re.I)
+                     r"video|course|corso|how\s+to|show\s+you)\b", re.I)
 _MONEY = re.compile(r"[$€£]\s*\d|\d\s*(?:[$€£]|USD\b|EUR\b|GBP\b|DOLLAR\w*|EURO\b|K\b)", re.I)
 _PIPS = re.compile(r"[+\-−]\s*\d+(?:[.,]\d+)?\s*(?:PIPS?|PUNTI|POINTS?)\b", re.I)
 
@@ -694,7 +951,17 @@ def chatter_reason(text: str, r: dict) -> str | None:
     structured = (r.get("sl") is not None or bool(r.get("sl_pips"))) and bool(r.get("tps") or r.get("tp_pips"))
     if re.search(r"https?://|t\.me/|www\.", raw, re.I) and not structured:
         return "contiene un link (pubblicità)"
-    if _FIRST_ACT.search(raw):
+    # «I'll set breakeven now», «I'm closing everything now», «TP2 check, SET BREAKEVEN NOW TEAM VIP!!»: chi gestisce
+    # il canale dice cosa fa adesso (un ordine), non un racconto. Non vale per i messaggi di chi ringrazia («@canale»,
+    # «thanks Mo», «bro»): quelli sono testimonianze
+    question = bool(re.search(r"\?[^\w?]*$", raw.strip()) or _QUESTION.match(raw))
+    live = kind != "signal" and (bool(_LIVE.search(raw)) or kind == "close_at" or bool(r.get("at_tp"))) \
+        and not _TESTIMONIAL.search(raw) and not question
+    if kind != "signal" and _ASK_ME.search(raw):
+        return "chiede ai lettori di scrivergli o di rispondere (non è un'istruzione)"
+    if kind != "signal" and _TESTIMONIAL.search(raw) and not _LIVE_CMD.search(raw):
+        return "è il messaggio di un iscritto (ringraziamenti, @menzioni)"
+    if _FIRST_ACT.search(raw) and not live:
         return "racconta cosa ha fatto qualcuno («ho aggiunto…», «I closed…»)"
     raw_np = _PIP_NOTE.sub(" ", raw)               # «SL 2338 (-70 pips)»: nota del segnale, non un risultato
     pips = _PIPS.findall(raw_np)
@@ -709,18 +976,20 @@ def chatter_reason(text: str, r: dict) -> str | None:
         return "parla di operazioni passate (riepilogo)"
     if kind == "signal" and not structured and _MAYBE.search(raw):
         return "è un'analisi o un'ipotesi, non un ordine"
-    if kind != "signal" and _LESSON.search(raw):
+    if kind != "signal" and _LESSON.search(raw) and not (
+            live and not _LESSON.search(re.sub(r"(?i)\b(?:proper\s+)?risk\s+management\b", "", raw))):
         return "è un consiglio generale, non un'istruzione"
     score = 0
-    if "?" in raw:
+    if "?" in raw and not live:
         score += 2 if kind != "signal" or not structured else 1
     social = {m.group(0).lower() for m in _SOCIAL.finditer(raw)}
-    score += min(2, len(social))
+    if not live:
+        score += min(2, len(social))
     if _MONEY.search(raw):
         score += 1
     if len(words) > 35:
         score += 1 if structured else 2
-    if re.search(r"(?<![A-Za-z])(?:I|i)(?:['’](?:ve|m|d|ll))?\s|\b(?:my|mine|mio|mia|miei|mie)\b", raw):
+    if re.search(r"(?<![A-Za-z])(?:I|i)(?:['’‘](?:ve|m|d|ll))?\s|\b(?:my|mine|mio|mia|miei|mie)\b", raw) and not live:
         score += 1
     limit = 3 if structured else 2
     if kind == "signal" and r.get("sl") is None and not r.get("tps"):
@@ -834,17 +1103,26 @@ def describe(r: dict) -> str:
         extra = f" ({r['info']})" if r.get("info") else ""
         return (f"SEGNALE {r['side'].upper()} {r['order_type'].upper()} {r['symbol'] or '?'} — "
                 f"entrata {entry}, SL {sl}, TP {tps}{extra}")
+    if k in ("none", "ignore", "levels", "tp_hit") or not r.get("at_tp"):
+        cond = ""
+    else:
+        cond = f" quando il prezzo arriva al TP{r['at_tp']}"
     return {
-        "breakeven": "Gestione: SL a pareggio",
+        "breakeven": "Gestione: SL a pareggio" + cond,
         "move_sl": (f"Gestione: nuovo SL a {r.get('new_sl'):g}" if r.get("new_sl") is not None else
                     f"Gestione: SL al TP{r['sl_tp_n']}" if r.get("sl_tp_n") else "Gestione: nuovo SL"),
         "move_tp": (f"Gestione: nuovo TP{r.get('tp_n') or ''} a {r.get('new_tp'):g}" if r.get("new_tp") is not None
                     else "Gestione: nuovo TP"),
         "add_entry": (f"Gestione: entrata in più a {r.get('entry'):g}" if r.get("entry") is not None
                       else "Gestione: entrata in più"),
-        "close": "Gestione: chiudere le posizioni",
-        "partial": f"Gestione: chiusura parziale {format(r['percent'], 'g') + '%' if r.get('percent') else ''}"
-                   + (" + SL a pareggio" if r.get("also_breakeven") else ""),
+        "close": "Gestione: chiudere le posizioni" + cond,
+        "close_at": (f"Gestione: chiudere tutto se il prezzo arriva a {r['new_sl']:g}" if r.get("new_sl") is not None
+                     else "Gestione: chiudere tutto a un prezzo"),
+        "partial": ((f"Gestione: chiudere le {r['worst_n']} entrate peggiori" if r.get("worst_n") else
+                     f"Gestione: chiudere le entrate peggiori ({format(r.get('percent') or 50, 'g')}% delle posizioni)")
+                    if r.get("worst") else
+                    f"Gestione: chiusura parziale {format(r['percent'], 'g') + '%' if r.get('percent') else ''}".rstrip())
+                   + (" + SL a pareggio" if r.get("also_breakeven") else "") + cond,
         "cancel": "Gestione: cancellare gli ordini pendenti",
         "tp_hit": "Info: TP raggiunto",
         "levels": "Livelli: SL " + (f"{r['sl']:g}" if r.get("sl") is not None else "—") + ", TP "

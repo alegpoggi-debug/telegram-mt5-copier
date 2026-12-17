@@ -663,6 +663,14 @@ _KIND_BEH = {"breakeven": _beh_be, "move_sl": _beh_move_sl, "move_tp": _beh_move
              "levels": _beh_levels_later}
 
 
+def instant_applies(s: dict, r: dict) -> bool:
+    """«GOLD BUY NOW» senza livelli con «entra subito» acceso (come Engine.process)."""
+    return r.get("kind") == "signal" and r.get("sl") is None and not r.get("sl_pips") \
+        and s.get("no_sl_mode", "ignore") == "ignore" and not s.get("reverse") and s.get("instant_entry", True) \
+        and not r.get("tps") and not r.get("tp_pips") and r.get("order_type", "market") == "market" \
+        and r.get("sl_invalid") is None and r.get("tp_invalid") is None
+
+
 def kind_answer(kind: str, s: dict, r: dict | None = None, text: str = "") -> str | None:
     """«Prova un messaggio» sul bot: cosa farebbe il programma con questo tipo di messaggio, con le impostazioni s
     (per i segnali lo dice già il calcolo degli ordini)."""
@@ -672,6 +680,10 @@ def kind_answer(kind: str, s: dict, r: dict | None = None, text: str = "") -> st
     if kind == "signal":
         if not r.get("symbol"):
             return "niente: " + unknown
+        if instant_applies(s, r):
+            return ("entrerei subito a mercato con uno SL provvisorio (la distanza tipica tra entrata e SL degli ultimi "
+                    "segnali del canale, o lo SL predefinito) e senza TP; quando il canale manda il segnale completo "
+                    "metterei il SUO SL e i SUOI TP sulle stesse posizioni, senza aprirne altre.")
         if r.get("sl") is None and not r.get("sl_pips") and s.get("no_sl_mode", "ignore") == "ignore" \
                 and not s.get("reverse"):
             from .parser import LEVELS_WAIT          # come Engine.process: «GOLD BUY NOW», poi SL e TP
@@ -688,6 +700,22 @@ def kind_answer(kind: str, s: dict, r: dict | None = None, text: str = "") -> st
                 + ".")
     if kind == "ignore":
         return f"niente: {_esc(r.get('info') or 'messaggio da ignorare')}."
+    if r.get("at_tp") and kind in ("breakeven", "partial", "close"):
+        from .parser import describe
+        what = describe(dict(r, at_tp=None)).replace("Gestione: ", "")
+        return (f"non subito: lo ricorderei sul segnale aperto e lo farei quando il prezzo arriva al suo TP{r['at_tp']} "
+                f"({_esc(what)}). Se la posizione di quel TP si chiude da sola lì, la presa di profitto è già fatta.")
+    if kind == "close_at":
+        lv = r.get("new_sl")
+        return (f"metterei la chiusura a {lv:g} su tutte le posizioni del canale: se è dalla parte della perdita diventa "
+                "lo SL (solo se è più stretto di quello che c'è), se è dalla parte del profitto diventa il TP. Così si "
+                "chiude tutto lì anche a programma chiuso." if lv is not None else None)
+    if kind == "partial" and r.get("worst"):
+        n = r.get("worst_n")
+        return ((f"chiuderei le {n} posizioni peggiori del segnale" if n else
+                 "chiuderei circa metà delle posizioni del segnale, partendo dalle peggiori (BUY: entrate più alte; "
+                 "SELL: più basse; a parità quelle col TP più vicino); con una sola posizione ne chiuderei metà")
+                + (" e metterei lo SL a pareggio sulle altre." if r.get("also_breakeven") else "."))
     fn = _KIND_BEH.get(kind)
     if fn is None:
         return None

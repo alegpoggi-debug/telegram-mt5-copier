@@ -1083,6 +1083,9 @@ def analyze(messages: list[dict], s: dict, resolve, rates_for, spreads: dict | N
             rm.note = "entrata in più"
             continue
         evs = []
+        if r.get("at_tp") or kind == "close_at":
+            rm.note = "istruzione al TP / a un prezzo (il Radar non la simula)"
+            continue
         if kind == "breakeven":
             evs.append(("breakeven", r.get("be_offset_pips")))
         elif kind == "move_tp" and r.get("new_tp") is not None:
