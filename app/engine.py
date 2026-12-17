@@ -141,9 +141,6 @@ class Engine:
         self.journal: collections.deque = collections.deque(maxlen=80)   # ultimi messaggi e cosa ne è stato
         # segnali arrivati senza Stop Loss («GOLD BUY NOW»): aspettano SL e TP nel messaggio dopo del canale
         self.waiting: dict = {}
-        # «GOLD BUY NOW» senza livelli con «entra subito»: posizioni già aperte con SL provvisorio che aspettano SL e
-        # TP del canale (canale → segnale, lato, quando)
-        self.instant: dict = {}
         # cosa è stato fatto di ogni messaggio (canale, id) → tipo: se il canale lo modifica dopo, un'istruzione già
         # eseguita («chiudete metà») non si ripete
         self.done_msgs: collections.OrderedDict = collections.OrderedDict()
@@ -619,21 +616,7 @@ class Engine:
             dup = self._duplicate(fingerprint(r), s, edited)
             if dup:
                 return [dup]
-            inst = self.instant.get(cid)
-            if inst and time.time() - inst["t"] <= LEVELS_WAIT:
-                bare = r["sl"] is None and not r.get("sl_pips") and not r["tps"] and not r.get("tp_pips")
-                if bare and r["side"] == inst["side"]:
-                    return [f"già entrato al «{inst['side'].upper()} NOW» di prima: aspetto SL e TP del canale"]
-                if not bare and r["side"] == inst["side"] and (r["sl"] is not None or r.get("sl_pips")):
-                    self.instant.pop(cid, None)
-                    self.waiting.pop(cid, None)
-                    return await self._complete_instant(inst, r, s, msg_id, text)
             self.waiting.pop(cid, None)              # un segnale nuovo prende il posto di quello in attesa
-            if r["sl"] is None and not r.get("sl_pips") and s["no_sl_mode"] == "ignore" and not s["reverse"] \
-                    and s.get("instant_entry", True) and not r["tps"] and not r.get("tp_pips") \
-                    and r.get("sl_invalid") is None and r.get("tp_invalid") is None \
-                    and r.get("order_type", "market") == "market":
-                return await self._open_instant(r, s, cid, channel, msg_id, text)
             if r["sl"] is None and not r.get("sl_pips") and s["no_sl_mode"] == "ignore" and not s["reverse"]:
                 # «GOLD BUY NOW»: molti canali mandano SL e TP subito dopo, in un altro messaggio
                 self.waiting[cid] = {"t": time.time(), "r": dict(r), "msg_id": msg_id, "text": text}
@@ -643,12 +626,6 @@ class Engine:
             return await self.open_signal(r, s, key)
         if kind in ("none", "ignore"):
             return []
-        inst = self.instant.get(cid)
-        if inst and kind == "levels" and time.time() - inst["t"] <= LEVELS_WAIT and reply_id in (None, inst["msg_id"]):
-            self.instant.pop(cid, None)
-            self.waiting.pop(cid, None)
-            r2 = dict(r, kind="signal", side=inst["side"], symbol=r.get("symbol") or inst["symbol"])
-            return await self._complete_instant(inst, r2, s, msg_id, text)
         w = self.waiting.get(cid)
         if w and kind in ("levels", "move_sl"):
             age = time.time() - w["t"]
@@ -675,10 +652,6 @@ class Engine:
         targets = self._targets(cid, reply_id, r.get("symbol"), s, before=r.get("_t"), keys=r.get("_ai_keys"))
         pos = [t for t in targets if t[0] == "pos"]
         ords = [t for t in targets if t[0] == "ord"]
-        if r.get("at_tp") and kind in ("breakeven", "partial", "close"):
-            return await self._add_rule(r, s, targets, text)
-        if kind == "close_at":
-            return await self._close_at(r, s, pos)
         if kind == "cancel":
             if not s["follow_cancel"]:
                 return ["'cancella' del canale disattivato nelle impostazioni"]
@@ -689,7 +662,7 @@ class Engine:
             if not s["follow_breakeven"]:
                 return ["'SL a pareggio' del canale disattivato nelle impostazioni"]
             off = int(round(r["be_offset_pips"] * 10)) if r.get("be_offset_pips") else None   # «SL a +20 pips»
-            return await self.breakeven([p[1]["ticket"] for p in pos], offset_points=off, channel=True, smart=True)
+            return await self.breakeven([p[1]["ticket"] for p in pos], offset_points=off, channel=True)
         if kind in ("move_sl", "move_tp"):
             what = "SL" if kind == "move_sl" else "TP"
             if not s["follow_move_sl" if kind == "move_sl" else "follow_move_tp"]:
@@ -738,16 +711,11 @@ class Engine:
         if kind == "partial":
             if not s["follow_partial"]:
                 return ["'chiusura parziale' del canale disattivata nelle impostazioni"]
-            if r.get("worst"):
-                out = await self._close_worst(pos, r, s)
-            else:
-                pos_ok, out = self._in_profit(pos, r)
-                if pos_ok:
-                    out += await self.close([p[1]["ticket"] for p in pos_ok], r.get("percent") or s["partial_percent"])
+            out = await self.close([p[1]["ticket"] for p in pos], r.get("percent") or s["partial_percent"])
             if r.get("also_breakeven") and s["follow_breakeven"]:
                 await asyncio.sleep(1.2)
                 self.state = self.bridge.read_state() if self.bridge else self.state
-                out += await self.breakeven([p[1]["ticket"] for p in pos], channel=True, smart=True)
+                out += await self.breakeven([p[1]["ticket"] for p in pos], channel=True)
             elif r.get("also_new_sl") is not None and s["follow_move_sl"]:
                 # «Close half and move SL to 2350»: anche il nuovo SL sulla parte che resta
                 await asyncio.sleep(1.2)
@@ -775,291 +743,6 @@ class Engine:
                 out += await self.breakeven([p[1]["ticket"] for p in pos], channel=True)
             return out or ["impostato: non fare nulla al 'TP raggiunto'"]
         return []
-
-    # ---------------------------------------------------------------- entrata subito e istruzioni condizionate
-    def _typical_levels(self, cid, symbol) -> tuple[float | None, int]:
-        """Dai segnali completi più recenti dello stesso canale: distanza tipica entrata-SL (mediana) e quanti TP
-        mette di solito. (None, 0) se non ce ne sono."""
-        dists, counts = [], []
-        for k in sorted(self.db.data["signals"], key=int, reverse=True):
-            sg = self.db.data["signals"][k]
-            if sg.get("chat_id") != cid or sg.get("instant"):
-                continue
-            if symbol and sg.get("symbol") and _base(sg["symbol"])[:6] != _base(symbol)[:6]:
-                continue
-            try:
-                e, sl = float(sg.get("entry") or 0), float(sg.get("sl") or 0)
-            except (TypeError, ValueError):
-                continue
-            if e and sl and abs(e - sl) / e < 0.05:
-                dists.append(abs(e - sl))
-                counts.append(len(sg.get("tps") or []))
-            if len(dists) >= 15:
-                break
-        if not dists:
-            return None, 0
-        dists.sort()
-        counts.sort()
-        return dists[len(dists) // 2], counts[len(counts) // 2]
-
-    async def _open_instant(self, r, s, cid, channel, msg_id, text) -> list[str]:
-        """«GOLD BUY NOW» senza livelli: si entra subito a mercato con uno SL provvisorio (la distanza entrata-SL
-        tipica degli ultimi segnali del canale, o lo «SL predefinito») e senza TP. Quando il canale manda il segnale
-        completo (di solito entro un minuto o due) le posizioni prendono il SUO SL e i SUOI TP (_complete_instant)."""
-        sym = self.resolve_symbol(r.get("symbol") or "") or r.get("symbol")
-        pt = self._point(sym) if sym else 0.0
-        if not pt and sym and self.bridge is not None and not s["dry_run"]:
-            q = await self._quote(sym)                 # simbolo senza posizioni aperte: il punto lo dice MetaTrader
-            pt = (q[2] if q else 0.0) or 0.0
-        dist, n_tps = self._typical_levels(cid, r.get("symbol"))
-        pts = int(round(dist / pt)) if dist and pt else int(s["default_sl_points"])
-        pts = max(pts, 1)
-        r2 = dict(r, sl=None, sl_pips=pts / 10, tps=[], tp_pips=[0.0] * max(1, n_tps), entry=None, entry2=None,
-                  order_type="market", info="entrata subito al «buy/sell now», SL provvisorio")
-        key = self.db.new(channel, cid, msg_id, text, dict(r2, entry=r.get("entry")))
-        sig = self.db.get(key)
-        sig["instant"] = True
-        self.db.save()
-        self.instant[cid] = {"t": time.time(), "key": key, "side": r["side"], "symbol": r.get("symbol"),
-                             "msg_id": msg_id}
-        out = await self.open_signal(r2, s, key)
-        if sig.get("tickets") or (s["dry_run"] and not any(x.startswith("NON eseguito") for x in out)):
-            head = (f"«{r['side'].upper()} NOW» senza livelli: entro subito a mercato con SL provvisorio a {pts} punti "
-                    f"({'distanza tipica dei segnali del canale' if dist else 'SL predefinito'}) e senza TP; appena "
-                    "il canale manda SL e TP li metto quelli giusti")
-            return [head] + out
-        # niente aperto (bloccato, limiti…): si aspetta il segnale completo come prima
-        if self.instant.get(cid, {}).get("key") == key:
-            self.instant.pop(cid, None)
-        self.waiting[cid] = {"t": time.time(), "r": dict(r), "msg_id": msg_id, "text": text}
-        return out + [f"aspetto {LEVELS_WAIT // 60} minuti che il canale mandi SL e TP"]
-
-    async def _complete_instant(self, inst, r, s, msg_id, text) -> list[str]:
-        """Il segnale completo dopo il «BUY NOW»: le posizioni già aperte prendono il suo SL e i suoi TP (nello stesso
-        ordine di «TP da copiare»: la prima il primo TP scelto…). Se il prezzo è già oltre lo SL del canale la
-        posizione si chiude (il canale sarebbe già fuori)."""
-        key = inst["key"]
-        sig = self.db.get(key) or {}
-        tickets = [t for t in (sig.get("tickets") or []) if self._find(t)[0] == "pos"]
-        sl = r.get("sl")
-        tps = list(r.get("tps") or [])
-        if tps:
-            tps = [tps[i - 1] for i in picked_tps(s, len(tps))]
-            mode = s["multi_tp_mode"]
-            if mode == "first":
-                tps = tps[:1]
-            elif mode == "last":
-                tps = tps[-1:]
-            elif mode == "index":
-                tps = [tps[min(max(1, s["tp_index"]) - 1, len(tps) - 1)]]
-        sig.update(sl=sl, tps=list(r.get("tps") or []), entry=r.get("entry"), instant=False,
-                   text=(sig.get("text", "") + "\n" + text)[:1500])
-        if r.get("entry2") is not None:
-            sig["entry2"] = r["entry2"]
-        sig.setdefault("extra_msgs", []).append(msg_id)
-        self.db.save()
-        out = ["segnale completo arrivato: metto SL e TP del canale sulle posizioni aperte al «NOW»"]
-        if not tickets:
-            return out + ["nessuna posizione aperta al «NOW» (già chiusa?): niente da completare"]
-        if sl is None and r.get("sl_pips"):
-            sl = None                                  # SL in pips: resta quello provvisorio
-        for i, t in enumerate(tickets):
-            _k, p = self._find(t)
-            tp = tps[min(i, len(tps) - 1)] if tps else None
-            new_sl = sl
-            if new_sl is not None:
-                why = level_problem("move_sl", p, new_sl)
-                if why and "parte sbagliata" in why:
-                    out.append(f"#{t}: il prezzo è già oltre lo SL del canale {new_sl:g}: chiudo la posizione")
-                    out += await self.close([t], 100)
-                    continue
-                if why:
-                    out.append(f"#{t}: SL {new_sl:g} non messo ({why}), resta quello provvisorio")
-                    new_sl = None
-            if tp is not None and "parte sbagliata" in (level_problem("move_tp", p, tp) or ""):
-                out.append(f"#{t}: TP {tp:g} già superato: chiudo la posizione in profitto")
-                out += await self.close([t], 100)
-                continue
-            out += await self.modify([t], sl=new_sl, tp=tp)
-        return out
-
-    def _in_profit(self, pos, r) -> tuple[list, list[str]]:
-        """«Take some profits», «milk profits»: si prende profitto solo dalle posizioni in guadagno. Chiudere una parte
-        di una posizione in perdita non è «prendere profitto» (il programma magari è entrato peggio del canale):
-        quelle restano come sono, con il loro SL. Gli altri parziali («close half») valgono per tutte."""
-        if not r.get("profits"):
-            return pos, []
-        ok, notes = [], []
-        for k_, p in pos:
-            sgn = 1 if p["side"] == "buy" else -1
-            if (p["price_current"] - p["price_open"]) * sgn > 0:
-                ok.append((k_, p))
-            else:
-                notes.append(f"#{p['ticket']}: in perdita (entrata {p['price_open']:g}, prezzo {p['price_current']:g}): "
-                             "«prendere profitto» qui non ha senso, la lascio com'è")
-        if not ok and not notes:
-            notes.append("nessuna posizione")
-        return ok, notes
-
-    async def _close_worst(self, pos, r, s) -> list[str]:
-        """«Close worst entries»: si chiudono per intero le posizioni peggiori (BUY: entrate più alte; SELL: più
-        basse; a parità quelle col TP più vicino), circa la metà (o quante ne dice il messaggio). Con una sola
-        posizione se ne chiude una parte."""
-        items = [p[1] for p in pos]
-        if not items:
-            return ["nessuna posizione da chiudere"]
-        pct = r.get("percent") or 50
-        if len(items) == 1:
-            return await self.close([items[0]["ticket"]], pct)
-
-        def order(p):
-            worse = -p["price_open"] if p["side"] == "buy" else p["price_open"]
-            near = abs((p.get("tp") or 0) - p["price_current"]) if p.get("tp") else float("inf")
-            return (worse, near)
-        items.sort(key=order)
-        n = r.get("worst_n") or int(len(items) * pct / 100 + 0.5)
-        n = max(1, min(n, len(items) - 1)) if not r.get("worst_n") else max(1, min(n, len(items)))
-        pick = items[:n]
-        out = [f"chiudo le {n} posizioni peggiori su {len(items)}: "
-               + ", ".join(f"#{p['ticket']} (entrata {p['price_open']:g})" for p in pick)]
-        return out + await self.close([p["ticket"] for p in pick], 100)
-
-    async def _close_at(self, r, s, pos) -> list[str]:
-        """«If it hits 4972 I'll close everything»: il canale chiude tutto se il prezzo arriva lì. Dalla parte della
-        perdita diventa lo SL (solo se è più stretto di quello che c'è), dalla parte del profitto il TP (solo per le
-        posizioni col TP più lontano). Lo fa MetaTrader, anche a programma chiuso."""
-        if not s["follow_close"]:
-            return ["'chiudete' del canale disattivato nelle impostazioni"]
-        lv = r.get("new_sl")
-        if lv is None or not pos:
-            return ["nessuna posizione aperta a cui applicare il messaggio"]
-        out = []
-        for _k, p in pos:
-            buy = p["side"] == "buy"
-            loss_side = (lv < p["price_current"]) if buy else (lv > p["price_current"])
-            if loss_side:
-                if p.get("sl") and ((buy and p["sl"] >= lv) or (not buy and p["sl"] <= lv)):
-                    out.append(f"#{p['ticket']}: SL {p['sl']:g} già più stretto di {lv:g}, lo lascio")
-                    continue
-                why = level_problem("move_sl", p, lv)
-                if why:
-                    out.append(f"#{p['ticket']}: chiusura a {lv:g} non messa ({why})")
-                    continue
-                out.append(f"#{p['ticket']}: chiude tutto a {lv:g} → SL a {lv:g}")
-                out += await self.modify([p["ticket"]], sl=lv)
-            else:
-                if p.get("tp") and ((buy and p["tp"] <= lv) or (not buy and p["tp"] >= lv)):
-                    out.append(f"#{p['ticket']}: TP {p['tp']:g} arriva prima di {lv:g}, lo lascio")
-                    continue
-                why = level_problem("move_tp", p, lv)
-                if why:
-                    out.append(f"#{p['ticket']}: chiusura a {lv:g} non messa ({why})")
-                    continue
-                out.append(f"#{p['ticket']}: chiude tutto a {lv:g} → TP a {lv:g}")
-                out += await self.modify([p["ticket"]], tp=lv)
-        return out
-
-    async def _add_rule(self, r, s, targets, text) -> list[str]:
-        """«At TP1 close worst entries», «Once we hit TP2 set breakeven»: l'istruzione si ricorda sul segnale e si
-        esegue quando il prezzo arriva a quel TP (_run_rules). Se il prezzo c'è già, subito."""
-        n = int(r["at_tp"])
-        keys = {}
-        for _k, it in targets:
-            if _k != "pos":
-                continue
-            key = self.db.key_for(it["ticket"], it.get("comment", ""))
-            if key is not None:
-                keys.setdefault(key, []).append(it)
-        if not keys:
-            return ["nessuna posizione aperta a cui applicare il messaggio"]
-        out = []
-        act = {k: v for k, v in r.items() if k in ("kind", "percent", "worst", "worst_n", "also_breakeven",
-                                                    "be_offset_pips", "profits")}
-        for key, its in keys.items():
-            sig = self.db.get(key) or {}
-            tps = [float(x) for x in (sig.get("tps") or []) if isinstance(x, (int, float)) and x]
-            if len(tps) < n:
-                out.append(f"segnale #{key}: non ha il TP{n}, istruzione ignorata")
-                continue
-            lv = tps[n - 1]
-            # le posizioni che si chiudono da sole al TP{n} o prima fanno già la «presa di profitto» di quel momento
-            covered = any((self._tp_slot(it, sig) or 99) <= n for it in its)
-            rule = {"tp_n": n, "level": lv, "r": act, "text": text[:200], "covered": covered, "t": time.time()}
-            buy = its[0]["side"] == "buy"
-            now = its[0]["price_current"]
-            if (buy and now >= lv) or (not buy and now <= lv):
-                out.append(f"il prezzo è già al TP{n} ({lv:g}): eseguo subito")
-                out += await self._do_rule(key, rule, s)
-                continue
-            sig.setdefault("rules", []).append(rule)
-            self.db.save()
-            out.append(f"ricordato sul segnale #{key}: quando il prezzo arriva al TP{n} ({lv:g}) → "
-                       + describe(dict(act, at_tp=None, kind=act["kind"])).replace("Gestione: ", ""))
-        return out
-
-    async def _do_rule(self, key, rule, s) -> list[str]:
-        act = dict(rule["r"])
-        kind = act.get("kind")
-        sig = self.db.get(key) or {}
-        pos = [("pos", p) for p in self.my_positions() if self.db.key_for(p["ticket"], p["comment"]) == key]
-        if not pos:
-            return ["nessuna posizione ancora aperta"]
-        out = []
-        if kind == "close":
-            if not s["follow_close"]:
-                return ["'chiudete' del canale disattivato nelle impostazioni"]
-            return await self.close([p[1]["ticket"] for p in pos], 100)
-        if kind == "partial":
-            if not s["follow_partial"]:
-                out.append("'chiusura parziale' del canale disattivata nelle impostazioni")
-            elif rule.get("covered"):
-                out.append(f"presa di profitto al TP{rule['tp_n']}: già fatta dalla posizione che si chiude a quel TP")
-            elif act.get("worst"):
-                out += await self._close_worst(pos, act, s)
-            else:
-                pos_ok, notes = self._in_profit(pos, act)
-                out += notes
-                if pos_ok:
-                    out += await self.close([p[1]["ticket"] for p in pos_ok], act.get("percent") or s["partial_percent"])
-            if not act.get("also_breakeven"):
-                return out
-        if s["follow_breakeven"]:
-            if out:
-                await asyncio.sleep(1.2)
-                self.state = self.bridge.read_state() if self.bridge else self.state
-            left = [p["ticket"] for p in self.my_positions() if self.db.key_for(p["ticket"], p["comment"]) == key]
-            out += await self.breakeven(left, channel=True, smart=True)
-        else:
-            out.append("'SL a pareggio' del canale disattivato nelle impostazioni")
-        return out
-
-    async def _run_rules(self):
-        """Istruzioni «al TP…» ricordate: si eseguono quando il prezzo arriva a quel TP."""
-        positions = self.my_positions()
-        if not positions:
-            return
-        by_key: dict = {}
-        for p in positions:
-            k = self.db.key_for(p["ticket"], p["comment"])
-            if k is not None:
-                by_key.setdefault(k, []).append(p)
-        for key, ps in by_key.items():
-            sig = self.db.get(key)
-            if not sig or not sig.get("rules"):
-                continue
-            buy = ps[0]["side"] == "buy"
-            px = ps[0]["price_current"]
-            due = [x for x in sig["rules"] if (buy and px >= x["level"]) or (not buy and px <= x["level"])]
-            if not due:
-                continue
-            sig["rules"] = [x for x in sig["rules"] if x not in due]
-            self.db.save()
-            s = self.settings_for(sig.get("chat_id"))
-            for rule in due:
-                self.ui.on_log(f"prezzo al TP{rule['tp_n']} ({rule['level']:g}) del segnale #{key}: eseguo «"
-                               f"{rule['text'][:80]}»", "ok")
-                for x in await self._do_rule(key, rule, s):
-                    self.ui.on_log(f"  → {x}", "trade")
 
     async def _add_entry(self, r, s, targets) -> list[str]:
         """«Aggiungi un'entrata a 3633»: una posizione in più sullo stesso segnale (stesso SL e stessi TP, se il
@@ -1696,7 +1379,7 @@ class Engine:
                                         f"modifica {it['symbol']} #{t} SL {sl if sl is not None else '='} TP {tp if tp is not None else '='}"))
         return out
 
-    async def breakeven(self, tickets, offset_points=None, channel: bool = False, smart: bool = False) -> list[str]:
+    async def breakeven(self, tickets, offset_points=None, channel: bool = False) -> list[str]:
         """SL a pareggio. channel=True (pareggi del canale e automatici: «SL a pareggio», «TP raggiunto», «chiudete
         metà e pareggio», dopo il TP1, dopo X punti): lo SL va ESATTAMENTE all'entrata scritta dal canale (vedi
         radar.channel_be_level), anche se il programma è entrato più su o più giù, così non si chiude «a pareggio»
@@ -1724,45 +1407,10 @@ class Engine:
             if p["sl"] and not back and ((sgn > 0 and p["sl"] >= be) or (sgn < 0 and p["sl"] <= be)):
                 out.append(f"#{t} già a pareggio o meglio (SL {p['sl']:g})")
                 continue
-            if smart:
-                why = self._be_senseless(p, be)
-                if why:
-                    out.append(f"#{t}: pareggio del canale NON messo: {why}")
-                    continue
             if note:
                 out.append(note)
             out += await self.modify([t], sl=round(be, 8))
         return out or ["nessuna posizione da portare a pareggio"]
-
-    def _be_senseless(self, p, be) -> str | None:
-        """Il «metti a pareggio» del canale ha senso adesso per questa posizione? Il prezzo deve essere già andato in
-        guadagno oltre il pareggio di almeno il 10% del rischio del segnale (distanza tra entrata e SL; senza SL: il
-        10% della strada verso il TP1) e di almeno 2 volte lo spread. Se è appena sopra, lo SL a pareggio verrebbe preso
-        subito dal normale movimento del prezzo e la posizione si chiuderebbe a zero invece di arrivare al TP.
-        Ritorna il motivo per NON farlo, o None."""
-        sgn = 1 if p["side"] == "buy" else -1
-        gain = (p["price_current"] - be) * sgn
-        k = self.db.key_for(p["ticket"], p.get("comment", ""))
-        sig = self.db.get(k) if k is not None else None
-        try:
-            entry = float((sig or {}).get("entry") or p["price_open"])
-            sl = float((sig or {}).get("sl") or p.get("sl") or 0)
-        except (TypeError, ValueError):
-            entry, sl = p["price_open"], 0.0
-        risk = (entry - sl) * sgn if sl else 0.0
-        if risk > 0:
-            need = 0.1 * risk
-        else:
-            tps = [float(x) for x in ((sig or {}).get("tps") or []) if isinstance(x, (int, float)) and x]
-            tp1 = next((x for x in tps if (x - be) * sgn > 0), None) or (float(p["tp"]) if p.get("tp") else None)
-            need = 0.1 * abs(tp1 - be) if tp1 and (tp1 - be) * sgn > 0 else 0.0
-        info = ((self.state or {}).get("symbols") or {}).get(p["symbol"]) or {}
-        spread = (info.get("ask") or 0) - (info.get("bid") or 0)
-        need = max(need, 2 * spread if spread > 0 else 0.0)
-        if gain < need:
-            return (f"il prezzo {p['price_current']:g} è solo {max(gain, 0):.5g} oltre il pareggio {be:g} (serve almeno "
-                    f"{need:.5g}): lo SL lì verrebbe preso subito dal normale movimento. Lo tengo dov'è")
-        return None
 
     def _be_level(self, p, ps, pips_pts=None) -> tuple[float | None, str]:
         """(livello del pareggio, nota per il registro). Di base esattamente l'entrata scritta dal canale (+ i pips di
@@ -1894,15 +1542,6 @@ class Engine:
             await self._expire_pending()
         except Exception:
             log.exception("scadenza ordini")
-        try:
-            await self._run_rules()
-        except Exception:
-            log.exception("istruzioni al TP")
-        for cid, inst in list(self.instant.items()):
-            if time.time() - inst["t"] > LEVELS_WAIT:
-                self.instant.pop(cid, None)
-                self.ui.on_log(f"[{self.channels.get(cid, cid)}] il canale non ha mandato SL e TP dopo il "
-                               f"«{inst['side'].upper()} NOW»: le posizioni restano con lo SL provvisorio e senza TP", "warn")
         positions = {p["ticket"]: p for p in self.my_positions()}
         # 1) TP preso su una posizione → pareggio sulle altre dello stesso segnale
         if self._prev_positions:

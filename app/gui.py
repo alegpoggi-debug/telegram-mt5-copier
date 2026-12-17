@@ -1634,10 +1634,6 @@ class SettingsDialog(QDialog):
         l3.addWidget(self.slpts_wrap)
         self.cb_nosl.currentIndexChanged.connect(lambda _i: self.slpts_wrap.setVisible(self.cb_nosl.currentData() == "default"))
         self.slpts_wrap.setVisible(s["no_sl_mode"] == "default")
-        self.sw_instant = Switch(s.get("instant_entry", True))
-        self._row(l3, "«BUY NOW» senza livelli: entra subito", "Il canale scrive solo «GOLD BUY NOW» e manda SL e TP un "
-                  "attimo dopo: entra subito con uno SL provvisorio, poi mette SL e TP del canale sulle stesse posizioni. "
-                  "Spento: aspetta il segnale completo.", self.sw_instant)
         lay.addWidget(c3)
 
         # entrata: prezzo del segnale, Stop Loss, spread
@@ -1873,7 +1869,6 @@ class SettingsDialog(QDialog):
             "max_tps": 0,                       # ora si sceglie dal menu «TP da copiare»
             "no_sl_mode": self.cb_nosl.currentData(),
             "default_sl_points": self.sp_slpts.value(),
-            "instant_entry": self.sw_instant.isChecked(),
             "be_on_tp1": self.sw_be.isChecked(),
             "follow_breakeven": self.sw_follow_be.isChecked(),
             "be_price": self.cb_be_price.currentData(),

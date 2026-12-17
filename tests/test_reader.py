@@ -284,8 +284,7 @@ async def two_messages():
     base = {k: v for k, v in DEFAULTS.items() if not k.startswith("tg_")}
     base.update({"mt5_dir": str(common), "dry_run": False, "max_trades_per_symbol": 99, "max_open_trades": 99,
                  "max_total_lots": 99, "ignore_duplicates": False, "days": list(range(7)), "zone_wait": False,
-                 "multi_tp_mode": "split", "fixed_lot": 0.02,
-                 "instant_entry": False})     # «entra subito» spento: qui si prova l'attesa dei livelli (test_mofx l'altro)
+                 "multi_tp_mode": "split", "fixed_lot": 0.02})
     eng.settings.update(base)
     eng.setup_bridge()
     eng.channels = {-1: "Canale"}

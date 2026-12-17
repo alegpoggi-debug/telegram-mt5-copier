@@ -455,45 +455,37 @@ def _parse(text: str, s: dict, broker_symbols: list[str] | None = None) -> dict:
     if _has(t, _kw(s, "kw_cancel")) and not _CANCEL_NOT.search(t):
         res["kind"] = "cancel"
     elif lvl_if:
-        # «If it hits 4972 I'll close everything»: chiudere tutto se il prezzo arriva lì
-        res["kind"] = "close_at"
-        res["new_sl"] = float(lvl_if.group(1) or lvl_if.group(2))
+        # «If it hits 4972 I'll close everything»: il canale dice cosa FARÀ se succede: adesso non c'è niente da fare
+        res["kind"] = "ignore"
+        res["info"] = (f"il canale dice che chiuderà se il prezzo arriva a {float(lvl_if.group(1) or lvl_if.group(2)):g}: "
+                       "non è un ordine per adesso, non tocco niente")
     elif _OUT_NOW.search(t) and not worst and not cond:
         res["kind"] = "close"                    # «Out of this trade now»
     elif _BE_HIT.search(t) and not be_set and not worst and not cond:
         # «Breakeven hit»: le posizioni si sono chiuse a pareggio (informazione). «Breakeven hit, out of all trades»:
-        # chiudere anche quelle rimaste
+        # il canale è fuori da tutto
         if _kw_cmd(t, _kw(s, "kw_close_all")) or _OUT_ALL.search(t):
             res["kind"] = "close"
             res["info"] = "pareggio preso, il canale è fuori da tutto"
         else:
             res["kind"] = "ignore"
             res["info"] = "informazione: pareggio preso (non è un'istruzione)"
-    elif worst or (cond and (_kw_cmd(t, _kw(s, "kw_close_partial")) or be_set or _kw_cmd(t, _kw(s, "kw_breakeven"))
-                             or _BE_RE.search(t) or re.search(r"\bCLOS\w*\b|\bTAKE\b|\bMILK", t))):
-        if worst:                                # «Close worst entries»: chiudere le entrate peggiori (metà)
-            res["kind"] = "partial"
-            res["worst"] = True
-            n = re.search(r"\b(?:WORST|TOP|FIRST|BAD|HIGHEST|UPPER|EARLY|LAST)\s+(\d)\s+(?:ENTR|TRADE|POSITION)", t)
-            res["worst_n"] = int(n.group(1)) if n else None
-            res["percent"] = float(pct.group(1)) if pct else 50.0
-            if be_set or _kw_cmd(t, _kw(s, "kw_breakeven")) or _BE_RE.search(t):
-                res["also_breakeven"] = True
-        elif (_kw_cmd(t, _kw(s, "kw_close_partial")) or re.search(r"\bTAKE\b|\bMILK|\bPROFIT", t)) and \
-                not re.search(r"\bCLOSE\s+(?:ALL|EVERYTHING|THE\s+TRADE)\b", t):
-            res["kind"] = "partial"
-            res["percent"] = float(pct.group(1)) if pct else (50.0 if half else None)
-            if be_set or _kw_cmd(t, _kw(s, "kw_breakeven")) or _BE_RE.search(t):
-                res["also_breakeven"] = True
-        elif be_set or _kw_cmd(t, _kw(s, "kw_breakeven")) or _BE_RE.search(t):
+    elif cond and (_kw_cmd(t, _kw(s, "kw_close_partial")) or be_set or _kw_cmd(t, _kw(s, "kw_breakeven"))
+                   or _BE_RE.search(t) or re.search(r"\bCLOS\w*\b|\bTAKE\b|\bMILK", t)):
+        # «At TP1 close worst entries», «Once we hit TP2 set breakeven»: cosa farà il canale QUANDO arriva al TP. Adesso
+        # non c'è niente da fare (al TP le posizioni si gestiscono con le tue impostazioni: TP, pareggio dopo il TP1)
+        res["kind"] = "ignore"
+        res["info"] = (f"istruzione per quando il prezzo arriva al TP{next(g for g in cond.groups() if g)}: "
+                       "adesso non c'è niente da fare")
+    elif worst:
+        # «Close worst entries»: il canale chiude le SUE entrate peggiori (le sue entrate sono a livelli diversi).
+        # Le tue posizioni non sono quelle: non si chiude niente. Se nello stesso messaggio c'è il pareggio, vale quello
+        if be_set or _kw_cmd(t, _kw(s, "kw_breakeven")) or _BE_RE.search(t):
             res["kind"] = "breakeven"
-        elif re.search(r"\b(?:MORE|SOME|FEW|HALF|PARTIAL\w*)\b", t):
-            res["kind"] = "partial"              # «At TP2 I'll be closing more»: un'altra parte, non tutto
-            res["percent"] = 50.0 if half else None
+            res["info"] = "il canale chiude le sue entrate peggiori (quelle non le chiudo): metto solo il pareggio"
         else:
-            res["kind"] = "close"
-        if cond:                                 # «At TP1 close worst entries», «Once we hit TP2 set breakeven»
-            res["at_tp"] = int(next(g for g in cond.groups() if g))
+            res["kind"] = "ignore"
+            res["info"] = "il canale chiude le sue entrate peggiori: non riguarda le tue posizioni, non chiudo niente"
     elif _LAST_ENTRIES.search(t):
         res["kind"] = "close"                    # «Closing the last 2 entries now»: fuori anche dalle ultime
     elif _kw_cmd(t, _kw(s, "kw_close_partial")) or _PARTIAL_RE.search(t) or (be_set and re.search(
@@ -560,13 +552,11 @@ def _parse(text: str, s: dict, broker_symbols: list[str] | None = None) -> dict:
         res["kind"] = "signal"
         res["side"] = side
         res["info"] = "; ".join(x for x in (res.get("info"), "segnale senza SL e senza TP") if x)
-    if res["kind"] == "partial" and not res.get("worst") and re.search(r"PROFI|\bMILK", t):
-        res["profits"] = True                    # «take some profits»: solo dalle posizioni in guadagno
-    if res["kind"] == "close" and not res.get("at_tp") and _IF_COND.search(t):
+    if res["kind"] == "close" and _IF_COND.search(t):
         res["guarded"] = res["kind"]             # «Will close it if it passes 99», «If I close all now…»: condizione
         res["kind"] = "ignore"
         res["info"] = "chiusura solo se succede qualcosa (condizione non chiara): non chiudo adesso"
-    if res["kind"] in ("partial", "close", "breakeven") and not res.get("at_tp") and (_READY.search(t) or (
+    if res["kind"] in ("partial", "close", "breakeven") and (_READY.search(t) or (
             _NOT_YET.search(t) and not re.search(r"\bNOW+\b|\bADESSO\b|\bSUBITO\b", t))):
         res["guarded"] = res["kind"]             # «Be ready to reduce risk», «I'll get ready to milk profits shortly»
         res["kind"] = "ignore"
@@ -957,7 +947,7 @@ def chatter_reason(text: str, r: dict) -> str | None:
     # il canale dice cosa fa adesso (un ordine), non un racconto. Non vale per i messaggi di chi ringrazia («@canale»,
     # «thanks Mo», «bro»): quelli sono testimonianze
     question = bool(re.search(r"\?[^\w?]*$", raw.strip()) or _QUESTION.match(raw))
-    live = kind != "signal" and (bool(_LIVE.search(raw)) or kind == "close_at" or bool(r.get("at_tp"))) \
+    live = kind != "signal" and bool(_LIVE.search(raw)) \
         and not _TESTIMONIAL.search(raw) and not question
     if kind != "signal" and _ASK_ME.search(raw):
         return "chiede ai lettori di scrivergli o di rispondere (non è un'istruzione)"
@@ -1105,26 +1095,17 @@ def describe(r: dict) -> str:
         extra = f" ({r['info']})" if r.get("info") else ""
         return (f"SEGNALE {r['side'].upper()} {r['order_type'].upper()} {r['symbol'] or '?'} — "
                 f"entrata {entry}, SL {sl}, TP {tps}{extra}")
-    if k in ("none", "ignore", "levels", "tp_hit") or not r.get("at_tp"):
-        cond = ""
-    else:
-        cond = f" quando il prezzo arriva al TP{r['at_tp']}"
     return {
-        "breakeven": "Gestione: SL a pareggio" + cond,
+        "breakeven": "Gestione: SL a pareggio",
         "move_sl": (f"Gestione: nuovo SL a {r.get('new_sl'):g}" if r.get("new_sl") is not None else
                     f"Gestione: SL al TP{r['sl_tp_n']}" if r.get("sl_tp_n") else "Gestione: nuovo SL"),
         "move_tp": (f"Gestione: nuovo TP{r.get('tp_n') or ''} a {r.get('new_tp'):g}" if r.get("new_tp") is not None
                     else "Gestione: nuovo TP"),
         "add_entry": (f"Gestione: entrata in più a {r.get('entry'):g}" if r.get("entry") is not None
                       else "Gestione: entrata in più"),
-        "close": "Gestione: chiudere le posizioni" + cond,
-        "close_at": (f"Gestione: chiudere tutto se il prezzo arriva a {r['new_sl']:g}" if r.get("new_sl") is not None
-                     else "Gestione: chiudere tutto a un prezzo"),
-        "partial": ((f"Gestione: chiudere le {r['worst_n']} entrate peggiori" if r.get("worst_n") else
-                     f"Gestione: chiudere le entrate peggiori ({format(r.get('percent') or 50, 'g')}% delle posizioni)")
-                    if r.get("worst") else
-                    f"Gestione: chiusura parziale {format(r['percent'], 'g') + '%' if r.get('percent') else ''}".rstrip())
-                   + (" + SL a pareggio" if r.get("also_breakeven") else "") + cond,
+        "close": "Gestione: chiudere le posizioni",
+        "partial": f"Gestione: chiusura parziale {format(r['percent'], 'g') + '%' if r.get('percent') else ''}"
+                   + (" + SL a pareggio" if r.get("also_breakeven") else ""),
         "cancel": "Gestione: cancellare gli ordini pendenti",
         "tp_hit": "Info: TP raggiunto",
         "levels": "Livelli: SL " + (f"{r['sl']:g}" if r.get("sl") is not None else "—") + ", TP "

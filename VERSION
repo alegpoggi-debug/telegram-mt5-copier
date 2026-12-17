@@ -1,38 +1,20 @@
-3.66
-Le istruzioni del canale si seguono solo quando hanno senso in quel momento, non parola per parola.
-- «SL a pareggio» del canale: lo mette solo se il prezzo è già andato in guadagno oltre il pareggio (almeno il 10%
-  del rischio del segnale, cioè della distanza tra entrata e SL, e almeno 2 volte lo spread). Col prezzo appena sopra
-  l'entrata lo SL verrebbe preso subito dal normale movimento e chiuderebbe a zero una posizione che poteva arrivare
-  al TP: in quel caso non lo mette e il registro dice perché. Se lo SL è già a pareggio o meglio (per esempio dopo il
-  TP1) non lo rifà. Vale anche per «chiudete metà e pareggio» e per «al TP2 metti pareggio».
-- «Take some profits», «milk profits»: chiude una parte solo delle posizioni in guadagno. Quelle in perdita (il
-  programma magari è entrato peggio del canale) restano con il loro SL. «Close half» e simili valgono per tutte.
-- Per seguire i pareggi del canale deve essere acceso «Esegui 'SL a pareggio' del canale» (Impostazioni).
-- «BUY NOW senza livelli: entra subito» resta acceso di base. Nessun dato e nessuna impostazione cancellati.
-
-Nella 3.65 (lettore per i canali dell'oro come GTMoFx, provato su 19.849 messaggi di un anno):
-- «Gold buy now» senza livelli: il programma entra SUBITO a mercato con uno SL provvisorio (la distanza tipica tra
-  entrata e SL degli ultimi segnali del canale) e senza TP; quando un minuto dopo arriva il segnale completo mette il
-  SUO SL e i SUOI TP sulle stesse posizioni (nessuna posizione doppia). Se il prezzo è già oltre lo SL del canale la
-  chiude. Si spegne in Impostazioni → Trading → «BUY NOW senza livelli: entra subito» (spento = aspetta come prima).
-- «Close worst entries», «close top/first entries», «reduce risk», «hold only best entries»: chiude circa metà delle
-  posizioni partendo dalle peggiori (BUY: entrate più alte; SELL: più basse; a parità quella col TP più vicino).
-- Istruzioni al TP: «At TP1 close worst entries», «Once we hit TP2 set breakeven», «At TP3 I'll close half profits»
-  vengono ricordate e fatte quando il prezzo arriva a quel TP del segnale (subito se c'è già). Se la posizione di quel
-  TP si chiude da sola lì, la presa di profitto è già fatta e non chiude anche le altre.
-- «If it hits 4972 I'll close everything»: la chiusura a quel prezzo diventa lo SL (solo se più stretto) o il TP.
-- «Breakeven hit» ora è solo un'informazione (prima spostava lo SL a pareggio); «Breakeven hit, out of all trades»
-  chiude quelle rimaste.
-- Frasi nuove riconosciute: «Adjust SL to…», «Moving SL to…», «Closed all now», «Closing all now», «I'm closing
-  everything now», «Out of all entries», «Milk some profits», «Take half profits», «Keep taking profits», «Set
-  breakeven no more risk», «Zero risk now», parole allungate («NOWWW», «PROFITSSSS», «BREAKEVENNN»), «I‘ll» e «don‘t»
-  con l'apostrofo storto.
-- Non sono più istruzioni: i messaggi degli iscritti («Closed all, thank you Mo», «@canale»), «PM me "closed all
-  profits"», domande («Did you set breakeven?»), «be ready to…», «if you have closed…», «will close it if…»,
-  «delete the link».
+3.67
+Tutto come nella 3.64, con il lettore che capisce molto meglio i canali dell'oro come GTMoFx.
+- Tolte le prove della 3.65 e 3.66: niente più entrata subito al «buy now» (aspetta il segnale completo, come
+  prima), niente chiusura delle «entrate peggiori», niente istruzioni eseguite «al TP…» o «se tocca X», niente
+  controlli che decidono da soli sul pareggio o sui parziali. Il programma fa quello che faceva nella 3.64.
+- Il lettore riconosce in più: «Adjust SL to…», «Moving SL to…», «Closed all now», «Closing all now», «I'm closing
+  everything now», «Out of all entries», «Breakeven hit, out of all trades», «Milk some profits», «Take half
+  profits», «Keep taking profits», «Set breakeven no more risk», «Zero risk now», «I'll set breakeven now», i segnali
+  «Gold sell nowww» e «Gold re-entry buy now…», le parole allungate («NOWWW», «PROFITSSSS», «BREAKEVENNN») e «I‘ll» o
+  «don‘t» con l'apostrofo storto.
+- Riconosce e NON esegue (non riguardano le tue posizioni o non sono ordini per adesso): «Breakeven hit» (prima
+  spostava lo SL a pareggio), «Close worst entries» (prima chiudeva tutto), «At TP1…», «Once we hit TP2…», «If it hits
+  X I'll close everything», i messaggi degli iscritti («Closed all, thanks Mo», «@canale»), «PM me…», le domande, «be
+  ready to…», «delete the link» (prima cancellava gli ordini).
 - Errori di battitura nei livelli: «TP 4122/4124/4126» con entrata 4419 diventa 4422/4424/4426 (solo se così il
   segnale torna giusto; il registro dice cosa ha corretto).
-- Il bot («prova un messaggio») spiega anche le istruzioni nuove. Nessun dato e nessuna impostazione cancellati.
+- Nessun dato e nessuna impostazione cancellati.
 
 Nella 3.64 («TP da copiare»):
 Un menu a tendina dove spunti quali TP copiare.

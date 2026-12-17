@@ -900,13 +900,8 @@ def main():
     t, _d = reply("prova questo messaggio:\nGood morning traders! Today we will make money 💰")
     check("Prova del messaggio" in t and "niente: non è un segnale" in t, "un messaggio di chiacchiere: niente", t)
     t, _d = reply("prova: GOLD BUY NOW")
-    check("Non lo copierei" not in t and "entrerei subito a mercato con uno SL provvisorio" in t,
-          "segnale senza SL: dice che entra subito con SL provvisorio e poi mette SL e TP del canale", t)
-    eng.settings.update({"instant_entry": False})
-    t, _d = reply("prova: GOLD BUY NOW")
     check("Non lo copierei" in t and "aspetterei fino a 3 minuti" in t,
-          "«entra subito» spento: dice che dal vivo aspetta SL e TP nel messaggio dopo", t)
-    eng.settings.update({"instant_entry": True})
+          "segnale senza SL: dice che dal vivo aspetta SL e TP nel messaggio dopo", t)
     t, _d = reply("prova il segnale XYZABC BUY 12 SL 10 TP 15")
     check("Prova del messaggio" in t and "non riconosco lo strumento" in t, "strumento sconosciuto: lo dice", t)
     n = len(SENT)

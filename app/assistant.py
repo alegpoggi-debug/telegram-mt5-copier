@@ -648,7 +648,7 @@ class Assistant:
         """Come il programma leggerebbe questo messaggio di un canale e cosa farebbe, con le impostazioni di adesso
         (quelle del canale, se si sa qual è). Solo una prova: non manda niente a MetaTrader."""
         from .parser import parse_message
-        from .qa import instant_applies, kind_answer
+        from .qa import kind_answer
         eng = self.engine
         body = (body or "").strip()
         try:
@@ -687,8 +687,6 @@ class Assistant:
             if row.startswith("Verrebbe inviato: "):
                 opens.append(html.escape(row[len("Verrebbe inviato: "):]))
             elif row.startswith("Non verrebbe eseguito: "):
-                if "senza Stop Loss" in row and instant_applies(s, r):
-                    continue                # «GOLD BUY NOW»: entra subito con SL provvisorio (lo spiega «Cosa farei»)
                 lines.append("⛔️ <b>Non lo copierei</b>: " + self._explain(row[len("Non verrebbe eseguito: "):]))
             elif row.startswith("Lettura finale: "):
                 lines.append(f"📖 <b>Lettura finale</b> (con l'AI): {html.escape(row[len('Lettura finale: '):])}")
