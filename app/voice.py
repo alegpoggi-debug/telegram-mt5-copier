@@ -26,7 +26,7 @@ PACKAGES = ["faster-whisper", "av"]
 IDLE_FREE = 600                 # secondi senza vocali dopo cui il modello viene tolto dalla memoria
 # parole del trading: aiutano Whisper a scriverle giuste («screenshot dell'oro», «stop loss»…)
 PROMPT = ("Domande sul trading: quanto ho guadagnato oggi, screenshot dell'oro, conto, operazioni aperte, stop loss, "
-          "take profit, pareggio, MetaTrader, Radar, canale, resoconto, chiudi, pausa, riprendi.")
+          "take profit, pareggio, MetaTrader, canale, resoconto, chiudi, pausa, riprendi.")
 
 _lock = threading.Lock()
 _model = None

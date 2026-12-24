@@ -115,10 +115,6 @@ def test_analyze():
 
     # storia nel Radar, risultati peggiori di prima, onestà, impostazioni
     cs = [case(1), case(2, open_t=900_000), case(3, open_t=2_000_000, side="buy")]
-    rs = ST.analyze(cs, {"report": {"worst_streak": 5, "winrate": 62.0, "executed": 80, "days": 30}})
-    check(rs and rs[0].key == "normal" and "👉 Rientra nella normalità" in ST.advice(rs), "per questo canale è normale")
-    rs = ST.analyze(cs, {"report": {"worst_streak": 2, "winrate": 70.0, "executed": 80, "days": 30}})
-    check(rs[0].key == "new" and "ti consiglio di smettere" in ST.advice(rs), "mai successo: allarme")
     rs = ST.analyze(cs, {"results": [1] * 14 + [1, 0, 1, 0, 0, 0, 1, 0, 0, 0]})
     check("worse" in [r.key for r in rs], "ultime 10 peggio di prima")
     rs = ST.analyze(cs, {"honesty": [{"kind": "deleted"}]})

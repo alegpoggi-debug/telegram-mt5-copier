@@ -77,7 +77,9 @@ DEFAULTS = {
     "duplicate_window_min": 10,
     "radar_channels": [],  # canali solo osservati dal Radar: lista di {"id": int, "name": str}
     "radar_days": 30,
-    "channel_overrides": {},  # impostazioni personalizzate per canale: {"id canale": {chiave: valore}}
+    "channel_overrides": {},  # impostazioni per canale delle versioni prima della 3.68 (restano salvate, non usate)
+    "general_before_merge": {},  # 3.68: le generali com'erano prima di prendere quelle del canale (non si perde niente)
+    "overrides_merged": False,  # 3.68: quelle del canale copiato sono già diventate le generali
     "removed_chats": [],
     # notifiche su Telegram (bot dell'utente)
     "notify_enabled": False,
@@ -120,6 +122,13 @@ DEFAULTS = {
     "be_after_points": 0,
     "trailing_points": 0,
     "trailing_step_points": 10,
+    # Gestione del rischio (3.68)
+    "scale_in": False,               # entrate in più se il prezzo scende verso lo SL
+    "scale_in_count": 2,             # quante entrate in più al massimo per segnale
+    "scale_in_sl_points": 300,       # l'ultima entrata in più a questi punti dallo SL
+    "scale_in_lot_pct": 100,         # lotto di ogni entrata in più, in % di quello della prima
+    "close_top_mode": "off",         # chiudi le entrate più alte: off / back (prezzo tornato lì) / tp1 (al TP1)
+    "follow_close_worst": False,     # «close worst/top entries» del canale: chiude le entrate più alte
     # Messaggi del canale
     "updates_target": "last_signal",
     "follow_edits": True,
@@ -177,7 +186,7 @@ SCHEMA = {
         ("skip_past_tp1", "Non entrare se il prezzo ha già superato il primo TP (segnale in ritardo)", "bool", None,
          "Se quando arriva il segnale il prezzo è già oltre il primo TP, il segnale è in ritardo: il programma aspetta "
          "(per il tempo di «Aspetta il prezzo del segnale») che il prezzo torni prima del TP, altrimenti lo lascia "
-         "perdere. MetaTrader comunque rifiuta le posizioni con il TP già superato. Vale anche per il Radar."),
+         "perdere. MetaTrader comunque rifiuta le posizioni con il TP già superato."),
         ("pending_expiry_min", "Scadenza ordini pendenti (minuti, 0 = mai)", "int", (0, 100000), None),
         ("no_sl_mode", "Segnali senza Stop Loss", "choice", [("ignore", "Ignora il segnale"), ("default", "Usa lo SL predefinito"), ("none", "Apri senza SL (rischioso)")], None),
         ("default_sl_points", "SL predefinito (punti)", "int", (1, 1000000), None),
@@ -204,6 +213,25 @@ SCHEMA = {
         ("be_after_points", "Sposta a pareggio dopo X punti di profitto (0 = no)", "int", (0, 1000000), None),
         ("trailing_points", "Trailing stop a X punti (0 = no)", "int", (0, 1000000), None),
         ("trailing_step_points", "Passo del trailing (punti)", "int", (1, 100000), None),
+    ],
+    "Gestione del rischio": [
+        ("scale_in", "Entrate in più se il prezzo scende verso lo SL", "bool", None,
+         "Dopo l'entrata del segnale mette degli ordini in attesa più vicini allo Stop Loss, con lo stesso SL e gli stessi "
+         "TP: se il prezzo scende un po' prima di ripartire entri anche lì, a un prezzo migliore. Gli ordini non presi si "
+         "cancellano quando il prezzo arriva al TP1 o il segnale si chiude."),
+        ("scale_in_count", "Quante entrate in più al massimo", "int", (1, 5),
+         "Divise in parti uguali tra l'entrata e il livello scelto qui sotto."),
+        ("scale_in_sl_points", "L'ultima entrata in più a quanti punti dallo SL", "int", (0, 100000),
+         "Oro: 100 punti = 1 dollaro. Per esempio 300 = l'ultima entrata 3 $ prima dello SL."),
+        ("scale_in_lot_pct", "Lotto di ogni entrata in più (% della prima)", "int", (10, 200),
+         "100 = stesso lotto della prima entrata, 50 = metà."),
+        ("close_top_mode", "Chiudi le entrate più alte", "choice",
+         [("off", "Mai da solo"), ("back", "Quando il prezzo torna lì (a circa zero)"), ("tp1", "Al TP1")],
+         "Solo se hai entrate a livelli davvero diversi (per esempio con le entrate in più): chiude quelle peggiori (BUY: "
+         "le più alte; SELL: le più basse) e tiene le migliori. Con un'entrata sola non fa niente."),
+        ("follow_close_worst", "Esegui «chiudete le entrate peggiori» del canale", "bool", None,
+         "Quando il canale scrive «close worst/top entries»: chiude le tue entrate più alte, solo se ne hai a livelli "
+         "diversi. Con un'entrata sola non fa niente."),
     ],
     "Messaggi del canale": [
         ("updates_target", "Gli aggiornamenti senza 'rispondi' valgono per", "choice", [("last_signal", "L'ultimo segnale del canale"), ("all_channel", "Tutte le posizioni del canale")], "Se il messaggio è una risposta a un segnale vale sempre per quel segnale."),
@@ -253,7 +281,7 @@ SCHEMA = {
 }
 
 
-# impostazioni che si possono personalizzare per ogni canale
+# impostazioni che prima della 3.68 si potevano personalizzare per ogni canale (servono a unirle nelle generali)
 CHANNEL_KEYS = ["lot_mode", "fixed_lot", "risk_percent", "risk_money", "multi_tp_mode", "no_sl_mode",
                 "default_sl_points", "follow_breakeven", "be_price", "be_on_tp1", "be_after_points", "be_offset_points",
                 "tp_hit_action", "tp_hit_partial_percent", "zone_wait", "zone_wait_seconds", "zone_margin_points", "skip_past_tp1",
@@ -283,12 +311,33 @@ def picked_tps(s: dict, n: int) -> list[int]:
 
 
 def for_channel(general: dict, cid) -> dict:
-    """Impostazioni valide per un canale: quelle generali con le personalizzazioni del canale."""
+    """Impostazioni valide per un canale: dalla 3.68 sono sempre quelle generali (le personalizzazioni per canale non
+    ci sono più: quelle del canale copiato sono diventate le generali, vedi merge_channel_overrides)."""
     s = dict(general)
-    over = (general.get("channel_overrides") or {}).get(str(cid)) or {}
-    s.update({k: v for k, v in over.items() if k in CHANNEL_KEYS})
     s["channel_paused"] = str(cid) in (general.get("paused_channels") or {})
     return s
+
+
+def merge_channel_overrides(data: dict) -> str | None:
+    """Una volta sola (3.68): le impostazioni personalizzate del canale che copi diventano quelle generali, così il
+    programma continua a comportarsi come prima. Le personalizzazioni restano salvate nel file (non si cancella
+    niente). Con più canali copiati personalizzati vale quello col nome di GTMoFx, se c'è; altrimenti niente.
+    Ritorna il nome del canale usato, o None."""
+    if data.get("overrides_merged"):
+        return None
+    data["overrides_merged"] = True
+    over = data.get("channel_overrides") or {}
+    copied = [c for c in (data.get("tg_channels") or []) if isinstance(c, dict) and str(c.get("id")) in over]
+    if len(copied) > 1:
+        copied = [c for c in copied if "MOFX" in str(c.get("name", "")).upper().replace(" ", "")
+                  or "GOLDTRADERMO" in str(c.get("name", "")).upper().replace(" ", "")] or []
+    if len(copied) != 1:
+        return None
+    ch = copied[0]
+    vals = {k: v for k, v in (over.get(str(ch.get("id"))) or {}).items() if k in CHANNEL_KEYS and k in data}
+    data["general_before_merge"] = {k: data[k] for k in vals}
+    data.update(vals)
+    return str(ch.get("name") or ch.get("id"))
 
 
 # valori di base delle versioni precedenti: chi non li ha cambiati riceve quelli nuovi
@@ -302,6 +351,7 @@ class SettingsStore:
         self.path = path
         self._lock = threading.Lock()
         self.data = copy.deepcopy(DEFAULTS)
+        self.merged_from = None
         backup = path.with_name(path.stem + ".bak.json")
         saved = None
         if path.exists():
@@ -326,6 +376,9 @@ class SettingsStore:
                 if saved.get(k) == old_default:
                     saved[k] = DEFAULTS[k]
             self.data.update({k: v for k, v in saved.items() if k in DEFAULTS})
+            self.merged_from = merge_channel_overrides(self.data)
+        else:
+            self.data["overrides_merged"] = True        # installazione nuova: niente da unire
         self.save()
         if isinstance(saved, dict):
             try:                                            # copia buona di riserva, una volta a ogni avvio

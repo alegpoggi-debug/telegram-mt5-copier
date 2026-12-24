@@ -8,7 +8,7 @@ import time
 from pathlib import Path
 
 from PySide6.QtCore import QEvent, QObject, QPoint, QPointF, QRectF, QSize, Qt, QTime, QTimer, QUrl, Signal
-from PySide6.QtGui import QAction, QColor, QDesktopServices, QPainter, QPixmap
+from PySide6.QtGui import QAction, QColor, QDesktopServices, QFont, QPainter, QPen, QPixmap
 from PySide6.QtWidgets import (
     QAbstractButton, QAbstractItemView, QApplication, QComboBox, QDialog, QDoubleSpinBox, QFileDialog, QFrame,
     QHBoxLayout, QHeaderView, QInputDialog, QLabel, QLineEdit, QListWidget, QListWidgetItem, QMainWindow,
@@ -19,131 +19,121 @@ from PySide6.QtWidgets import (
 from . import updater
 from .bridge import find_common_files_dir
 from .mt5_install import install_ea
-from .settings import CHANNEL_KEYS
 
-# ----------------------------------------------------------------------------- palette (marmo nero e oro)
-BG, SURFACE, SURFACE2, BORDER = "#0f0e0c", "#1b1915", "#262119", "#3d3426"
-TEXT, MUTED, FAINT = "#f2ebdf", "#b3a68f", "#7d7262"
-GREEN, RED, AMBER, BLUE = "#45c27f", "#e8695e", "#e3ac3e", "#6aa6f0"
-GOLD, GOLD_HI, GOLD_DK = "#c9a24f", "#f0d79a", "#dcb867"   # GOLD_DK: l'oro delle scritte (chiaro sul nero)
-CARD = "rgba(22, 20, 17, 220)"              # carte leggermente trasparenti: sotto si intravede il marmo
-GOLD_LINE = "rgba(201, 162, 79, 115)"
-GOLD_GRAD = f"qlineargradient(x1:0, y1:0, x2:1, y2:1, stop:0 #c9a14e, stop:0.45 {GOLD_HI}, stop:1 #a87c2c)"
-SERIF = '"Didot", "Bodoni 72", "Playfair Display", "Georgia", serif'
+# ----------------------------------------------------------------------------- palette (crema, nero caldo e oro)
+BG, SURFACE, SURFACE2, BORDER = "#f4f0e8", "#fffdf9", "#efe8dc", "#e3d9c9"
+TEXT, MUTED, FAINT = "#17140f", "#6e6455", "#a3988a"
+GREEN, RED, AMBER, BLUE = "#2e9a5f", "#c9503d", "#b7801a", "#3a6db0"
+GOLD, GOLD_HI, GOLD_DK = "#b08a4e", "#d9bb84", "#8c6b33"   # GOLD_DK: l'oro delle scritte
+INK = "#17140f"                              # bottoni principali: neri, come le pillole del sito
+CARD = SURFACE
+GOLD_LINE = BORDER
+GOLD_GRAD = f"qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 {GOLD_DK}, stop:1 {GOLD_HI})"
+HEAD = '"Sora", "Inter", "Helvetica Neue", sans-serif'
+SANS = '"Inter", "Helvetica Neue", "Segoe UI", sans-serif'
+MONO = '"JetBrains Mono", "Menlo", "Consolas", monospace'
+SERIF = HEAD                                 # nome di prima: i titoli ora sono in Sora
+GREEN_BG, RED_BG = "#e3f2e9", "#f8e6e2"
 
-LOG_COLORS = {"msg": "#c9bda8", "ai": BLUE, "trade": GOLD_DK, "ok": GREEN, "warn": AMBER, "error": RED, "info": MUTED}
+LOG_COLORS = {"msg": "#4a4236", "ai": BLUE, "trade": GOLD_DK, "ok": GREEN, "warn": AMBER, "error": RED, "info": MUTED}
+
+FONTS_DIR = Path(__file__).resolve().parent / "fonts"
+
+
+def load_fonts():
+    """I caratteri della finestra (Sora per i titoli, Inter per i testi, JetBrains Mono per numeri e prezzi), dentro
+    il programma: liberi (licenza OFL), niente da installare."""
+    from PySide6.QtGui import QFontDatabase
+    for f in ("Sora.ttf", "Inter.ttf", "JetBrainsMono.ttf"):
+        try:
+            if (FONTS_DIR / f).exists():
+                QFontDatabase.addApplicationFont(str(FONTS_DIR / f))
+        except Exception:      # noqa: BLE001 - senza i caratteri si usano quelli del Mac
+            pass
+
 
 STYLE = f"""
-* {{ font-size: 13px; }}
+* {{ font-family: {SANS}; font-size: 13px; }}
 QWidget {{ color: {TEXT}; background: transparent; }}
 QMainWindow, QDialog {{ background: {BG}; }}
-QFrame#card {{ background: {CARD}; border: 1px solid {GOLD_LINE}; border-radius: 14px; }}
-QFrame#banner {{ background: {SURFACE2}; border: 1px solid {GOLD_LINE}; border-radius: 10px; }}
-QLabel#h1 {{ font-family: {SERIF}; font-size: 22px; font-weight: 700; color: {TEXT}; }}
-QLabel#h2 {{ font-size: 15px; font-weight: 600; color: {TEXT}; }}
-QLabel#section {{ color: {GOLD_DK}; font-size: 11px; font-weight: 700; letter-spacing: 2px; }}
+QFrame#card {{ background: {SURFACE}; border: 1px solid {BORDER}; border-radius: 22px; }}
+QFrame#trade {{ background: {SURFACE}; border: 1px solid {BORDER}; border-radius: 20px; }}
+QFrame#banner {{ background: {SURFACE}; border: 1px solid {BORDER}; border-radius: 18px; }}
+QLabel#h1 {{ font-family: {HEAD}; font-size: 24px; font-weight: 700; color: {TEXT}; }}
+QLabel#h2 {{ font-family: {HEAD}; font-size: 16px; font-weight: 600; color: {TEXT}; }}
+QLabel#brand {{ font-family: {HEAD}; font-size: 19px; font-weight: 700; color: {TEXT}; }}
+QLabel#brandSub {{ font-family: {MONO}; font-size: 10px; letter-spacing: 3px; color: {GOLD_DK}; }}
+QLabel#section {{ font-family: {MONO}; color: {GOLD_DK}; font-size: 11px; font-weight: 600; letter-spacing: 2px; }}
 QLabel#muted {{ color: {MUTED}; font-size: 12px; }}
-QLabel#pill {{ background: {CARD}; border: 1px solid {GOLD_LINE}; border-radius: 11px; padding: 3px 10px; font-size: 12px; }}
+QLabel#mono {{ font-family: {MONO}; }}
+QLabel#pill {{ background: {SURFACE}; border: 1px solid {BORDER}; border-radius: 12px; padding: 5px 12px;
+  font-family: {MONO}; font-size: 11px; }}
+QLabel#big {{ font-family: {HEAD}; font-size: 30px; font-weight: 700; }}
+QLabel#chip {{ background: {SURFACE2}; border: 1px solid {BORDER}; border-radius: 10px; padding: 3px 10px;
+  font-family: {MONO}; font-size: 11px; color: {MUTED}; }}
+QLabel#chipOk {{ background: {GREEN_BG}; border: 1px solid #b9dcc6; border-radius: 10px; padding: 3px 10px;
+  font-family: {MONO}; font-size: 11px; color: {GREEN}; font-weight: 600; }}
+QLabel#buy {{ background: {GREEN_BG}; color: {GREEN}; border-radius: 10px; padding: 3px 10px; font-family: {MONO};
+  font-size: 11px; font-weight: 700; }}
+QLabel#sell {{ background: {RED_BG}; color: {RED}; border-radius: 10px; padding: 3px 10px; font-family: {MONO};
+  font-size: 11px; font-weight: 700; }}
 QTextEdit, QPlainTextEdit {{ background: transparent; border: none; }}
+QPlainTextEdit {{ background: {SURFACE2}; border: 1px solid {BORDER}; border-radius: 12px; padding: 8px; }}
 QLineEdit, QSpinBox, QDoubleSpinBox, QComboBox, QTimeEdit {{
-  background: {SURFACE}; border: 1px solid {BORDER}; border-radius: 8px; padding: 6px 8px; min-height: 18px; }}
+  background: {SURFACE}; border: 1px solid {BORDER}; border-radius: 12px; padding: 7px 10px; min-height: 18px; }}
 QLineEdit:focus, QSpinBox:focus, QDoubleSpinBox:focus, QComboBox:focus, QTimeEdit:focus {{ border-color: {GOLD}; }}
 QComboBox::drop-down {{ border: none; width: 20px; }}
 QComboBox {{ min-width: 190px; }}
-QAbstractSpinBox::up-button, QAbstractSpinBox::down-button {{ width: 0px; border: none; }}
-QToolButton#tpPick {{ background: {SURFACE}; border: 1px solid {BORDER}; border-radius: 8px; padding: 6px 8px;
+QAbstractSpinBox::up-button, QAbstractSpinBox::down-button {{ width: 8px; border: none; background: transparent; }}
+QAbstractSpinBox::up-arrow, QAbstractSpinBox::down-arrow {{ image: none; width: 0px; height: 0px; }}
+QToolButton#tpPick {{ background: {SURFACE}; border: 1px solid {BORDER}; border-radius: 12px; padding: 7px 10px;
   min-width: 174px; min-height: 18px; text-align: left; }}
 QToolButton#tpPick:hover {{ border-color: {GOLD}; }}
 QToolButton#tpPick::menu-indicator {{ subcontrol-position: right center; right: 6px; }}
 QMenu {{ background: {SURFACE}; border: 1px solid {BORDER}; padding: 4px; }}
-QMenu::item {{ padding: 6px 22px 6px 22px; border-radius: 6px; }}
+QMenu::item {{ padding: 6px 22px 6px 22px; border-radius: 8px; }}
 QMenu::item:selected {{ background: {SURFACE2}; }}
 QComboBox QAbstractItemView {{ background: {SURFACE}; border: 1px solid {BORDER}; selection-background-color: {SURFACE2};
   selection-color: {TEXT}; }}
-QPushButton {{ background: {SURFACE}; border: 1px solid {BORDER}; border-radius: 8px; padding: 6px 14px; }}
-QPushButton:hover {{ border-color: {GOLD}; }}
-QPushButton#primary {{ background: {GOLD_GRAD}; border: 1px solid #a37a2a; color: #2a1d05; font-weight: 700; }}
-QPushButton#primary:hover {{ border-color: {GOLD_DK}; background: qlineargradient(x1:0, y1:0, x2:1, y2:1,
-  stop:0 #d4ad58, stop:0.45 #f4dea0, stop:1 #b68934); }}
-QPushButton#danger {{ color: {RED}; border-color: #6e3a33; }}
-QPushButton#danger:hover {{ background: #3a1e1a; }}
-QPushButton#ghost {{ background: transparent; border: none; color: {MUTED}; padding: 6px 8px; }}
-QPushButton#ghost:hover {{ color: {GOLD_DK}; }}
-QTableWidget {{ background: transparent; border: none; gridline-color: transparent; selection-background-color: #3b3120;
-  selection-color: {TEXT}; alternate-background-color: rgba(38, 33, 25, 150); }}
-QFrame#tile {{ background: {CARD}; border: 1px solid {GOLD_LINE}; border-top: 2px solid {GOLD}; border-radius: 14px; }}
-QLabel#tileValue {{ font-family: {SERIF}; font-size: 24px; font-weight: 700; color: {TEXT}; }}
-QLabel#logo {{ background: {GOLD_GRAD}; color: #2a1d05; border-radius: 8px; font-size: 15px; font-weight: 800; }}
+QPushButton {{ background: {SURFACE}; border: 1px solid {BORDER}; border-radius: 16px; padding: 7px 16px; font-weight: 600; }}
+QPushButton:hover {{ border-color: {TEXT}; }}
+QPushButton#primary {{ background: {INK}; border: 1px solid {INK}; color: #fbf7ef; font-weight: 700; }}
+QPushButton#primary:hover {{ background: #2b251c; }}
+QPushButton#danger {{ color: {RED}; border-color: #ebc4bb; }}
+QPushButton#danger:hover {{ background: {RED_BG}; }}
+QPushButton#ghost {{ background: transparent; border: none; color: {MUTED}; padding: 6px 8px; font-weight: 500; }}
+QPushButton#ghost:hover {{ color: {TEXT}; }}
+QPushButton#small {{ background: {SURFACE2}; border: 1px solid {BORDER}; border-radius: 11px; padding: 4px 12px;
+  font-size: 12px; font-weight: 600; }}
+QPushButton#small:hover {{ border-color: {TEXT}; }}
+QPushButton#smallDanger {{ background: {SURFACE}; border: 1px solid #ebc4bb; border-radius: 11px; padding: 4px 12px;
+  font-size: 12px; font-weight: 600; color: {RED}; }}
+QTableWidget {{ background: transparent; border: none; gridline-color: transparent; selection-background-color: {SURFACE2};
+  selection-color: {TEXT}; alternate-background-color: {BG}; }}
+QFrame#tile {{ background: {SURFACE}; border: 1px solid {BORDER}; border-radius: 20px; }}
+QLabel#tileValue {{ font-family: {HEAD}; font-size: 24px; font-weight: 700; color: {TEXT}; }}
+QLabel#logo {{ background: {INK}; color: {GOLD_HI}; border-radius: 10px; font-family: {HEAD}; font-size: 16px; font-weight: 800; }}
 QTableWidget::item {{ padding: 4px; border-bottom: 1px solid {BORDER}; }}
-QHeaderView::section {{ background: transparent; color: {GOLD_DK}; border: none; border-bottom: 1px solid {GOLD_LINE};
-  padding: 6px 4px; font-size: 11px; font-weight: 700; }}
+QHeaderView::section {{ background: transparent; color: {GOLD_DK}; border: none; border-bottom: 1px solid {BORDER};
+  padding: 6px 4px; font-family: {MONO}; font-size: 11px; }}
 QListWidget#nav {{ background: transparent; border: none; outline: none; }}
-QListWidget#nav::item {{ padding: 9px 12px; border-radius: 8px; color: {MUTED}; margin: 1px 0; }}
+QListWidget#nav::item {{ padding: 10px 14px; border-radius: 14px; color: {MUTED}; margin: 1px 0; }}
 QListWidget#nav::item:hover {{ color: {TEXT}; }}
-QListWidget#nav::item:selected {{ background: {CARD}; color: {GOLD_DK}; border: 1px solid {GOLD_LINE}; font-weight: 600; }}
+QListWidget#nav::item:selected {{ background: {INK}; color: #fbf7ef; font-weight: 600; }}
 QScrollArea {{ border: none; background: transparent; }}
 QScrollArea > QWidget > QWidget {{ background: transparent; }}
 QScrollBar:vertical {{ background: transparent; width: 8px; }}
-QScrollBar::handle:vertical {{ background: #5c4c32; border-radius: 4px; min-height: 30px; }}
+QScrollBar::handle:vertical {{ background: #d8ccb8; border-radius: 4px; min-height: 30px; }}
 QScrollBar::add-line, QScrollBar::sub-line {{ height: 0; }}
-QSplitter::handle {{ background: transparent; width: 12px; }}
-QToolTip {{ background: {SURFACE}; color: {TEXT}; border: 1px solid {GOLD_LINE}; }}
+QSplitter::handle {{ background: transparent; width: 14px; }}
+QToolTip {{ background: {SURFACE}; color: {TEXT}; border: 1px solid {BORDER}; }}
 QMessageBox {{ background: {BG}; }}
 """
 
-MARBLE_PATH = Path(__file__).resolve().parent / "marble.jpg"
 
-
-class _Marble(QObject):
-    """Solo aspetto: disegna il marmo sotto il contenuto delle finestre. Le pagine dentro la finestra
-    principale lo disegnano allineato alla finestra, così il fondo resta continuo."""
-
-    def __init__(self):
-        super().__init__()
-        self.src = None
-        self.cache = {}
-
-    def eventFilter(self, w, e):
-        if e.type() == QEvent.Paint:
-            try:
-                self.paint(w)
-            except Exception:       # il fondo non deve mai bloccare l'app
-                pass
-        return False
-
-    def paint(self, w):
-        if self.src is None:
-            self.src = QPixmap(str(MARBLE_PATH)) if MARBLE_PATH.exists() else QPixmap()
-        if self.src.isNull():
-            return
-        win = w.window()
-        dpr = win.devicePixelRatioF() or 1.0
-        key = (win.width(), win.height(), dpr)
-        pm = self.cache.get(key)
-        if pm is None:
-            pm = self.src.scaled(int(win.width() * dpr), int(win.height() * dpr),
-                                 Qt.KeepAspectRatioByExpanding, Qt.SmoothTransformation)
-            pm.setDevicePixelRatio(dpr)
-            if len(self.cache) > 6:
-                self.cache.clear()
-            self.cache[key] = pm
-        off = w.mapTo(win, QPoint(0, 0)) if w is not win else QPoint(0, 0)
-        ox = (pm.width() / dpr - win.width()) / 2 + off.x()
-        oy = (pm.height() / dpr - win.height()) / 2 + off.y()
-        p = QPainter(w)
-        p.drawPixmap(QPointF(-ox, -oy), pm)
-        p.end()
-
-
-_MARBLE = None
-
-
-def marble(w):
-    """Mette il fondo in marmo a una finestra (solo aspetto)."""
-    global _MARBLE
-    if _MARBLE is None:
-        _MARBLE = _Marble()
-    w.installEventFilter(_MARBLE)
+def marble(_w):
+    """Prima disegnava il fondo in marmo nero; ora il fondo è color crema (lo dà lo stile)."""
+    return None
 
 
 class UiBridge(QObject):
@@ -243,7 +233,7 @@ class Switch(QAbstractButton):
 
     def __init__(self, checked=False, parent=None, color=None):
         super().__init__(parent)
-        self.color = color or GOLD
+        self.color = color or INK
         self.setCheckable(True)
         self.setChecked(bool(checked))
         self.setCursor(Qt.PointingHandCursor)
@@ -256,7 +246,7 @@ class Switch(QAbstractButton):
         p.setRenderHint(QPainter.Antialiasing)
         r = QRectF(1, 1, 38, 20)
         p.setPen(Qt.NoPen)
-        p.setBrush(QColor(self.color if self.isChecked() else BORDER))
+        p.setBrush(QColor(self.color if self.isChecked() else "#d6cbb9"))
         p.drawRoundedRect(r, 10, 10)
         p.setBrush(QColor("#ffffff"))
         x = 20 if self.isChecked() else 3
@@ -310,6 +300,256 @@ def _pill(color, text):
     return f'<span style="color:{color}">●</span>&nbsp; {text}'
 
 
+# ============================================================================= schede delle operazioni
+def _fmt(x, digits=2) -> str:
+    try:
+        return f"{float(x):.{digits}f}"
+    except (TypeError, ValueError):
+        return "—"
+
+
+def _ago(ts: float) -> str:
+    s = max(0, int(time.time() - ts))
+    if s < 60:
+        return "adesso"
+    if s < 3600:
+        return f"{s // 60} min fa"
+    if s < 86400:
+        return f"{s // 3600} h fa"
+    return f"{s // 86400} g fa"
+
+
+class TradeTrack(QWidget):
+    """La barra del trade: Stop Loss a sinistra, entrata, TP1…TPn a destra. Si riempie di verde mentre il prezzo va
+    verso i TP (di rosso se va verso lo SL); i TP già presi hanno il segno pieno, il pallino è il prezzo di adesso."""
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.setMinimumHeight(54)
+        self.d = None
+
+    def set_data(self, d):
+        self.d = d
+        self.update()
+
+    def paintEvent(self, _e):
+        d = self.d
+        if not d:
+            return
+        p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing)
+        w = self.width()
+        left, right = 10.0, w - 32.0              # a destra resta lo spazio per il prezzo dell'ultimo TP
+        y = 16.0
+        buy = d["buy"]
+        sl, entry, px = d["sl"], d["entry"], d["price"]
+        tps = d["tps"]
+        far = tps[-1] if tps else (entry + (entry - sl) * 2 if sl else entry * 1.01)
+        start = sl if sl else entry - (far - entry) * 0.5
+        span = (far - start) if buy else (start - far)
+        if span <= 0:
+            p.end()
+            return
+
+        def x(v):
+            t = ((v - start) if buy else (start - v)) / span
+            return left + max(0.0, min(1.0, t)) * (right - left)
+
+        # binario
+        p.setPen(Qt.NoPen)
+        p.setBrush(QColor("#ece5d8"))
+        p.drawRoundedRect(QRectF(left, y - 5, right - left, 10), 5, 5)
+        # tratto SL → entrata: rosa a righe (la zona del rischio)
+        xe = x(entry)
+        p.setBrush(QColor("#f1d9d2"))
+        p.drawRoundedRect(QRectF(left, y - 5, max(0.0, xe - left), 10), 5, 5)
+        pen = QPen(QColor("#e6bfb4"), 1.4)
+        p.setPen(pen)
+        k = left + 4
+        while k < xe - 2:
+            p.drawLine(QPointF(k, y + 4), QPointF(min(k + 6, xe), y - 4))
+            k += 7
+        # riempimento fino al prezzo
+        xp = x(px)
+        p.setPen(Qt.NoPen)
+        if (px - entry) * (1 if buy else -1) >= 0:
+            grad_col = QColor(GREEN)
+            p.setBrush(grad_col)
+            p.drawRoundedRect(QRectF(xe, y - 5, max(0.0, xp - xe), 10), 5, 5)
+        else:
+            p.setBrush(QColor(RED))
+            p.drawRoundedRect(QRectF(xp, y - 5, max(0.0, xe - xp), 10), 5, 5)
+        # entrate in più in attesa: cerchi vuoti
+        p.setBrush(Qt.NoBrush)
+        p.setPen(QPen(QColor(GOLD_DK), 1.6, Qt.DotLine))
+        for lv in d.get("waiting", []):
+            p.drawEllipse(QPointF(x(lv), y), 5, 5)
+        # TP: cerchi (pieni se presi)
+        f = QFont("JetBrains Mono")
+        f.setPixelSize(10)
+        p.setFont(f)
+        for i, tp in enumerate(tps, 1):
+            xt = x(tp)
+            hit = (px - tp) * (1 if buy else -1) >= 0 or i in d.get("hit", ())
+            p.setPen(QPen(QColor("#ffffff"), 2))
+            p.setBrush(QColor(GREEN if hit else ("#d6cbb9" if i not in d.get("copied", ()) else "#bfb2a0")))
+            p.drawEllipse(QPointF(xt, y), 6.5, 6.5)
+            p.setPen(QColor(GREEN if hit else MUTED))
+            label = f"TP{i}"
+            p.drawText(QRectF(xt - 30, y + 12, 60, 14), Qt.AlignCenter, label)
+            p.setPen(QColor(FAINT))
+            p.drawText(QRectF(xt - 34, y + 25, 68, 14), Qt.AlignCenter, f"{tp:g}")
+        # entrata: tacca nera
+        p.setPen(QPen(QColor(INK), 3, Qt.SolidLine, Qt.RoundCap))
+        p.drawLine(QPointF(xe, y - 9), QPointF(xe, y + 9))
+        p.setPen(QColor(MUTED))
+        p.drawText(QRectF(xe - 34, y + 12, 68, 14), Qt.AlignCenter, "Entrata")
+        p.setPen(QColor(FAINT))
+        p.drawText(QRectF(xe - 34, y + 25, 68, 14), Qt.AlignCenter, f"{entry:g}")
+        if sl:
+            p.setPen(QColor(MUTED))
+            p.drawText(QRectF(left - 4, y + 12, 50, 14), Qt.AlignLeft, "SL")
+            p.setPen(QColor(FAINT))
+            p.drawText(QRectF(left - 4, y + 25, 60, 14), Qt.AlignLeft, f"{sl:g}")
+        # prezzo di adesso
+        p.setPen(QPen(QColor("#ffffff"), 2.5))
+        p.setBrush(QColor(GREEN if (px - entry) * (1 if buy else -1) >= 0 else RED))
+        p.drawEllipse(QPointF(xp, y), 6, 6)
+        p.end()
+
+
+class TradeCard(QFrame):
+    """Scheda di un segnale aperto: direzione, risultato in corso, barra SL → entrata → TP, pulsanti."""
+
+    def __init__(self, on_action, on_chart):
+        super().__init__()
+        self.setObjectName("trade")
+        self.on_action, self.on_chart = on_action, on_chart
+        self.tickets: list[int] = []
+        lay = QVBoxLayout(self)
+        lay.setContentsMargins(18, 14, 18, 14)
+        lay.setSpacing(8)
+        top = QHBoxLayout()
+        top.setSpacing(10)
+        self.side = _label("BUY", "buy")
+        self.sym = _label("XAUUSD", "mono")
+        self.sym.setStyleSheet("font-weight: 700; letter-spacing: 1px;")
+        self.when = _label("", "muted")
+        top.addWidget(self.side)
+        top.addWidget(self.sym)
+        top.addStretch(1)
+        top.addWidget(self.when)
+        lay.addLayout(top)
+        mid = QHBoxLayout()
+        mid.setSpacing(10)
+        self.pl = _label("+0.00", "big")
+        self.pl_sub = _label("", "muted")
+        mid.addWidget(self.pl, 0, Qt.AlignBottom)
+        mid.addWidget(self.pl_sub, 1, Qt.AlignBottom)
+        lay.addLayout(mid)
+        self.track = TradeTrack()
+        lay.addWidget(self.track)
+        self.chips = QHBoxLayout()
+        self.chips.setSpacing(6)
+        lay.addLayout(self.chips)
+        btns = QHBoxLayout()
+        btns.setSpacing(6)
+        btns.addStretch(1)
+        btns.addWidget(_btn("Grafico", lambda: self.on_chart(self.tickets[0] if self.tickets else None), "small"))
+        btns.addWidget(_btn("Pareggio", lambda: self.on_action("breakeven", self.tickets), "small"))
+        btns.addWidget(_btn("Chiudi 50%", lambda: self.on_action("close50", self.tickets), "small"))
+        btns.addWidget(_btn("Chiudi", lambda: self.on_action("close", self.tickets), "smallDanger"))
+        lay.addLayout(btns)
+
+    def mouseDoubleClickEvent(self, _e):
+        self.on_chart(self.tickets[0] if self.tickets else None)
+
+    def set_data(self, g, ccy):
+        self.tickets = [p["ticket"] for p in g["positions"]]
+        buy = g["buy"]
+        self.side.setText("BUY" if buy else "SELL")
+        self.side.setObjectName("buy" if buy else "sell")
+        self.side.setStyleSheet(self.side.styleSheet())
+        self.side.style().unpolish(self.side)
+        self.side.style().polish(self.side)
+        self.sym.setText(g["symbol"])
+        self.when.setText(g["when"])
+        pl = g["profit"]
+        self.pl.setText(f"{pl:+.2f} {ccy}".strip())
+        self.pl.setStyleSheet(f"color: {GREEN if pl >= 0 else RED};")
+        self.pl_sub.setText(g["sub"])
+        self.track.set_data(g["track"])
+        while self.chips.count():
+            it = self.chips.takeAt(0)
+            if it.widget():
+                it.widget().deleteLater()
+        for text, ok in g["chips"]:
+            self.chips.addWidget(_label(text, "chipOk" if ok else "chip"))
+        self.chips.addStretch(1)
+
+
+def trade_groups(engine, st) -> list[dict]:
+    """Le operazioni aperte raggruppate per segnale (una scheda per segnale), con i livelli per la barra."""
+    positions = st.get("positions", []) or []
+    orders = st.get("orders", []) or []
+    db = getattr(engine, "db", None)
+    groups: dict = {}
+    for p in positions:
+        k = db.key_for(p["ticket"], p.get("comment", "")) if db else None
+        groups.setdefault(k if k is not None else f"m{p['ticket']}", {"positions": [], "orders": []})["positions"].append(p)
+    for o in orders:
+        k = db.key_for(o["ticket"], o.get("comment", "")) if db else None
+        if k in groups:
+            groups[k]["orders"].append(o)
+    out = []
+    for k, g in groups.items():
+        ps = g["positions"]
+        buy = ps[0]["side"].startswith("buy")
+        sig = (db.get(k) if db and not str(k).startswith("m") else None) or {}
+        vol = sum(p["volume"] for p in ps) or 1.0
+        entry = sum(p["price_open"] * p["volume"] for p in ps) / vol
+        price = ps[0].get("price_current") or entry
+        sls = [p["sl"] for p in ps if p.get("sl")]
+        sl = (min(sls) if buy else max(sls)) if sls else (sig.get("sl") or 0)
+        sig_tps = [float(x) for x in (sig.get("tps") or []) if isinstance(x, (int, float)) and x]
+        pos_tps = sorted({float(p["tp"]) for p in ps if p.get("tp")}, reverse=not buy)
+        tps = sorted(set(sig_tps) | set(pos_tps), reverse=not buy) if sig_tps else pos_tps
+        tps = [t for t in tps if (t - entry) * (1 if buy else -1) > 0] or pos_tps
+        copied = {i for i, t in enumerate(tps, 1) if any(abs(t - x) < 1e-9 for x in pos_tps)}
+        hit = set()
+        pl = sum(p.get("profit", 0.0) for p in ps)
+        try:
+            opened = dt.datetime.fromisoformat(sig["time"]).timestamp() if sig.get("time") else None
+        except (TypeError, ValueError):
+            opened = None
+        chan = sig.get("channel") or ""
+        when = (_ago(opened) if opened else "") + (f" · {chan}" if chan else "")
+        n = len(ps)
+        sub = f"{n} {'posizione' if n == 1 else 'posizioni'} · {vol:g} lotti · entrata {entry:g}"
+        chips = []
+        for i, t in enumerate(tps, 1):
+            if (price - t) * (1 if buy else -1) >= 0:
+                chips.append((f"TP{i} ✓", True))
+        nxt = next((t for t in tps if (t - price) * (1 if buy else -1) > 0), None)
+        if nxt is not None:
+            chips.append((f"al prossimo TP: {abs(nxt - price):g}", False))
+        if sl and tps:
+            risk = abs(entry - sl)
+            if risk > 0:
+                chips.append((f"R:R 1:{abs(tps[-1] - entry) / risk:.1f}", False))
+        if sl and (sl - entry) * (1 if buy else -1) >= 0:
+            chips.append(("zero rischio", True))
+        waiting = [o["price"] for o in g["orders"]]
+        if waiting:
+            chips.append((f"{len(waiting)} in attesa", False))
+        out.append({"key": k, "buy": buy, "symbol": ps[0]["symbol"], "positions": ps, "profit": pl, "when": when,
+                    "sub": sub, "chips": chips, "opened": opened or 0,
+                    "track": {"buy": buy, "sl": sl, "entry": entry, "price": price, "tps": tps, "copied": copied,
+                              "hit": hit, "waiting": waiting}})
+    out.sort(key=lambda g: -g["opened"])
+    return out
+
+
 # ============================================================================= finestra principale
 class MainWindow(QMainWindow):
     def __init__(self, ui: UiBridge, engine):
@@ -338,7 +578,10 @@ class MainWindow(QMainWindow):
             logo.setText("C")
             logo.setObjectName("logo")
             logo.setAlignment(Qt.AlignCenter)
-        title = _label("Copier", "h1")
+        brand = QVBoxLayout()
+        brand.setSpacing(0)
+        brand.addWidget(_label("TELEGRAM → MT5", "brandSub"))
+        brand.addWidget(_label("Copier", "brand"))
         self.lbl_tg, self.lbl_mt5 = (_label("", "pill") for _ in range(2))
         self.lbl_mode = _label("", "pill")
         self.btn_pause = _btn("Pausa", self.toggle_pause)
@@ -346,7 +589,7 @@ class MainWindow(QMainWindow):
         header.setSpacing(8)
         header.addWidget(logo)
         header.addSpacing(2)
-        header.addWidget(title)
+        header.addLayout(brand)
         header.addSpacing(10)
         for w in (self.lbl_tg, self.lbl_mt5):
             header.addWidget(w)
@@ -355,6 +598,7 @@ class MainWindow(QMainWindow):
         header.addSpacing(6)
         header.addWidget(self.btn_pause)
         header.addWidget(_btn("Impostazioni", lambda: self.open_settings(None), "primary"))
+        load_fonts()
 
         # ---- avvisi (configurazione / aggiornamento)
         self.setup_box = QFrame()
@@ -412,46 +656,44 @@ class MainWindow(QMainWindow):
         self.log = QTextEdit(readOnly=True)
         act.addWidget(self.log, 1)
 
-        # ---- operazioni aperte
+        # ---- operazioni aperte: una scheda per segnale, con la barra SL → entrata → TP
         pos_card, pos = _card()
-        pos.addWidget(_label("OPERAZIONI APERTE", "section"))
-        self.table = QTableWidget(0, 8)
-        self.table.setHorizontalHeaderLabels(["TICKET", "SIMBOLO", "TIPO", "LOTTI", "APERTURA", "SL", "TP", "PROFITTO"])
-        self.table.horizontalHeader().setSectionResizeMode(QHeaderView.Stretch)
-        self.table.horizontalHeader().setDefaultAlignment(Qt.AlignLeft | Qt.AlignVCenter)
-        self.table.verticalHeader().setVisible(False)
-        self.table.setShowGrid(False)
-        self.table.setFocusPolicy(Qt.NoFocus)
-        self.table.setEditTriggers(QAbstractItemView.NoEditTriggers)
-        self.table.setSelectionBehavior(QAbstractItemView.SelectRows)
-        self.table.setSelectionMode(QAbstractItemView.ExtendedSelection)
-        self.table.setAlternatingRowColors(True)
-        self.table.verticalHeader().setDefaultSectionSize(38)
-        self.table.cellDoubleClicked.connect(self.open_chart)
-        pos.addWidget(self.table, 1)
-        self.empty_lbl = _label("Nessuna operazione aperta\n\nQuando arriva un segnale da un canale in Copia, la trovi qui.",
-                                "muted", wrap=True)
+        ph = QHBoxLayout()
+        ph.addWidget(_label("OPERAZIONI APERTE", "section"))
+        ph.addStretch(1)
+        self.live = _label("", "pill")
+        ph.addWidget(self.live)
+        pos.addLayout(ph)
+        self.cards_box = QVBoxLayout()
+        self.cards_box.setSpacing(12)
+        self.cards_box.addStretch(1)
+        cw_cards = QWidget()
+        cw_cards.setLayout(self.cards_box)
+        self.cards_scroll = QScrollArea()
+        self.cards_scroll.setWidgetResizable(True)
+        self.cards_scroll.setWidget(cw_cards)
+        pos.addWidget(self.cards_scroll, 1)
+        self.cards: dict = {}
+        self.empty_lbl = _label("Nessuna operazione aperta\n\nQuando GTMoFx manda un segnale, la trovi qui con la sua "
+                                "barra: SL, entrata e TP.", "muted", wrap=True)
         self.empty_lbl.setAlignment(Qt.AlignCenter)
         pos.addWidget(self.empty_lbl, 1)
-        self.empty_lbl.mouseDoubleClickEvent = lambda _e: self.open_chart(-1)
+        self.empty_lbl.mouseDoubleClickEvent = lambda _e: self.open_chart(None)
         actions = QHBoxLayout()
         actions.setSpacing(6)
-        actions.addWidget(_label("Selezionate", "muted"))
-        actions.addWidget(_btn("Chiudi", lambda: self.do_button("close", True, 100)))
-        actions.addWidget(_btn("Chiudi 50%", lambda: self.do_button("close", True, 50)))
-        actions.addWidget(_btn("Pareggio", lambda: self.do_button("breakeven", True)))
-        actions.addStretch(1)
         actions.addWidget(_label("Tutte", "muted"))
-        actions.addWidget(_btn("Pareggio", lambda: self.do_button("breakeven", False)))
-        actions.addWidget(_btn("Chiudi 50%", lambda: self.do_button("close", False, 50)))
-        actions.addWidget(_btn("Chiudi tutto", lambda: self.do_button("close", False, 100), "danger"))
+        actions.addStretch(1)
+        actions.addWidget(_btn("Pareggio", lambda: self.do_button("breakeven", None)))
+        actions.addWidget(_btn("Chiudi 50%", lambda: self.do_button("close", None, 50)))
+        actions.addWidget(_btn("Chiudi tutto", lambda: self.do_button("close", None, 100), "danger"))
         pos.addLayout(actions)
 
         split = QSplitter(Qt.Horizontal)
-        split.addWidget(act_card)
         split.addWidget(pos_card)
-        split.setSizes([520, 700])
+        split.addWidget(act_card)
+        split.setSizes([760, 460])
         split.setChildrenCollapsible(False)
+        split.setHandleWidth(14)
 
         root = QVBoxLayout()
         root.setContentsMargins(18, 14, 18, 18)
@@ -496,7 +738,7 @@ class MainWindow(QMainWindow):
             if stop is not None and btn is stop:
                 from . import streak as ST
                 ST.pause_channel(self.engine, info["cid"], "3 SL di fila")
-                self.add_log(f"Copia del canale «{info.get('name', '')}» in pausa (⚙ accanto al canale per riprendere)",
+                self.add_log(f"Copia del canale «{info.get('name', '')}» in pausa (per riprendere scrivi «riprendi» al bot)",
                              "warn")
         box.buttonClicked.connect(done)
         box.setAttribute(Qt.WA_DeleteOnClose)
@@ -573,50 +815,47 @@ class MainWindow(QMainWindow):
                      for ok, t in steps]
             self.setup_lbl.setText("<b>Configurazione</b>&nbsp;&nbsp;&nbsp;" + "&nbsp;&nbsp;&nbsp;&nbsp;".join(parts))
 
-        rows = st.get("positions", []) + [dict(o, side=o["type"].replace("ORDER_TYPE_", "").lower(), price_open=o["price"],
-                                                price_current=0, profit=0) for o in st.get("orders", [])]
-        selected = {self.table.item(i.row(), 0).text() for i in self.table.selectionModel().selectedRows()
-                    if self.table.item(i.row(), 0)}
-        self.table.setRowCount(len(rows))
-        for r, p in enumerate(rows):
-            vals = [p["ticket"], p["symbol"], p["side"].upper(), p["volume"], p["price_open"], p["sl"] or "–",
-                    p["tp"] or "–", f"{p['profit']:+.2f}"]
-            for c, v in enumerate(vals):
-                item = QTableWidgetItem(str(v))
-                if c == 7:
-                    item.setForeground(QColor(GREEN if p["profit"] >= 0 else RED))
-                    f = item.font()
-                    f.setBold(True)
-                    item.setFont(f)
-                if c == 2:
-                    buy = p["side"].startswith("buy")
-                    item.setForeground(QColor(GREEN if buy else RED))
-                    item.setBackground(QColor("#173322" if buy else "#3a1e1a"))
-                    item.setTextAlignment(Qt.AlignCenter)
-                    f = item.font()
-                    f.setBold(True)
-                    item.setFont(f)
-                self.table.setItem(r, c, item)
-            if str(p["ticket"]) in selected:
-                self.table.selectRow(r)
-        self.empty_lbl.setVisible(not rows)
-        self.table.setVisible(bool(rows))
+        self._update_cards(st)
 
-    def open_chart(self, row, _col=0):
-        """Doppio clic su un'operazione: apre il grafico con entrata, uscita, SL e TP."""
-        from .chart import ChartWindow
-        item = self.table.item(row, 0) if row >= 0 else None
-        ChartWindow.show_for(self, self.engine, int(item.text()) if item else None)
+    def _update_cards(self, st):
+        try:
+            groups = trade_groups(self.engine, st)
+        except Exception:       # noqa: BLE001 - la scheda non deve mai bloccare la finestra
+            groups = []
+        ccy = ((st.get("account") or {}).get("currency") or "")
+        keep = set()
+        for i, g in enumerate(groups):
+            card = self.cards.get(g["key"])
+            if card is None:
+                card = TradeCard(self._card_action, self.open_chart)
+                self.cards[g["key"]] = card
+            self.cards_box.insertWidget(i, card)
+            card.set_data(g, ccy)
+            keep.add(g["key"])
+        for k in [k for k in self.cards if k not in keep]:
+            self.cards.pop(k).deleteLater()
+        n_ord = len(st.get("orders", []) or [])
+        self.live.setText(_pill(GREEN, f"{len(groups)} {'segnale' if len(groups) == 1 else 'segnali'}"
+                                + (f" · {n_ord} in attesa" if n_ord else "")) if groups else _pill(FAINT, "in attesa"))
+        self.empty_lbl.setVisible(not groups)
+        self.cards_scroll.setVisible(bool(groups))
 
-    def selected_tickets(self):
-        return sorted({int(self.table.item(i.row(), 0).text()) for i in self.table.selectionModel().selectedRows()})
-
-    def do_button(self, action, only_selected, percent=100):
-        tickets = self.selected_tickets() if only_selected else None
-        if only_selected and not tickets:
-            QMessageBox.information(self, "Nessuna selezione", "Seleziona prima una o più righe nella tabella.")
+    def _card_action(self, action, tickets):
+        if not tickets:
             return
-        if not only_selected and action == "close" and percent >= 100:
+        if action == "close" and QMessageBox.question(self, "Conferma", f"Chiudere le {len(tickets)} posizioni di "
+                                                      "questo segnale?") != QMessageBox.Yes:
+            return
+        kind, pct = {"close": ("close", 100), "close50": ("close", 50), "breakeven": ("breakeven", 100)}[action]
+        self.do_button(kind, list(tickets), pct)
+
+    def open_chart(self, ticket=None, _col=0):
+        """Doppio clic su una scheda (o «Grafico»): apre il grafico con entrata, uscita, SL e TP."""
+        from .chart import ChartWindow
+        ChartWindow.show_for(self, self.engine, int(ticket) if ticket else None)
+
+    def do_button(self, action, tickets=None, percent=100):
+        if tickets is None and action == "close" and percent >= 100:
             if QMessageBox.question(self, "Conferma", "Chiudere TUTTE le posizioni e cancellare gli ordini pendenti?") != QMessageBox.Yes:
                 return
         try:
@@ -702,20 +941,17 @@ class MainWindow(QMainWindow):
 class ChannelRow(QFrame):
     """Riga di un canale: si clicca ovunque per sceglierlo."""
 
-    def __init__(self, cid, name, checked, on_change, radar=False, on_radar=None, on_gear=None, custom=False,
-                 on_trash=None, on_boost=None):
+    def __init__(self, cid, name, checked, on_change, on_trash=None):
         super().__init__()
         self.cid, self.name = cid, name
         self.setCursor(Qt.PointingHandCursor)
         lay = QHBoxLayout(self)
-        lay.setContentsMargins(12, 8, 12, 8)
+        lay.setContentsMargins(14, 10, 14, 10)
         lay.setSpacing(14)
         self.lbl = QLabel(name)
         self.lbl.setTextFormat(Qt.PlainText)
         self.switch = Switch(checked)
         self.switch.setToolTip("Copia: il programma esegue i segnali di questo canale")
-        self.radar = Switch(radar, color=BLUE)
-        self.radar.setToolTip("Radar: osserva il canale senza copiarlo")
         self.trash = QPushButton("🗑")        # toglie il canale dall'elenco
         self.trash.setCursor(Qt.PointingHandCursor)
         self.trash.setFixedWidth(28)
@@ -724,46 +960,17 @@ class ChannelRow(QFrame):
                                  f" color: {FAINT}; }} QPushButton:hover {{ color: {RED}; }}")
         if on_trash:
             self.trash.clicked.connect(lambda: on_trash(self))
-        self.gear = QPushButton("⚙")
-        self.gear.setCursor(Qt.PointingHandCursor)
-        self.gear.setFixedWidth(30)
-        if on_gear:
-            self.gear.clicked.connect(lambda: on_gear(self))
-        self.boost = QPushButton("⚡")         # Radar + «Migliora impostazioni» in un clic
-        self.boost.setCursor(Qt.PointingHandCursor)
-        self.boost.setFixedWidth(30)
-        self.boost.setToolTip("Analizza e migliora: guarda col Radar quanto avrebbe guadagnato questo canale e cerca "
-                              "le impostazioni migliori (non apre operazioni; scegli tu se applicarle)")
-        self.boost.setStyleSheet(f"QPushButton {{ background: transparent; border: none; padding: 2px; font-size: 14px;"
-                                 f" color: {GOLD}; }} QPushButton:hover {{ color: {TEXT}; }}")
-        if on_boost:
-            self.boost.clicked.connect(lambda: on_boost(self))
-        else:
-            self.boost.hide()
         lay.addWidget(self.lbl)
         lay.addWidget(self.trash)
         lay.addStretch(1)
-        lay.addWidget(self.boost)
-        lay.addWidget(self.gear)
-        lay.addWidget(self.radar)
         lay.addWidget(self.switch)
-        self.set_custom(custom)
         self.switch.toggled.connect(lambda _c: (self._paint(), on_change()))
-        self.radar.toggled.connect(lambda _c: on_radar and on_radar())
         self._paint()
-
-    def set_custom(self, custom):
-        """⚙ blu = questo canale ha impostazioni personalizzate."""
-        self.custom = bool(custom)
-        self.gear.setToolTip("Impostazioni personalizzate di questo canale" if custom else
-                             "Impostazioni di questo canale (ora usa quelle generali)")
-        self.gear.setStyleSheet(f"QPushButton {{ background: transparent; border: none; padding: 2px; font-size: 15px;"
-                                f" color: {BLUE if custom else FAINT}; }} QPushButton:hover {{ color: {TEXT}; }}")
 
     def _paint(self):
         on = self.switch.isChecked()
-        self.setStyleSheet(f"ChannelRow {{ background: {SURFACE2 if on else 'transparent'}; border-radius: 8px; }}"
-                           f"QLabel {{ color: {TEXT if on else MUTED}; }}")
+        self.setStyleSheet(f"ChannelRow {{ background: {SURFACE2 if on else 'transparent'}; border-radius: 12px; }}"
+                           f"QLabel {{ color: {TEXT if on else MUTED}; font-weight: {600 if on else 400}; }}")
 
     def mouseReleaseEvent(self, e):
         if e.button() == Qt.LeftButton:
@@ -780,262 +987,8 @@ def _clean_spin(sp, width=130):
     return sp
 
 
-class ChannelSettingsDialog(QDialog):
-    """Impostazioni di un solo canale: ogni voce usa quella generale finché non la personalizzi."""
-
-    LOT_KEYS = {"fixed": "fixed_lot", "risk_percent": "risk_percent", "risk_money": "risk_money"}
-
-    def __init__(self, parent, engine, cid, name, general=None):
-        super().__init__(parent)
-        self.engine, self.cid = engine, cid
-        self.setWindowTitle(f"Impostazioni · {name}")
-        self.setStyleSheet(STYLE)
-        marble(self)
-        self.general = dict(general or engine.settings.get())
-        self.general.pop("channel_overrides", None)
-        saved = engine.settings.get()
-        self.over = dict((saved.get("channel_overrides") or {}).get(str(cid)) or {})
-        eff = dict(self.general)
-        eff.update({k: v for k, v in self.over.items() if k in CHANNEL_KEYS})
-        self.items = []          # (chiavi, switch, contenitore, leggi, scrivi)
-
-        lay = QVBoxLayout(self)
-        lay.setContentsMargins(20, 18, 20, 16)
-        lay.setSpacing(12)
-        lay.addWidget(_label(name, "h1"))
-        lay.addWidget(_label("Accendi «Personalizza» solo sulle voci che vuoi diverse per questo canale: le altre "
-                             "seguono le impostazioni generali (pagina Trading). Valgono per la copia e per il Radar.",
-                             "muted", wrap=True))
-        body = QWidget()
-        bl = QVBoxLayout(body)
-        bl.setContentsMargins(0, 0, 6, 0)
-        bl.setSpacing(12)
-
-        # copia in pausa (es. dopo l'avviso «3 SL di fila»): si salva subito
-        c, cl = _card(spacing=12)
-        cl.addWidget(_label("COPIA", "section"))
-        paused = (saved.get("paused_channels") or {}).get(str(cid))
-        self.sw_pause = Switch(bool(paused))
-        r = QHBoxLayout()
-        r.setSpacing(16)
-        txt = QVBoxLayout()
-        txt.setSpacing(2)
-        txt.addWidget(_label("Copia in pausa"))
-        txt.addWidget(_label("Non apro segnali nuovi di questo canale; le operazioni già aperte continuano a essere "
-                             "gestite e il Radar lo osserva lo stesso." +
-                             (f" In pausa dal {paused.get('since', '')[:10]}." if isinstance(paused, dict) else ""),
-                             "muted", wrap=True))
-        r.addLayout(txt, 1)
-        r.addWidget(self.sw_pause, 0, Qt.AlignRight | Qt.AlignVCenter)
-        cl.addLayout(r)
-        self.sw_pause.toggled.connect(self._pause_changed)
-        bl.addWidget(c)
-
-        # dimensione
-        c, cl = _card(spacing=12)
-        cl.addWidget(_label("DIMENSIONE", "section"))
-        cb_mode = QComboBox()
-        for v, t in (("fixed", "Lotto fisso"), ("risk_percent", "% del saldo"), ("risk_money", "Importo fisso")):
-            cb_mode.addItem(t, v)
-        sp_val = QDoubleSpinBox()
-        _clean_spin(sp_val, 110)
-        lot_box = QHBoxLayout()
-        lot_box.addWidget(cb_mode)
-        lot_box.addWidget(sp_val)
-        vals = {m: eff[k] for m, k in self.LOT_KEYS.items()}
-
-        def lot_mode(m, src=None):
-            _t, _d, lo, hi, dec, step, suf = SettingsDialog.LOT_SPEC[m]
-            sp_val.setDecimals(dec)
-            sp_val.setRange(lo, hi)
-            sp_val.setSingleStep(step)
-            sp_val.setSuffix(suf)
-            sp_val.setValue(float((src or vals)[m]))
-
-        def lot_get():
-            m = cb_mode.currentData()
-            return {"lot_mode": m, self.LOT_KEYS[m]: round(sp_val.value(), 4)}
-
-        def lot_set(src):
-            for m, k in self.LOT_KEYS.items():
-                vals[m] = src[k]
-            m = src["lot_mode"] if src["lot_mode"] in self.LOT_KEYS else "fixed"
-            cb_mode.blockSignals(True)
-            cb_mode.setCurrentIndex(cb_mode.findData(m))
-            cb_mode.blockSignals(False)
-            lot_mode(m)
-
-        cb_mode.currentIndexChanged.connect(lambda _i: lot_mode(cb_mode.currentData()))
-        self._item(cl, "Lotto", None,
-                   ["lot_mode", "fixed_lot", "risk_percent", "risk_money"], lot_box, lot_get, lot_set, eff)
-        bl.addWidget(c)
-
-        # segnali
-        c, cl = _card(spacing=12)
-        cl.addWidget(_label("SEGNALI", "section"))
-        self._combo(cl, "Segnali con più TP", None, "multi_tp_mode",
-                    [("split", "Una posizione per ogni TP"), ("first", "Solo il primo TP"), ("last", "Solo l'ultimo TP")]
-                    + ([("index", f"Solo il TP n° {eff['tp_index']}")] if "index" in
-                       (eff["multi_tp_mode"], self.general["multi_tp_mode"]) else []), eff)
-        picker = TpPicker()
-        self._item(cl, "TP da copiare", "Tutti, solo i primi 3, solo il TP2…", ["tp_pick", "max_tps"], picker,
-                   lambda: {"tp_pick": picker.value(), "max_tps": 0},
-                   lambda src: picker.set_value(src.get("tp_pick"), src.get("max_tps")), eff)
-        self._combo(cl, "Segnali senza Stop Loss", None, "no_sl_mode",
-                    [("ignore", "Ignora il segnale"), ("default", "Usa uno SL predefinito"), ("none", "Apri senza SL")], eff)
-        self._spin(cl, "SL predefinito", "Se usi «SL predefinito».", "default_sl_points",
-                   1, 1000000, " punti", eff)
-        self._combo(cl, "Direzione", None, "direction_filter",
-                    [("both", "BUY e SELL"), ("buy", "Solo BUY"), ("sell", "Solo SELL")], eff)
-        bl.addWidget(c)
-
-        # entrata
-        c, cl = _card(spacing=12)
-        cl.addWidget(_label("ENTRATA", "section"))
-        self._switch(cl, "Aspetta il prezzo del segnale", None, "zone_wait", eff)
-        self._spin(cl, "Tempo massimo di attesa", None, "zone_wait_seconds", 0, 7200, " secondi", eff)
-        self._spin(cl, "Margine", "Quanto può essere lontano il prezzo da quello del segnale.", "zone_margin_points",
-                   0, 100000, " punti", eff)
-        self._switch(cl, "Non entrare oltre il primo TP", "Segnale in ritardo: il prezzo ha già superato il primo TP.",
-                     "skip_past_tp1", eff)
-        self._spin(cl, "Distanza minima dallo Stop Loss", None, "min_sl_distance_pips", 0, 100000, " pips", eff)
-        self._spin(cl, "Stop Loss più largo di", "Negativo = più vicino. 0 = come il segnale.", "sl_adjust_points",
-                   -100000, 100000, " punti", eff)
-        self._spin(cl, "Take Profit anticipato di", "Negativo = più lontano. 0 = come il segnale.", "tp_adjust_points",
-                   -100000, 100000, " punti", eff)
-        bl.addWidget(c)
-
-        # gestione
-        c, cl = _card(spacing=12)
-        cl.addWidget(_label("GESTIONE", "section"))
-        self._switch(cl, "Pareggio dopo il primo TP", None, "be_on_tp1", eff)
-        self._switch(cl, "Segui il pareggio del canale", None, "follow_breakeven", eff)
-        self._combo(cl, "Pareggio: dove va lo SL", None, "be_price",
-                    [("channel", "All'entrata scritta dal canale"), ("program", "Al prezzo del programma")], eff)
-        self._spin(cl, "Pareggio automatico dopo", "0 = no.", "be_after_points", 0, 1000000, " punti", eff)
-        self._spin(cl, "Margine del pareggio", "Solo per il pareggio al prezzo del programma.", "be_offset_points",
-                   -10000, 10000, " punti", eff)
-        self._spin(cl, "Trailing stop", "0 = no.", "trailing_points", 0, 1000000, " punti", eff)
-        self._combo(cl, "Messaggio «TP raggiunto»", None, "tp_hit_action",
-                    [("nothing", "Non fare nulla"), ("breakeven", "SL a pareggio"), ("partial", "Chiudi una parte"),
-                     ("partial_be", "Chiudi una parte e SL a pareggio")], eff)
-        self._spin(cl, "Quanto chiudere al «TP raggiunto»", None, "tp_hit_partial_percent", 1, 99, " %", eff)
-        bl.addWidget(c)
-
-        # messaggi del canale
-        c, cl = _card(spacing=12)
-        cl.addWidget(_label("MESSAGGI DEL CANALE", "section"))
-        self._switch(cl, "Segui «sposta lo SL a …»", None, "follow_move_sl", eff)
-        self._switch(cl, "Segui «sposta il TP a …»", None, "follow_move_tp", eff)
-        self._switch(cl, "Segui «aggiungi un'entrata a …»", None, "follow_add_entry", eff)
-        self._spin(cl, "Entrate in più al massimo per segnale", None, "add_entry_max", 1, 10, "", eff)
-        self._switch(cl, "Protezione dai messaggi che non sono istruzioni", None, "protect_chatter", eff)
-        bl.addWidget(c)
-        bl.addStretch(1)
-
-        sc = QScrollArea()
-        sc.setWidgetResizable(True)
-        sc.setWidget(body)
-        lay.addWidget(sc, 1)
-        bottom = QHBoxLayout()
-        bottom.addWidget(_btn("Usa tutte le generali", self.reset, "ghost"))
-        bottom.addStretch(1)
-        bottom.addWidget(_btn("Annulla", self.reject))
-        bottom.addWidget(_btn("Salva", self.save, "primary"))
-        lay.addLayout(bottom)
-        self.setMinimumSize(560, 480)
-        _fit_to_screen(self, 640, 760)
-
-    # ---------------------------------------------------------------- voci
-    def _item(self, lay, title, desc, keys, control, get, put, eff):
-        r = QHBoxLayout()
-        r.setSpacing(12)
-        txt = QVBoxLayout()
-        txt.setSpacing(2)
-        txt.addWidget(_label(title))
-        if desc:
-            txt.addWidget(_label(desc, "muted", wrap=True))
-        r.addLayout(txt, 1)
-        box = QWidget()
-        bl = QHBoxLayout(box)
-        bl.setContentsMargins(0, 0, 0, 0)
-        if isinstance(control, QHBoxLayout):
-            bl.addLayout(control)
-        else:
-            bl.addWidget(control)
-        r.addWidget(box, 0, Qt.AlignRight | Qt.AlignVCenter)
-        sw = Switch(any(k in self.over for k in keys), color=BLUE)
-        sw.setToolTip("Personalizza per questo canale")
-        cap = _label("Personalizza", "muted")
-        cap.setFixedWidth(78)
-        r.addWidget(cap)
-        r.addWidget(sw)
-        lay.addLayout(r)
-        put(eff)
-
-        def toggled(on):
-            box.setEnabled(on)
-            if not on:
-                put(self.general)        # torna a mostrare il valore generale
-        sw.toggled.connect(toggled)
-        box.setEnabled(sw.isChecked())
-        self.items.append((keys, sw, box, get, put))
-
-    def _combo(self, lay, title, desc, key, options, eff):
-        cb = QComboBox()
-        for v, t in options:
-            cb.addItem(t, v)
-        self._item(lay, title, desc, [key], cb, lambda: {key: cb.currentData()},
-                   lambda src: cb.setCurrentIndex(max(0, cb.findData(src[key]))), eff)
-
-    def _spin(self, lay, title, desc, key, lo, hi, suffix, eff, special=None):
-        sp = QSpinBox()
-        sp.setRange(lo, hi)
-        sp.setSuffix(suffix)
-        if special:
-            sp.setSpecialValueText(special)     # al valore minimo (es. 0 = «tutti»)
-        _clean_spin(sp, 130)
-        self._item(lay, title, desc, [key], sp, lambda: {key: sp.value()}, lambda src: sp.setValue(int(src[key])), eff)
-
-    def _pause_changed(self, on):
-        from . import streak as ST
-        if on:
-            ST.pause_channel(self.engine, self.cid, "dall'app")
-        else:
-            ST.resume_channel(self.engine, self.cid)
-
-    def _switch(self, lay, title, desc, key, eff):
-        w = Switch(False)
-        self._item(lay, title, desc, [key], w, lambda: {key: w.isChecked()}, lambda src: w.setChecked(bool(src[key])), eff)
-
-    # ---------------------------------------------------------------- salva
-    def reset(self):
-        for _keys, sw, *_ in self.items:
-            sw.setChecked(False)
-
-    def values(self) -> dict:
-        out = {}
-        for _keys, sw, _box, get, _put in self.items:
-            if sw.isChecked():
-                out.update(get())
-        return out
-
-    def save(self):
-        all_over = dict(self.engine.settings.get().get("channel_overrides") or {})
-        managed = {k for keys, *_ in self.items for k in keys}
-        # le personalizzazioni che questa finestra non mostra (es. «TP n° 2» scelto da «Migliora impostazioni») restano
-        mine = {k: v for k, v in self.over.items() if k not in managed}
-        mine.update(self.values())
-        if mine:
-            all_over[str(self.cid)] = mine
-        else:
-            all_over.pop(str(self.cid), None)
-        self.engine.settings.update({"channel_overrides": all_over})
-        self.accept()
-
-
 class SettingsDialog(QDialog):
-    PAGES = ["Telegram", "MetaTrader", "Trading", "Prova un messaggio", "Notifiche", "Radar", "Lettore AI"]
+    PAGES = ["Telegram", "MetaTrader", "Trading", "Prova un messaggio", "Notifiche"]
 
     def __init__(self, parent, engine, start_page=None, embedded=False):
         super().__init__(parent)
@@ -1062,17 +1015,6 @@ class SettingsDialog(QDialog):
                            ("Notifiche", self._page_notify())):
             QListWidgetItem(name, self.nav)
             self.stack.addWidget(self._scroll(page))
-        from .radar_ui import RadarPanel
-        self.radar = RadarPanel(engine)
-        QListWidgetItem("Radar", self.nav)
-        self.stack.addWidget(self.radar)
-        QListWidgetItem("Lettore AI", self.nav)             # in fondo al menu
-        self.stack.addWidget(self._scroll(self._page_ai()))
-        self._ai_timer = QTimer(self)
-        self._ai_timer.setInterval(3000)
-        self._ai_timer.timeout.connect(lambda: self._ai_refresh() if self.PAGES[self.stack.currentIndex()] ==
-                                       "Lettore AI" else None)
-        self._ai_timer.start()
         self.nav.currentRowChanged.connect(self._go)
         idx = self.PAGES.index(start_page) if start_page in self.PAGES else 0
         self.nav.setCurrentRow(idx)
@@ -1110,8 +1052,6 @@ class SettingsDialog(QDialog):
             return True
         if self.ed_mt5_dir.text().strip() != (self.s.get("mt5_dir") or ""):
             return True
-        if self._ai_key_changed():
-            return True
         api_id, api_hash = self.ed_api_id.text().strip(), self.ed_api_hash.text().strip()
         return bool(api_id) and (api_id, api_hash) != (str(self.s.get("tg_api_id") or ""), self.s.get("tg_api_hash") or "")
 
@@ -1136,12 +1076,6 @@ class SettingsDialog(QDialog):
 
     def _go(self, i):
         self.stack.setCurrentIndex(i)
-        if self.PAGES[i] == "Radar":
-            self.radar.reload_channels()
-            win = self.window()
-            _fit_to_screen(win, max(win.width(), 1240), max(win.height(), 820))
-        if self.PAGES[i] == "Lettore AI":
-            self._ai_refresh()
         if self.PAGES[i] == "Telegram" and self.engine.tg_authorized and not self._loaded_chats:
             self._loaded_chats = True
             self.load_channels(quiet=True)
@@ -1214,14 +1148,11 @@ class SettingsDialog(QDialog):
         self.btn_restore = _btn("", self.restore_channels, "ghost")
         self.btn_restore.setToolTip("Rimetti nell'elenco i canali che hai tolto con il cestino")
         head.addWidget(self.btn_restore)
-        head.addWidget(_btn("Apri Radar", self.open_radar, "ghost"))
         head.addWidget(_btn("Aggiorna elenco", lambda: self.load_channels(quiet=False), "ghost"))
         ch.addLayout(head)
-        ch.addWidget(_label("Copia: il programma esegue i segnali (clic sul nome). Radar: osserva soltanto, per vedere "
-                            "come sarebbe andato il canale. ⚙: impostazioni solo per quel canale (se non le cambi "
-                            "valgono quelle generali della pagina Trading). 🗑: toglie il canale dall'elenco. "
-                            "Le scelte si salvano subito.",
-                            "muted", wrap=True))
+        ch.addWidget(_label("Accendi «Copia» sul canale da seguire (GTMoFx): il programma esegue i suoi segnali con le "
+                            "impostazioni della pagina Trading. 🗑 toglie un canale dall'elenco. Le scelte si salvano "
+                            "subito.", "muted", wrap=True))
         self.ed_filter = QLineEdit()
         self.ed_filter.setPlaceholderText("Cerca…")
         self.ed_filter.textChanged.connect(self.filter_channels)
@@ -1233,7 +1164,7 @@ class SettingsDialog(QDialog):
         cols.setSpacing(0)
         cols.addStretch(1)
         self.col_heads = []
-        for t in ("RADAR", "COPIA"):
+        for t in ("COPIA",):
             c = _label(t, "section")
             c.setFixedWidth(54)
             c.setAlignment(Qt.AlignCenter)
@@ -1250,14 +1181,6 @@ class SettingsDialog(QDialog):
 
         for c in self.s["tg_channels"]:
             self._add_channel_row(c["id"], c["name"], True)
-        radar_ids = {c["id"] for c in self.s["radar_channels"]}
-        for r in self.rows:
-            if r.cid in radar_ids:
-                r.radar.blockSignals(True)
-                r.radar.setChecked(True)
-                r.radar.blockSignals(False)
-        for c in self.s["radar_channels"]:
-            self._add_channel_row(c["id"], c["name"], False, radar=True)
         try:
             me = self.engine.call(self.engine.tg_me(), timeout=10) if self.engine.tg_authorized else None
         except Exception:
@@ -1276,12 +1199,10 @@ class SettingsDialog(QDialog):
             self.login_box.show()
             self.btn_logout.hide()
 
-    def _add_channel_row(self, cid, name, checked, radar=False):
+    def _add_channel_row(self, cid, name, checked):
         if any(r.cid == cid for r in self.rows):
             return
-        row = ChannelRow(cid, name, checked, self._channels_changed, radar, self._radar_changed,
-                         self.open_channel_settings, bool(self.s["channel_overrides"].get(str(cid))),
-                         self.trash_channel, self.boost_channel)
+        row = ChannelRow(cid, name, checked, self._channels_changed, self.trash_channel)
         self.rows.append(row)
         self.rows_box.addWidget(row)
         self.lbl_no_rows.hide()
@@ -1289,38 +1210,6 @@ class SettingsDialog(QDialog):
 
     def _checked_channels(self):
         return [{"id": r.cid, "name": r.name} for r in self.rows if r.isChecked()]
-
-    def _radar_list(self):
-        """Canali del Radar, mantenendo l'ordine già salvato."""
-        on = {r.cid: r.name for r in self.rows if r.radar.isChecked()}
-        old = [c for c in self.s["radar_channels"] if c["id"] in on]
-        have = {c["id"] for c in old}
-        shown = {r.cid for r in self.rows}
-        # canali messi nel Radar da Telegram (assistente) mentre questa finestra era aperta: restano
-        extra = [c for c in self.engine.settings.get().get("radar_channels", [])
-                 if c.get("id") not in shown and c.get("id") not in have]
-        return old + [{"id": cid, "name": n} for cid, n in on.items() if cid not in have] + extra
-
-    def _radar_changed(self):
-        lst = self._radar_list()
-        self.engine.settings.update({"radar_channels": lst})
-        self.s["radar_channels"] = lst
-
-    def open_radar(self):
-        self.nav.setCurrentRow(self.PAGES.index("Radar"))
-
-    def boost_channel(self, row):
-        """⚡ accanto al canale: lo mette nel Radar, lo analizza e cerca le impostazioni migliori."""
-        if not row.radar.isChecked():
-            row.radar.setChecked(True)            # il Radar osserva soltanto: non copia niente
-        self.open_radar()
-        self.radar.analyze_and_improve(row.cid)
-
-    def open_channel_settings(self, row):
-        dlg = ChannelSettingsDialog(self, self.engine, row.cid, row.name, self.current_values())
-        if dlg.exec() == QDialog.Accepted:
-            self.s["channel_overrides"] = self.engine.settings.get()["channel_overrides"]
-            row.set_custom(bool(self.s["channel_overrides"].get(str(row.cid))))
 
     def _channels_changed(self):
         """Salva subito i canali scelti e li mette in ascolto."""
@@ -1341,13 +1230,12 @@ class SettingsDialog(QDialog):
         r.setVisible(text in r.name.lower() and r.cid not in self.s["removed_chats"])
 
     def trash_channel(self, r):
-        """Cestino: toglie il canale dall'elenco (se era in Copia o nel Radar, li spegne)."""
-        if r.isChecked() or r.radar.isChecked():
-            if QMessageBox.question(self, "Togli canale", f"«{r.name}» è in Copia o nel Radar.\n\n"
-                                    "Toglierlo dall'elenco? Smetterà di essere copiato e osservato.") != QMessageBox.Yes:
+        """Cestino: toglie il canale dall'elenco (se era in Copia, lo spegne)."""
+        if r.isChecked():
+            if QMessageBox.question(self, "Togli canale", f"«{r.name}» è in Copia.\n\n"
+                                    "Toglierlo dall'elenco? Smetterà di essere copiato.") != QMessageBox.Yes:
                 return
             r.switch.setChecked(False)
-            r.radar.setChecked(False)
         removed = self.s["removed_chats"] + [r.cid]
         self.engine.settings.update({"removed_chats": removed})
         self.s["removed_chats"] = removed
@@ -1643,7 +1531,7 @@ class SettingsDialog(QDialog):
         self._row(l6, "Aspetta il prezzo del segnale", "Se il prezzo attuale è fuori dalla fascia del segnale (es. "
                   "2345–2350) o lontano dal suo prezzo (es. BUY NOW 2345), aspetta che ci arrivi. Se non arriva in "
                   "tempo, il segnale viene ignorato. Se il prezzo è già migliore (BUY più basso, SELL più alto, "
-                  "ma non oltre lo SL) entra subito. Vale anche per il Radar.", self.sw_zone)
+                  "ma non oltre lo SL) entra subito.", self.sw_zone)
         self.sp_zone_sec = QSpinBox()
         self.sp_zone_sec.setRange(0, 7200)
         self.sp_zone_sec.setSuffix(" secondi")
@@ -1668,7 +1556,7 @@ class SettingsDialog(QDialog):
         self.sw_late = Switch(s["skip_past_tp1"])
         self._row(l6, "Non entrare oltre il primo TP", "Se quando arriva il segnale il prezzo ha già superato il primo "
                   "TP, il segnale è in ritardo: aspetta che il prezzo torni prima del TP (per il tempo di attesa qui "
-                  "sopra), altrimenti lo lascia perdere. Vale anche per il Radar.", self.sw_late)
+                  "sopra), altrimenti lo lascia perdere.", self.sw_late)
         self.sp_sl_min = QSpinBox()
         self.sp_sl_min.setRange(0, 100000)
         self.sp_sl_min.setSuffix(" pips")
@@ -1702,7 +1590,6 @@ class SettingsDialog(QDialog):
             self.cb_dir.addItem(t, v)
         self.cb_dir.setCurrentIndex(max(0, self.cb_dir.findData(s["direction_filter"])))
         self._row(l6, "Direzione", "Copia tutti i segnali, oppure solo i BUY o solo i SELL.", self.cb_dir)
-        lay.addWidget(c6)
 
         # gestione
         c4, l4 = _card(spacing=14)
@@ -1765,7 +1652,52 @@ class SettingsDialog(QDialog):
         self.cb_tphit.currentIndexChanged.connect(
             lambda _i: self.tphit_wrap.setVisible(self.cb_tphit.currentData() in ("partial", "partial_be")))
         self.tphit_wrap.setVisible(s["tp_hit_action"] in ("partial", "partial_be"))
-        lay.addWidget(c4)
+
+        # gestione del rischio (3.68): entrate in più e chiusura delle entrate più alte
+        c8, l8 = _card(spacing=14)
+        l8.addWidget(_label("GESTIONE DEL RISCHIO", "section"))
+        self.sw_scale = Switch(s.get("scale_in", False))
+        self._row(l8, "Entrate in più se il prezzo scende verso lo SL", "Dopo l'entrata mette ordini in attesa più vicini "
+                  "allo Stop Loss, con lo stesso SL e gli stessi TP. Gli ordini non presi si cancellano al TP1 o quando il "
+                  "segnale si chiude.", self.sw_scale)
+        self.sp_scale_n = QSpinBox()
+        self.sp_scale_n.setRange(1, 5)
+        self.sp_scale_n.setValue(int(s.get("scale_in_count", 2)))
+        _clean_spin(self.sp_scale_n)
+        self.sp_scale_pts = QSpinBox()
+        self.sp_scale_pts.setRange(0, 100000)
+        self.sp_scale_pts.setSuffix(" punti")
+        self.sp_scale_pts.setValue(int(s.get("scale_in_sl_points", 300)))
+        _clean_spin(self.sp_scale_pts)
+        self.sp_scale_lot = QSpinBox()
+        self.sp_scale_lot.setRange(10, 200)
+        self.sp_scale_lot.setSuffix(" %")
+        self.sp_scale_lot.setValue(int(s.get("scale_in_lot_pct", 100)))
+        _clean_spin(self.sp_scale_lot)
+        self.scale_wrap = QWidget()
+        sw_l = QVBoxLayout(self.scale_wrap)
+        sw_l.setContentsMargins(0, 0, 0, 0)
+        sw_l.setSpacing(14)
+        self._row(sw_l, "Quante entrate in più", "Al massimo per ogni segnale, divise in parti uguali fino al livello "
+                  "qui sotto.", self.sp_scale_n)
+        self._row(sw_l, "L'ultima a quanti punti dallo SL", "Oro: 100 punti = 1 dollaro. 300 = l'ultima entrata 3 $ "
+                  "prima dello Stop Loss.", self.sp_scale_pts)
+        self._row(sw_l, "Lotto di ogni entrata in più", "In % del lotto della prima entrata: 100 = uguale, 50 = metà.",
+                  self.sp_scale_lot)
+        l8.addWidget(self.scale_wrap)
+        self.scale_wrap.setVisible(self.sw_scale.isChecked())
+        self.sw_scale.toggled.connect(self.scale_wrap.setVisible)
+        self.cb_top = QComboBox()
+        for v, t in (("off", "Mai da solo"), ("back", "Quando il prezzo torna lì"), ("tp1", "Al TP1")):
+            self.cb_top.addItem(t, v)
+        self.cb_top.setCurrentIndex(max(0, self.cb_top.findData(s.get("close_top_mode", "off"))))
+        self._row(l8, "Chiudi le entrate più alte", "Solo se hai entrate a livelli davvero diversi: chiude le peggiori "
+                  "(BUY: le più alte, SELL: le più basse) e tiene le migliori. «Quando il prezzo torna lì» le chiude a "
+                  "circa zero. Con un'entrata sola non fa niente.", self.cb_top)
+        self.sw_close_worst = Switch(s.get("follow_close_worst", False))
+        self._row(l8, "Segui «chiudete le entrate peggiori» del canale", "Quando GTMoFx scrive «close worst/top "
+                  "entries»: chiude le tue entrate più alte, con la stessa regola (solo se sono a livelli diversi).",
+                  self.sw_close_worst)
 
         # istruzioni del canale e protezione
         c7, l7 = _card(spacing=14)
@@ -1797,7 +1729,6 @@ class SettingsDialog(QDialog):
         self._row(l7, "Protezione dai messaggi che non sono istruzioni", "Commenti e racconti («ho aggiunto un'entrata "
                   "a 3633 e ho fatto…», «I closed…»), domande, riepiloghi dei risultati e pubblicità non diventano mai "
                   "segnali né istruzioni. Consigliato: acceso.", self.sw_protect)
-        lay.addWidget(c7)
 
         # orario
         c5, l5 = _card(spacing=14)
@@ -1822,9 +1753,26 @@ class SettingsDialog(QDialog):
         l5.addWidget(self.hours_wrap)
         self.sw_hours.toggled.connect(self.hours_wrap.setVisible)
         self.hours_wrap.setVisible(s["hours_enabled"])
-        lay.addWidget(c5)
+        # in vista le cose che contano; il resto dietro «Altre impostazioni» (si salvano tutte lo stesso)
+        lay.addWidget(c8)
+        lay.addWidget(c4)
+        self.more_wrap = QWidget()
+        ml = QVBoxLayout(self.more_wrap)
+        ml.setContentsMargins(0, 0, 0, 0)
+        ml.setSpacing(12)
+        for c in (c6, c7, c5):
+            ml.addWidget(c)
+        self.btn_more = _btn("Altre impostazioni  ▾", self._toggle_more)
+        lay.addWidget(self.btn_more, 0, Qt.AlignLeft)
+        lay.addWidget(self.more_wrap)
+        self.more_wrap.hide()
         lay.addStretch(1)
         return w
+
+    def _toggle_more(self):
+        show = self.more_wrap.isHidden()
+        self.more_wrap.setVisible(show)
+        self.btn_more.setText("Meno impostazioni  ▴" if show else "Altre impostazioni  ▾")
 
     LOT_SPEC = {
         "fixed": ("Lotto per posizione", "Es. 0,01 = micro lotto.", 0.01, 100, 2, 0.01, ""),
@@ -1896,6 +1844,12 @@ class SettingsDialog(QDialog):
             "tp_adjust_points": self.sp_tp_adj.value(),
             "direction_filter": self.cb_dir.currentData(),
             "trailing_points": self.sp_trail.value(),
+            "scale_in": self.sw_scale.isChecked(),
+            "scale_in_count": self.sp_scale_n.value(),
+            "scale_in_sl_points": self.sp_scale_pts.value(),
+            "scale_in_lot_pct": self.sp_scale_lot.value(),
+            "close_top_mode": self.cb_top.currentData(),
+            "follow_close_worst": self.sw_close_worst.isChecked(),
         }
 
     # ------------------------------------------------------------ prova messaggio
@@ -2027,206 +1981,6 @@ class SettingsDialog(QDialog):
         self.s.update(vals)
         self._notify_refresh()
 
-    # ------------------------------------------------------------ Lettore AI
-    AI_SITES = {"gemini": "https://aistudio.google.com/app/apikey", "openai": "https://platform.openai.com/api-keys"}
-
-    def _page_ai(self):
-        s = self.s
-        w, lay = self._page("Lettore AI", "Un'intelligenza artificiale lavora insieme al lettore del programma: rilegge "
-                                          "le istruzioni dei canali e i messaggi dubbi, capisce se sono istruzioni vere "
-                                          "o solo commenti, cosa fare e su quale operazione. E nel bot di Telegram "
-                                          "risponde alle tue domande con tutti i dati del programma. Se non metti "
-                                          "nessuna chiave, o se l'AI smette di rispondere, il programma fa da solo come "
-                                          "sempre, senza fermarsi.")
-        c1, l1 = _card(spacing=10)
-        l1.addWidget(_label("LA TUA CHIAVE", "section"))
-        self.lbl_ai_state = _label("", "h2", wrap=True)
-        l1.addWidget(self.lbl_ai_state)
-        self.cb_ai_prov = QComboBox()
-        self.cb_ai_prov.addItem("Google Gemini — gratis", "gemini")
-        self.cb_ai_prov.addItem("ChatGPT (OpenAI) — a consumo, frazioni di centesimo", "openai")
-        self.cb_ai_prov.setCurrentIndex(1 if s.get("ai_provider") == "openai" else 0)
-        self.cb_ai_prov.currentIndexChanged.connect(lambda _i: self._ai_steps())
-        self._row(l1, "Servizio", "Gemini è gratis (con un limite di richieste al giorno). ChatGPT usa il credito "
-                  "del tuo account OpenAI.", self.cb_ai_prov)
-        self.lbl_ai_steps = _label("", "muted", wrap=True)
-        l1.addWidget(self.lbl_ai_steps)
-        row = QHBoxLayout()
-        self.ed_ai_key = QLineEdit(s.get("ai_key", ""))
-        self.ed_ai_key.setEchoMode(QLineEdit.Password)
-        self.ed_ai_key.setPlaceholderText("Incolla qui la chiave")
-        row.addWidget(self.ed_ai_key, 1)
-        self.btn_ai_show = _btn("Mostra", self._ai_toggle_show, "ghost")
-        row.addWidget(self.btn_ai_show)
-        row.addWidget(_btn("Apri il sito", lambda: QDesktopServices.openUrl(
-            QUrl(self.AI_SITES.get(self.cb_ai_prov.currentData(), self.AI_SITES["gemini"]))), "ghost"))
-        row.addWidget(_btn("Collega", self.ai_connect, "primary"))
-        l1.addLayout(row)
-        lay.addWidget(c1)
-
-        c2, l2 = _card(spacing=12)
-        l2.addWidget(_label("COME LAVORA", "section"))
-        self.sw_ai = Switch(s.get("ai_enabled", True))
-        self.sw_ai.toggled.connect(self._ai_switch)
-        self._row(l2, "Usa il Lettore AI sui messaggi dei canali", "Spento, o senza chiave, il programma legge i "
-                  "messaggi da solo. Se Google risponde lentamente conviene spegnerlo: le istruzioni non devono "
-                  "aspettare.", self.sw_ai)
-        l2.addWidget(_label(
-            "• <b>Istruzioni</b> («mettete a pareggio», «chiudete metà», «spostate lo SL a…», «chiudete il sell»): "
-            "l'AI capisce cosa fare e su quale operazione aperta del canale.<br>"
-            "• <b>Messaggi normali</b> (risultati, commenti, domande, analisi, pubblicità, «non chiudete ancora»): "
-            "l'AI li riconosce e non viene eseguito niente.<br>"
-            "• <b>Segnali completi e chiari</b>: si aprono subito, senza aspettare l'AI (nessun secondo perso).<br>"
-            "• <b>Sicurezza</b>: ogni prezzo usato dall'AI deve essere scritto nel messaggio; i limiti, i filtri e le "
-            "tue impostazioni valgono sempre.<br>"
-            "• <b>Se l'AI non risponde</b> (internet, limite gratuito finito, chiave sbagliata): il programma continua "
-            "da solo e l'AI riprende da sola appena torna disponibile.<br>"
-            "• <b>Privacy</b>: all'AI arriva solo il testo dei messaggi dei canali copiati e i dati delle operazioni di "
-            "quel canale (simbolo, BUY/SELL, prezzi). Niente conto, niente password. La chiave resta su questo Mac.",
-            "muted", wrap=True))
-        self.sw_ai_bot = Switch(s.get("ai_bot", True))
-        self.sw_ai_bot.toggled.connect(self._ai_bot_switch)
-        self._row(l2, "Usa l'AI nel bot di Telegram", "Le domande libere e di opinione («conviene ancora questo "
-                  "canale?», «perché questo mese perdo?») le ragiona l'AI con tutti i dati del programma. Qui qualche "
-                  "secondo di attesa non è un problema. Per chiedere direttamente a lei inizia con «AI,».",
-                  self.sw_ai_bot)
-        self.lbl_ai_bot = _label("", "muted", wrap=True)
-        l2.addWidget(self.lbl_ai_bot)
-        l2.addWidget(_label(
-            "• <b>Privacy nel bot</b>: all'AI arrivano anche i numeri del conto (saldo, risultati, operazioni, "
-            "Radar, impostazioni), ma non il numero del conto, il nome, il server né le password. Con la chiave "
-            "gratuita di Google, Google può usare i testi per migliorare i suoi servizi.<br>"
-            "• L'AI nel bot risponde e basta: chiudere, mettere a pareggio o cambiare impostazioni lo fai sempre tu "
-            "(con conferma).", "muted", wrap=True))
-        btns = QHBoxLayout()
-        btns.addStretch(1)
-        self.btn_ai_off = _btn("Scollega la chiave", self.ai_disconnect, "ghost")
-        btns.addWidget(self.btn_ai_off)
-        l2.addLayout(btns)
-        lay.addWidget(c2)
-
-        c3, l3 = _card(spacing=8)
-        l3.addWidget(_label("ULTIME DECISIONI DELL'AI", "section"))
-        self.lbl_ai_hist = _label("", "muted", wrap=True)
-        self.lbl_ai_hist.setTextInteractionFlags(Qt.TextSelectableByMouse)
-        l3.addWidget(self.lbl_ai_hist)
-        lay.addWidget(c3)
-        lay.addStretch(1)
-        self._ai_steps()
-        self._ai_refresh()
-        return w
-
-    def _ai_steps(self):
-        if self.cb_ai_prov.currentData() == "openai":
-            txt = ("1. Premi «Apri il sito»: si apre la pagina delle chiavi di OpenAI (entra con il tuo account)<br>"
-                   "2. Serve un po' di credito (Settings → Billing): ogni messaggio letto costa una frazione di "
-                   "centesimo. L'abbonamento ChatGPT Plus è separato e non vale per le chiavi<br>"
-                   "3. Premi «Create new secret key», copia la chiave (inizia con «sk-»), incollala qui sotto e premi "
-                   "«Collega»")
-        else:
-            txt = ("1. Premi «Apri il sito»: si apre Google AI Studio (entra con il tuo account Google, è gratis)<br>"
-                   "2. Premi «Create API key» («Crea chiave API») e conferma il progetto proposto<br>"
-                   "3. Copia la chiave (inizia con «AIza»), incollala qui sotto e premi «Collega»<br>"
-                   "Il limite gratuito è di un certo numero di letture al giorno: l'AI legge solo le istruzioni e i "
-                   "messaggi dubbi, e se il limite finisce il programma continua da solo fino al giorno dopo.")
-        self.lbl_ai_steps.setText(txt)
-
-    def _ai_toggle_show(self):
-        hidden = self.ed_ai_key.echoMode() == QLineEdit.Password
-        self.ed_ai_key.setEchoMode(QLineEdit.Normal if hidden else QLineEdit.Password)
-        self.btn_ai_show.setText("Nascondi" if hidden else "Mostra")
-
-    def _ai_key_changed(self) -> bool:
-        key = self.ed_ai_key.text().strip()
-        return bool(key) and (key, self.cb_ai_prov.currentData()) != (self.s.get("ai_key") or "",
-                                                                       self.s.get("ai_provider") or "gemini")
-
-    def _ai_refresh(self):
-        st = self.engine.settings.get()
-        level, text = self.engine.ai.status(st)
-        color = {"ok": GREEN, "warn": AMBER}.get(level, MUTED)
-        self.lbl_ai_state.setText(_pill(color, html.escape(text)))
-        self.btn_ai_off.setVisible(bool(st.get("ai_key")))
-        if hasattr(self, "lbl_ai_bot"):
-            asst = getattr(self.engine, "assistant", None)
-            if not st.get("ai_key"):
-                bot = "AI nel bot: serve la chiave (qui sopra)."
-            elif not st.get("ai_bot", True):
-                bot = "AI nel bot: spenta. Il bot risponde da solo, come sempre."
-            elif asst is not None and not asst.active(st):
-                bot = "AI nel bot: pronta, ma prima collega il bot in Impostazioni → Notifiche."
-            elif self.engine.ai.bot_available(st):
-                bot = "AI nel bot: attiva ✓ — scrivi al bot, per esempio «AI, conviene ancora questo canale?»"
-            else:
-                bot = "AI nel bot: la chiave è stata rifiutata, controllala."
-            self.lbl_ai_bot.setText(bot)
-        try:
-            hist = list(self.engine.ai.history)[-8:][::-1]
-        except RuntimeError:                         # il motore l'ha appena aggiornata: riprovo al giro dopo
-            return
-        if not hist:
-            self.lbl_ai_hist.setText("Ancora nessuna. Qui vedi cosa ha deciso l'AI sugli ultimi messaggi "
-                                     "(trovi tutto anche in Attività).")
-            return
-        rows = []
-        for h in hist:
-            when = dt.datetime.fromtimestamp(h["t"]).strftime("%H:%M")
-            txt = " ".join(h["text"].split())
-            txt = txt if len(txt) <= 90 else txt[:89] + "…"
-            rows.append(f"<b>{when}</b> · {html.escape(h.get('channel') or '')} · «{html.escape(txt)}»<br>"
-                        f"&nbsp;&nbsp;→ <b>{html.escape(h.get('reading') or '')}</b> · {html.escape(h['note'])}")
-        self.lbl_ai_hist.setText("<br>".join(rows))
-
-    def _ai_switch(self, on):
-        self.engine.settings.update({"ai_enabled": bool(on)})
-        self.s["ai_enabled"] = bool(on)
-        self._ai_refresh()
-
-    def _ai_bot_switch(self, on):
-        self.engine.settings.update({"ai_bot": bool(on)})
-        self.s["ai_bot"] = bool(on)
-        self._ai_refresh()
-
-    def ai_connect(self):
-        key = self.ed_ai_key.text().strip()
-        prov = self.cb_ai_prov.currentData()
-        if len(key) < 20 or " " in key:
-            QMessageBox.warning(self, "Lettore AI", "Incolla la chiave intera: "
-                                + ("inizia con «sk-»." if prov == "openai" else "inizia con «AIza»."))
-            return
-        try:
-            res = _busy(lambda: self.engine.call(self.engine.ai.test(
-                prov, key, reader=bool(self.s.get("ai_enabled", True)), bot=bool(self.s.get("ai_bot", True))),
-                timeout=150))
-        except Exception as e:
-            if QMessageBox.question(self, "Lettore AI", f"Prova non riuscita: {e}\n\nSalvare lo stesso la chiave? "
-                                    "Il programma riproverà da solo; intanto legge i messaggi da solo.") \
-                    != QMessageBox.Yes:
-                return
-            res = None
-        vals = {"ai_key": key, "ai_provider": prov}
-        # gli interruttori restano come li hai messi; se Google adesso è lento, la lettura dei canali si spegne
-        # (le istruzioni non devono aspettare), il bot di Telegram invece può usarla lo stesso
-        if res and self.engine.ai.reader_slow and self.s.get("ai_enabled", True):
-            vals["ai_enabled"] = False
-        self.engine.settings.update(vals)
-        self.s.update(vals)
-        self.sw_ai.blockSignals(True)
-        self.sw_ai.setChecked(bool(self.s.get("ai_enabled", True)))
-        self.sw_ai.blockSignals(False)
-        self._ai_refresh()
-        if res:
-            QMessageBox.information(self, "Lettore AI", res)
-
-    def ai_disconnect(self):
-        if QMessageBox.question(self, "Lettore AI", "Togliere la chiave? Il programma leggerà i messaggi da solo.") \
-                != QMessageBox.Yes:
-            return
-        self.engine.settings.update({"ai_key": ""})
-        self.s["ai_key"] = ""
-        self.ed_ai_key.clear()
-        self._ai_refresh()
-
     def _page_test(self):
         w, lay = self._page("Prova un messaggio", "Incolla un messaggio del canale: vedi come viene letto e cosa verrebbe "
                                                     "eseguito con le impostazioni attuali. Non viene inviato nulla.")
@@ -2268,11 +2022,7 @@ class SettingsDialog(QDialog):
             vals["tg_api_id"] = self.ed_api_id.text().strip()
             vals["tg_api_hash"] = self.ed_api_hash.text().strip()
         vals["tg_channels"] = self._checked_channels()
-        vals["radar_channels"] = self._radar_list()
         vals["mt5_dir"] = self.ed_mt5_dir.text().strip()
-        if self._ai_key_changed():                   # chiave del Lettore AI incollata ma non ancora collegata
-            vals["ai_key"] = self.ed_ai_key.text().strip()
-            vals["ai_provider"] = self.cb_ai_prov.currentData()
         # limiti collegati, così non bloccano mai le scelte qui sopra
         if (vals["max_lot_per_trade"], vals["max_open_trades"]) != (self.s["max_lot_per_trade"], self.s["max_open_trades"]):
             vals["max_total_lots"] = max(self.s["max_total_lots"],

@@ -13,7 +13,6 @@ from pathlib import Path
 
 from .bridge import Bridge, BridgeError, find_common_files_dir
 from .config import DATA_DIR
-from . import ai_reader
 from .parser import (LEVELS_WAIT, complete_signal, describe, entry_window, find_duplicate, fingerprint, first_tp,
                      parse_message)
 from .settings import SettingsStore, for_channel, picked_tps, split_words
@@ -120,9 +119,6 @@ class Engine:
         self.keeper = Keeper(self)          # apre MetaTrader all'avvio e lo riapre se si chiude o si blocca
         from .streak import Watcher
         self.streak = Watcher(self)         # avviso con il motivo dopo 3 Stop Loss di fila sullo stesso canale
-        from .hunter import Hunter
-        self.hunter = Hunter(self)          # cerca canali nuovi, li prova col Radar e propone solo quelli buoni
-        self.ai = ai_reader.AIReader(self)  # Lettore AI: lavora insieme al lettore (solo se c'è una chiave)
         self._turns: dict = {}              # turno di ogni canale: i suoi messaggi si eseguono nell'ordine di arrivo
         self.db = SignalDB(DATA_DIR / "signals.json")
         self.bridge: Bridge | None = None
@@ -171,6 +167,9 @@ class Engine:
 
     async def _main(self):
         self.setup_bridge()
+        if self.settings.merged_from:
+            self.ui.on_log(f"Le impostazioni che avevi messo solo per «{self.settings.merged_from}» adesso sono quelle "
+                           "generali (Impostazioni → Trading): il programma si comporta come prima.", "ok")
         asyncio.create_task(self._state_loop())
         asyncio.create_task(self.assistant.run())
         try:
@@ -257,8 +256,6 @@ class Engine:
                         await self.notifier.tick()       # notifiche: chiusure e riepilogo serale
                     except Exception:
                         log.exception("notifiche")
-                    if tick % 60 == 30:
-                        self._hunt_weekly()
                 self.ui.on_status(self.status_snapshot())
             except Exception:
                 log.exception("errore ciclo stato")
@@ -267,44 +264,6 @@ class Engine:
             except Exception:
                 log.exception("controllo di MetaTrader")
             await asyncio.sleep(1)
-
-    def _hunt_weekly(self):
-        """La domenica (mercati chiusi: non disturba la copia) il cacciatore cerca canali nuovi, una volta a settimana."""
-        s = self.settings.get()
-        now = dt.datetime.now()
-        if not s.get("hunter_auto", True) or now.weekday() != 6 or now.hour < 10 or not self.tg_authorized:
-            return
-        last = float(self.hunter.state.get("last_auto", 0) or 0)
-        if time.time() - last < 6 * 86400 or self.hunter.running:
-            return
-        self.hunter.state["last_auto"] = time.time()
-        self.hunter.save()
-        t = asyncio.ensure_future(self.hunt(chat=False))
-        self._bg = getattr(self, "_bg", set())
-        self._bg.add(t)
-        t.add_done_callback(self._bg.discard)
-
-    async def hunt(self, progress=lambda text: None, chat=False):
-        """Un giro del cacciatore; i risultati arrivano su Telegram (e nel registro dell'app)."""
-        from .hunter import found_text, summary_text
-        try:
-            res = await self.hunter.run(progress)
-        except Exception as e:      # noqa: BLE001
-            log.exception("cacciatore")
-            res = {"error": str(e)}
-        if res.get("error") and not chat:
-            self.ui.on_log(f"Cacciatore di canali: {res['error']}", "warn")
-            return res
-        self.ui.on_log(f"Cacciatore di canali: {len(res.get('found', []))} canali nuovi buoni su "
-                       f"{res.get('candidates', 0)} trovati", "info")
-        for c, rep in res.get("found", []):
-            self.ui.on_log(f"  ✨ {c['name']} ({c['source']})", "ok")
-        await self.notifier.send(summary_text(res))
-        for c, rep, why in [(c, r, "") for c, r in res.get("found", [])] + list(res.get("almost", [])):
-            await self.notifier.send(found_text(c, rep, why), buttons=[[
-                {"text": "📡 Mettilo nel Radar", "callback_data": f"u:a:{c['id']}"},
-                {"text": "🚫 Non mi interessa", "callback_data": f"u:x:{c['id']}"}]])
-        return res
 
     def _track_day(self):
         acc = (self.state or {}).get("account")
@@ -461,7 +420,7 @@ class Engine:
             if m.id in ids:
                 return
             ids.append(m.id)
-        # turno del canale: se un messaggio aspetta il Lettore AI, quelli dopo dello STESSO canale lo aspettano
+        # turno del canale: i messaggi dello STESSO canale si eseguono uno alla volta
         # (restano nell'ordine giusto); gli altri canali non aspettano niente
         prev = self._turns.get(cid)
         me = (asyncio.Event(), asyncio.Event())          # (è il suo turno di esecuzione, ha finito)
@@ -472,10 +431,6 @@ class Engine:
             s = self.settings_for(cid)
             r = parse_message(text, s, self.broker_symbols())
             first, note = r, None
-            if self._ai_wanted(r, text, s, cid, m, edited):
-                if prev is not None:
-                    await prev[1].wait()                 # l'AI deve vedere anche ciò che ha fatto il messaggio prima
-                r, note = await self.ai.review(r, text, s, self._ai_context(cid, m, s), self.broker_symbols())
             async with self.lock:
                 me[0].set()
                 await self._execute(m, cid, edited, text, s, first, r, note)
@@ -486,14 +441,10 @@ class Engine:
                 del self._turns[cid]
 
     async def _execute(self, m, cid, edited, text, s, first, r, note):
-        """Esegue il messaggio già letto (dal lettore e, se serve, dal Lettore AI)."""
+        """Esegue il messaggio già letto."""
         channel = self.channels.get(cid, str(cid))
         self.ui.on_log(f"[{channel}] {'messaggio MODIFICATO' if edited else 'nuovo messaggio'}:\n{text}", "msg")
         self.ui.on_log(f"Lettura: {describe(first)}", "ai")
-        if note:
-            self.ui.on_log(f"Lettore AI: {note}", "ai")
-            if r.get("ai") in ("fix", "found", "veto"):
-                self.ui.on_log(f"Lettura finale: {describe(r)}", "ai")
         age = _msg_age(m)
         if age is not None:
             r["_t"] = time.time() - age            # quando il canale l'ha mandato
@@ -515,10 +466,9 @@ class Engine:
             self.ui.on_log(f"  → {x}", "trade")
         # diario degli ultimi messaggi (solo lettura: serve all'assistente per rispondere ai «perché?»)
         self.journal.append({"t": time.time(), "channel": channel, "text": text[:600], "kind": r.get("kind"),
-                             "reading": describe(r) + (f" · Lettore AI: {note}" if note else ""),
+                             "reading": describe(r),
                              "results": list(results), "edited": edited, "cid": cid, "msg_id": m.id})
 
-    # ---------------------------------------------------------------- Lettore AI
     def _channel_signals(self, cid) -> dict:
         """Segnali del canale con posizioni o ordini ancora aperti: numero del segnale → dati per l'AI."""
         out = {}
@@ -543,47 +493,6 @@ class Engine:
             if t["entry"] is None:
                 t["entry"] = it.get("price_open") or it.get("price")
         return out
-
-    def _ai_wanted(self, r, text, s, cid, m, edited) -> bool:
-        """Serve la seconda lettura dell'AI? Mai senza chiave, mai per i segnali completi (si aprono subito)."""
-        try:
-            if not self.ai.available(s):
-                return False
-            age = _msg_age(m)
-            if age is not None and age > ai_reader.OLD_MESSAGE:
-                return False                           # messaggi recuperati in ritardo: niente richieste
-            if edited and (cid, m.id) in self.done_msgs:
-                return False
-            w = self.waiting.get(cid)
-            waiting = bool(w) and time.time() - w["t"] <= LEVELS_WAIT
-            return ai_reader.worth_asking(r, text, s, bool(self._channel_signals(cid)), waiting)
-        except Exception as e:  # noqa: BLE001 - il Lettore AI non deve mai fermare la copia
-            log.warning("lettore AI: %s", e)
-            return False
-
-    def _ai_context(self, cid, m, s) -> dict:
-        """Quello che serve all'AI per capire il messaggio: operazioni aperte del canale, segnale che aspetta SL e
-        TP, messaggio a cui risponde, ultimi messaggi del canale."""
-        sigs = sorted(self._channel_signals(cid).values(), key=lambda x: -x["id"])[:8]
-        ctx = {"channel": self.channels.get(cid, str(cid)), "trades": sigs,
-               "symbols": {x["symbol"] for x in sigs if x.get("symbol")}}
-        if s.get("default_symbol"):
-            ctx["symbols"].add(s["default_symbol"].strip().upper())
-        w = self.waiting.get(cid)
-        if w and time.time() - w["t"] <= LEVELS_WAIT:
-            ctx["waiting"] = {"text": w["text"], "ago": int(time.time() - w["t"])}
-            if w["r"].get("symbol"):
-                ctx["symbols"].add(w["r"]["symbol"])
-        mine = [j for j in self.journal if j.get("cid") == cid]
-        ctx["recent"] = [(dt.datetime.fromtimestamp(j["t"]).strftime("%H:%M"), j["text"]) for j in mine[-6:]]
-        reply_id = getattr(m, "reply_to_msg_id", None)
-        if reply_id:
-            _k, sig = self.db.by_message(cid, reply_id)
-            if sig:
-                ctx["reply"] = sig.get("text", "")
-            else:
-                ctx["reply"] = next((j["text"] for j in reversed(mine) if j.get("msg_id") == reply_id), None)
-        return ctx
 
     def _skip_reason(self, r, cid, msg_id, age, edited) -> str | None:
         """Messaggi da non eseguire: segnali arrivati molto in ritardo, istruzioni già eseguite che il canale ha
@@ -623,7 +532,8 @@ class Engine:
                 return [f"segnale senza Stop Loss: aspetto {LEVELS_WAIT // 60} minuti che il canale mandi SL e TP "
                         "nel messaggio dopo (se non arrivano non apro niente)"]
             key = self.db.new(channel, cid, msg_id, text, r)
-            return await self.open_signal(r, s, key)
+            out = await self.open_signal(r, s, key)
+            return out + await self._place_scale_ins(key, s)
         if kind in ("none", "ignore"):
             return []
         w = self.waiting.get(cid)
@@ -635,7 +545,8 @@ class Engine:
                 if why:
                     return [f"livelli per il segnale senza SL non validi ({why}): non apro niente"]
                 key = self.db.new(channel, cid, w["msg_id"], w["text"] + "\n" + text, r2)
-                return ["segnale completato con SL e TP del messaggio dopo"] + await self.open_signal(r2, s, key)
+                out = ["segnale completato con SL e TP del messaggio dopo"] + await self.open_signal(r2, s, key)
+                return out + await self._place_scale_ins(key, s)
             if kind == "levels" and age <= 1800:
                 return ["livelli arrivati troppo tardi per il segnale senza SL: non apro e non tocco altre operazioni"]
         if kind == "levels":
@@ -652,6 +563,19 @@ class Engine:
         targets = self._targets(cid, reply_id, r.get("symbol"), s, before=r.get("_t"), keys=r.get("_ai_keys"))
         pos = [t for t in targets if t[0] == "pos"]
         ords = [t for t in targets if t[0] == "ord"]
+        if kind == "close_worst":
+            out = await self._close_top(pos, s, why="il canale scrive di chiudere le entrate peggiori") \
+                if s.get("follow_close_worst") else ["«chiudete le entrate peggiori» del canale: spento nelle "
+                                                     "impostazioni (Gestione del rischio), non chiudo niente"]
+            if r.get("also_breakeven") and pos:
+                if s["follow_breakeven"]:
+                    await asyncio.sleep(1.2 if any(x.startswith("OK") for x in out) else 0)
+                    self.state = self.bridge.read_state() if self.bridge else self.state
+                    left = [p[1]["ticket"] for p in pos if self._find(p[1]["ticket"])[0] == "pos"]
+                    out += await self.breakeven(left, channel=True)
+                else:
+                    out.append("'SL a pareggio' del canale disattivato nelle impostazioni")
+            return out
         if kind == "cancel":
             if not s["follow_cancel"]:
                 return ["'cancella' del canale disattivato nelle impostazioni"]
@@ -744,6 +668,158 @@ class Engine:
             return out or ["impostato: non fare nulla al 'TP raggiunto'"]
         return []
 
+    # ---------------------------------------------------------------- gestione del rischio (3.68)
+    async def _place_scale_ins(self, key, s) -> list[str]:
+        """«Entrate in più se il prezzo scende verso lo SL»: dopo l'entrata del segnale, ordini in attesa (LIMIT) tra
+        l'entrata e il livello a «scale_in_sl_points» punti dallo SL, divisi in parti uguali. Ogni entrata in più ha
+        gli stessi TP delle posizioni aperte del segnale (una posizione per TP, come la prima), lo stesso SL e il lotto
+        in % della prima. Si cancellano da sole quando il prezzo arriva al TP1 o il segnale si chiude."""
+        if not s.get("scale_in") or s["reverse"]:
+            return []
+        sig = self.db.get(key) or {}
+        if not sig.get("tickets") or sig.get("scale_done"):
+            return []
+        mine = []
+        for _i in range(8):                       # le posizioni appena aperte compaiono nello stato tra un attimo
+            mine = [p for p in self.my_positions() if p["ticket"] in (sig.get("tickets") or [])]
+            if len(mine) >= len(sig.get("tickets") or []) or self.bridge is None:
+                break
+            await asyncio.sleep(0.4)
+            self.state = self.bridge.read_state()
+        if not mine:
+            return []
+        sl = sig.get("sl")
+        if sl is None:
+            sl = mine[0].get("sl") or None
+        if not sl:
+            return ["entrate in più: il segnale non ha uno Stop Loss, non le metto"]
+        side = mine[0]["side"]
+        buy = side == "buy"
+        sym = mine[0]["symbol"]
+        pt = self._point(sym) or 0.01
+        top = max(p["price_open"] for p in mine) if buy else min(p["price_open"] for p in mine)
+        last = sl + (1 if buy else -1) * float(s.get("scale_in_sl_points") or 0) * pt
+        if (buy and last >= top) or (not buy and last <= top):
+            return [f"entrate in più: il livello a {s.get('scale_in_sl_points')} punti dallo SL è già oltre l'entrata, "
+                    "non le metto"]
+        n = max(1, min(5, int(s.get("scale_in_count") or 1)))
+        levels = [round(top - (top - last) * i / n, 8) for i in range(1, n + 1)]
+        tps = sorted({float(p["tp"]) for p in mine if p.get("tp")}, reverse=not buy)
+        pct = max(10, min(200, int(s.get("scale_in_lot_pct") or 100))) / 100
+        s2 = dict(s, order_type_mode="as_signal", pending_expiry_min=0, multi_tp_mode="split", tp_pick=[], max_tps=0,
+                  lot_split="", fixed_lot=round(s["fixed_lot"] * pct, 4), risk_money=s["risk_money"] * pct,
+                  risk_percent=s["risk_percent"] * pct,
+                  # vale il limite che si vede nella finestra («Posizioni aperte al massimo»), non quello per simbolo
+                  max_trades_per_symbol=max(s["max_trades_per_symbol"], s["max_open_trades"]))
+        sig["scale_done"] = True
+        sig["scale_own"] = [p["ticket"] for p in mine]
+        self.db.save()
+        out = [f"entrate in più (gestione del rischio): {n} ordini in attesa a "
+               + ", ".join(f"{x:g}" for x in levels) + f", SL {sl:g}, lotto {round(pct * 100)}% della prima"]
+        placed: dict = {}                         # ordini di questo giro: ticket → lotti
+        for lv in levels:
+            r2 = {"kind": "signal", "side": side, "symbol": sig.get("symbol") or sym, "order_type": "limit",
+                  "entry": lv, "entry2": None, "sl": sl, "tps": tps, "percent": None, "new_sl": None,
+                  "info": "entrata in più"}
+            before = set(sig.get("tickets") or [])
+            # gli ordini appena mandati non sono ancora nello stato di MetaTrader: li conto io nei limiti
+            seen = {x["ticket"] for x in self.my_positions() + self.my_orders()}
+            unseen = [t for t in placed if t not in seen]
+            lim = dict(s2, max_open_trades=max(0, s2["max_open_trades"] - len(unseen)),
+                       max_total_lots=max(0.0, s2["max_total_lots"] - sum(placed[t] for t in unseen)))
+            out += await self.open_signal(r2, lim, key)
+            sig = self.db.get(key) or sig
+            new_t = [t for t in (sig.get("tickets") or []) if t not in before]
+            for t in new_t:
+                placed[t] = max(p["volume"] for p in mine) * pct
+            sig["add_tickets"] = list(sig.get("add_tickets") or []) + new_t
+            sig["scale_tickets"] = list(sig.get("scale_tickets") or []) + new_t
+            sig["add_entries"] = dict(sig.get("add_entries") or {}, **{str(t): lv for t in new_t})
+            self.db.save()
+        return out
+
+    def _level_groups(self, items) -> list[list]:
+        """Posizioni dello stesso segnale divise per livello di entrata, dalla peggiore alla migliore (BUY: dalla
+        più alta). Livelli «diversi» = distanti almeno il 15% della distanza entrata-SL (e 2 volte lo spread)."""
+        if not items:
+            return []
+        buy = items[0]["side"] == "buy"
+        items = sorted(items, key=lambda p: -p["price_open"] if buy else p["price_open"])
+        sl = next((p["sl"] for p in items if p.get("sl")), None)
+        ref = abs(items[0]["price_open"] - sl) if sl else items[0]["price_open"] * 0.002
+        info = ((self.state or {}).get("symbols") or {}).get(items[0]["symbol"]) or {}
+        spread = max(0.0, (info.get("ask") or 0) - (info.get("bid") or 0))
+        tol = max(0.15 * ref, 2 * spread)
+        groups = [[items[0]]]
+        for p in items[1:]:
+            if abs(p["price_open"] - groups[-1][0]["price_open"]) <= tol:
+                groups[-1].append(p)
+            else:
+                groups.append([p])
+        return groups
+
+    async def _close_top(self, pos, s, why: str) -> list[str]:
+        """Chiude le entrate più alte (BUY) / più basse (SELL) e tiene le migliori, segnale per segnale. Solo se le
+        entrate sono a livelli davvero diversi: con un'entrata sola (anche con più posizioni, una per TP) niente."""
+        by_key: dict = {}
+        for _k, p in pos:
+            by_key.setdefault(self.db.key_for(p["ticket"], p.get("comment", "")), []).append(p)
+        out = []
+        for key, items in by_key.items():
+            groups = self._level_groups(items)
+            if len(groups) < 2:
+                out.append(f"segnale #{key}: le entrate sono tutte allo stesso livello, non chiudo niente")
+                continue
+            top = groups[0]
+            out.append(f"segnale #{key}: {why}: chiudo le entrate più {'alte' if top[0]['side'] == 'buy' else 'basse'} ("
+                       + ", ".join(f"#{p['ticket']} a {p['price_open']:g}" for p in top) + ") e tengo le altre")
+            out += await self.close([p["ticket"] for p in top], 100)
+        return out or ["nessuna posizione aperta a cui applicare il messaggio"]
+
+    async def _manage_levels(self):
+        """Gestione del rischio automatica: al TP1 si cancellano le entrate in più non prese; con «chiudi le entrate
+        più alte» si chiudono quando il prezzo torna lì («back») o al TP1 («tp1»), una volta per segnale."""
+        positions = self.my_positions()
+        orders = self.my_orders()
+        by_key: dict = {}
+        for p in positions:
+            k = self.db.key_for(p["ticket"], p["comment"])
+            if k is not None:
+                by_key.setdefault(k, []).append(p)
+        for key, items in by_key.items():
+            sig = self.db.get(key)
+            if not sig:
+                continue
+            s = self.settings_for(sig.get("chat_id"))
+            buy = items[0]["side"] == "buy"
+            px = items[0]["price_current"]
+            tps = [float(x) for x in (sig.get("tps") or []) if isinstance(x, (int, float)) and x]
+            tp1 = (min(tps) if buy else max(tps)) if tps else None
+            at_tp1 = tp1 is not None and ((buy and px >= tp1) or (not buy and px <= tp1))
+            waiting = [o for o in orders if o["ticket"] in (sig.get("scale_tickets") or [])]
+            # al TP1, oppure una delle prime posizioni si è già chiusa (TP toccato solo per un attimo, o chiusa da te)
+            still = {p["ticket"] for p in items}
+            gone = any(t not in still for t in (sig.get("scale_own") or []))
+            if waiting and (at_tp1 or gone):
+                self.ui.on_log(f"Segnale #{key} {'al TP1' if at_tp1 else 'già in parte chiuso'}: cancello le entrate "
+                               "in più non prese", "ok")
+                for x in await self.cancel([o["ticket"] for o in waiting]):
+                    self.ui.on_log(f"  → {x}", "trade")
+            mode = s.get("close_top_mode", "off")
+            if mode == "off" or sig.get("top_closed"):
+                continue
+            groups = self._level_groups(items)
+            if len(groups) < 2:
+                continue
+            top = groups[0][0]["price_open"]
+            back = (buy and px >= top) or (not buy and px <= top)
+            if (mode == "back" and back) or (mode == "tp1" and at_tp1):
+                sig["top_closed"] = True
+                self.db.save()
+                why = "il prezzo è tornato alle entrate più alte" if mode == "back" else "prezzo al TP1"
+                for x in await self._close_top([("pos", p) for p in items], s, why):
+                    self.ui.on_log(f"  → {x}", "trade")
+
     async def _add_entry(self, r, s, targets) -> list[str]:
         """«Aggiungi un'entrata a 3633»: una posizione in più sullo stesso segnale (stesso SL e stessi TP, se il
         messaggio non ne dà altri), al prezzo indicato: subito se il prezzo è già lì, altrimenti con un ordine
@@ -824,7 +900,7 @@ class Engine:
         """Posizioni/ordini a cui si applica un messaggio di gestione.
         before = quando il canale ha mandato il messaggio: un'istruzione arrivata in ritardo non tocca le operazioni
         aperte DOPO (erano di un segnale più nuovo).
-        keys = segnali scelti dal Lettore AI («chiudete il sell», «SL a pareggio sul primo»); ["all"] = il messaggio
+        keys = segnali scelti («chiudete il sell», «SL a pareggio sul primo»); ["all"] = il messaggio
         dice proprio «tutte»."""
         items = [("pos", p) for p in self.my_positions()] + [("ord", o) for o in self.my_orders()]
         keyed = []
@@ -936,8 +1012,9 @@ class Engine:
             return ["messaggio modificato: nessuna operazione aperta collegata"]
         out = []
         new_tps = r["tps"]
-        for i, t in enumerate(tickets):
-            tp = new_tps[i] if len(new_tps) == len(tickets) else None
+        own = [t for t in tickets if t not in (sig.get("add_tickets") or [])]      # le entrate in più tengono il loro TP
+        for t in tickets:
+            tp = new_tps[own.index(t)] if t in own and len(new_tps) == len(own) else None
             if r["sl"] != sig.get("sl") or tp is not None:
                 out += await self.modify([t], sl=r["sl"] if r["sl"] != sig.get("sl") else None, tp=tp)
         sig["sl"], sig["tps"] = r["sl"], r["tps"]
@@ -972,7 +1049,7 @@ class Engine:
         if s["paused"]:
             return "programma IN PAUSA"
         if s.get("channel_paused"):
-            return "copia di questo canale in pausa (per riprendere: ⚙ accanto al canale o «riprendi» dal bot)"
+            return "copia di questo canale in pausa (per riprendere scrivi «riprendi» al bot)"
         now = dt.datetime.now()
         if now.weekday() not in s["days"]:
             return "giorno non attivo"
@@ -1382,7 +1459,7 @@ class Engine:
     async def breakeven(self, tickets, offset_points=None, channel: bool = False) -> list[str]:
         """SL a pareggio. channel=True (pareggi del canale e automatici: «SL a pareggio», «TP raggiunto», «chiudete
         metà e pareggio», dopo il TP1, dopo X punti): lo SL va ESATTAMENTE all'entrata scritta dal canale (vedi
-        radar.channel_be_level), anche se il programma è entrato più su o più giù, così non si chiude «a pareggio»
+        channel_be_level), anche se il programma è entrato più su o più giù, così non si chiude «a pareggio»
         quando il canale non l'ha fatto. Uno SL rimasto al pareggio del programma passa a quello del canale.
         offset_points: «SL a +20 pips» (dall'entrata del canale). Il bottone «pareggio»: entrata del programma."""
         out = []
@@ -1416,7 +1493,6 @@ class Engine:
         """(livello del pareggio, nota per il registro). Di base esattamente l'entrata scritta dal canale (+ i pips di
         «SL a +20 pips»); se non si può (non scritta, letta male, prezzo già oltre) l'entrata del programma + il
         margine del pareggio, e la nota dice perché. None = nemmeno quella va bene (il prezzo è già oltre)."""
-        from .radar import channel_be_level
         t = p["ticket"]
         pt = self._point(p["symbol"])
         sgn = 1 if p["side"] == "buy" else -1
@@ -1542,6 +1618,10 @@ class Engine:
             await self._expire_pending()
         except Exception:
             log.exception("scadenza ordini")
+        try:
+            await self._manage_levels()
+        except Exception:
+            log.exception("gestione del rischio")
         positions = {p["ticket"]: p for p in self.my_positions()}
         # 1) TP preso su una posizione → pareggio sulle altre dello stesso segnale
         if self._prev_positions:
@@ -1605,7 +1685,6 @@ class Engine:
     def test_message(self, text: str, settings: dict) -> str:
         r = parse_message(text, settings, self.broker_symbols())
         lines = [describe(r)]
-        r = self._test_ai(r, text, settings, lines)
         if r["kind"] == "signal" and r["symbol"]:
             orders, why = self.plan_signal(r, dict(settings, dry_run=True, paused=False))
             if why:
@@ -1614,30 +1693,25 @@ class Engine:
                 lines.append("Verrebbe inviato: " + _desc(o))
         return "\n".join(lines)
 
-    def _test_ai(self, r, text, settings, lines):
-        """«Prova un messaggio» con il Lettore AI acceso: cosa ne pensa l'AI (come se ci fossero operazioni aperte)."""
-        if not self.ai.available(settings) or self.loop is None or not self.loop.is_running() or \
-                threading.current_thread() is getattr(self, "_thread", None):
-            return r
-        if not ai_reader.worth_asking(r, text, settings, True, False):
-            lines.append("Lettore AI: non serve per questo messaggio (segnale completo e chiaro: si apre subito, "
-                         "senza aspettare l'AI)" if r["kind"] == "signal" else
-                         "Lettore AI: non serve per questo messaggio (niente di operativo)")
-            return r
-        ctx = {"channel": "prova", "trades": [], "recent": [], "symbols": set()}
-        try:
-            r2, note = self.call(self.ai.review(r, text, settings, ctx, self.broker_symbols()), timeout=40)
-        except Exception as e:  # noqa: BLE001
-            lines.append(f"Lettore AI: non ha risposto ({e}); vale la lettura del programma")
-            return r
-        if not note:
-            lines.append("Lettore AI: non ha risposto (" + (self.ai.pause_why or "nessuna risposta")
-                         + "); vale la lettura del programma")
-            return r
-        lines.append(f"Lettore AI: {note}")
-        if r2.get("ai") in ("fix", "found", "veto"):
-            lines.append(f"Lettura finale: {describe(r2)}")
-        return r2
+
+def channel_be_level(side: str, fill: float, written: float | None, sl: float | None, s: dict):
+    """Pareggio come il canale: (prezzo, "") = l'entrata SCRITTA nel segnale, esattamente quella, anche se il
+    programma è entrato più su o più giù (per esempio nel margine); (None, motivo) = si usa l'entrata del programma.
+    L'entrata scritta vale se c'è, sta dalla parte giusta dello SL del segnale e non è più lontana dall'entrata del
+    programma di quanto lo è lo SL (altrimenti è un errore di lettura). Con i segnali invertiti: il programma."""
+    if s.get("be_price", "channel") != "channel":
+        return None, "impostazione «al prezzo del programma»"
+    if s.get("reverse"):
+        return None, "segnali invertiti"
+    if not written or not fill:
+        return None, "il canale non ha scritto il prezzo di entrata"
+    buy = side == "buy"
+    if sl is not None and ((buy and written <= sl) or (not buy and written >= sl)):
+        return None, f"entrata del canale {written:g} oltre lo SL {sl:g} (letta male?)"
+    room = abs(fill - sl) if sl is not None else fill * 0.01
+    if abs(written - fill) > room:
+        return None, f"entrata del canale {written:g} troppo lontana da quella del programma (letta male?)"
+    return written, ""
 
 
 def level_problem(kind: str, it: dict, level: float) -> str | None:

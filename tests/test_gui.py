@@ -70,6 +70,7 @@ from PySide6.QtWidgets import QApplication, QInputDialog, QMessageBox  # noqa: E
 
 from app import gui  # noqa: E402
 from app.engine import Engine  # noqa: E402
+from app.settings import DEFAULTS as gui_defaults  # noqa: E402
 
 MSGS = []
 QMessageBox.information = staticmethod(lambda *a, **k: MSGS.append(("info", a[2] if len(a) > 2 else "")))
@@ -277,113 +278,31 @@ def main():
     d.rows[2].switch.setChecked(True)
     d.save()
 
-    # voce «Radar» nel menu delle impostazioni: si apre a destra, come le altre pagine
-    from app import radar_ui
+    # 3.68: niente Radar, niente Lettore AI, niente ⚙ per canale
+    check(gui.SettingsDialog.PAGES == ["Telegram", "MetaTrader", "Trading", "Prova un messaggio", "Notifiche"]
+          and not hasattr(gui, "ChannelSettingsDialog"), "solo le pagine che servono")
+    # gestione del rischio: spenta di base, si salva quello che scegli
     d = gui.SettingsDialog(win, eng, "Trading")
-    d.show()
-    n_top = len([w for w in QApplication.topLevelWidgets() if w.isVisible()])
-    d.nav.setCurrentRow(d.PAGES.index("Radar"))
-    QTest.qWait(100)
-    check(d.nav.item(d.PAGES.index("Radar")).text() == "Radar" and d.stack.currentWidget() is d.radar
-          and isinstance(d.radar, radar_ui.RadarPanel) and d.radar.isVisible(), "voce Radar: pagina a destra")
-    check(len([w for w in QApplication.topLevelWidgets() if w.isVisible()]) == n_top, "nessuna finestra in più")
-    scr_w = QApplication.primaryScreen().availableGeometry().width()
-    check(d.width() >= min(1240, int(scr_w * 0.95)), "la finestra si allarga per il Radar (senza uscire dallo schermo)",
-          (d.width(), scr_w))
-    d.nav.setCurrentRow(2)
-    check(d.stack.currentIndex() == 2, "si torna alle altre pagine")
-    d.reject()
-    d = gui.SettingsDialog(win, eng, "Radar")
-    check(d.stack.currentWidget() is d.radar, "si può aprire direttamente sul Radar")
-    d.reject()
-    d = gui.SettingsDialog(win, eng, "Telegram")
-    d.show()
-    d.open_radar()
-    check(d.stack.currentWidget() is d.radar and d.nav.currentRow() == d.PAGES.index("Radar"),
-          "«Apri Radar» porta alla pagina Radar")
-    d.reject()
-
-    # ---------------------------------------------------- 3b) impostazioni del singolo canale
-    general_before = eng.settings.get()
-    d = gui.SettingsDialog(win, eng, "Telegram")
-    d.show()
-    QTest.qWait(200)
-    row = next(r for r in d.rows if r.cid == CHATS[0][0])
-    check(not row.custom, "di base il canale usa le impostazioni generali")
-    cd = gui.ChannelSettingsDialog(d, eng, row.cid, row.name, d.current_values())
-    check(all(not sw.isChecked() and not box.isEnabled() for _k, sw, box, *_ in cd.items),
-          "tutte le voci sono «generali» e bloccate")
-    check(cd.values() == {}, "nessuna personalizzazione all'inizio")
-    lot_item = next(it for it in cd.items if "lot_mode" in it[0])
-    be_item = next(it for it in cd.items if it[0] == ["be_offset_points"])
-    tp1_item = next(it for it in cd.items if it[0] == ["be_on_tp1"])
-    check(lot_item[2].findChildren(gui.QDoubleSpinBox)[0].value() == general_before["fixed_lot"],
-          "mostra il valore generale", lot_item[2].findChildren(gui.QDoubleSpinBox)[0].value())
-    lot_item[1].setChecked(True)
-    check(lot_item[2].isEnabled(), "personalizza: la voce si sblocca")
-    lot_item[2].findChildren(gui.QDoubleSpinBox)[0].setValue(0.25)
-    be_item[1].setChecked(True)
-    be_item[2].findChildren(gui.QSpinBox)[0].setValue(33)
-    tp1_item[1].setChecked(True)
-    tp1_item[2].findChildren(gui.Switch)[0].setChecked(False)
-    cd.save()
-    over = eng.settings["channel_overrides"]
-    check(over == {str(row.cid): {"lot_mode": "fixed", "fixed_lot": 0.25, "be_offset_points": 33, "be_on_tp1": False}},
-          "salvate solo le voci personalizzate", over)
-    for keys in (["sl_adjust_points"], ["tp_adjust_points"], ["trailing_points"], ["direction_filter"], ["be_price"],
-                 ["skip_past_tp1"], ["tp_pick", "max_tps"]):
-        check(any(it[0] == keys for it in cd.items), f"«{keys[0]}» personalizzabile nel ⚙ del canale")
-    mt_item = next(it for it in cd.items if it[0] == ["tp_pick", "max_tps"])
-    check(mt_item[2].findChildren(gui.TpPicker)[0].text() == "Tutti i TP", "⚙ del canale: «TP da copiare» = tutti",
-          mt_item[2].findChildren(gui.TpPicker)[0].text())
-    d.s["channel_overrides"] = over
-    row.set_custom(True)
-    after = eng.settings.get()
-    changed = {k for k in general_before if general_before[k] != after[k]}
-    check(changed == {"channel_overrides"}, "le impostazioni generali non cambiano", changed)
-    eff = eng.settings_for(row.cid)
-    check(eff["fixed_lot"] == 0.25 and eff["be_offset_points"] == 33 and eff["be_on_tp1"] is False,
-          "il canale usa le sue impostazioni")
-    other = eng.settings_for(CHATS[1][0])
-    check(other["fixed_lot"] == general_before["fixed_lot"] and other["be_on_tp1"] == general_before["be_on_tp1"],
-          "gli altri canali usano le generali")
-    # riapro: le scelte si vedono
-    cd = gui.ChannelSettingsDialog(d, eng, row.cid, row.name, d.current_values())
-    lot_item = next(it for it in cd.items if "lot_mode" in it[0])
-    check(lot_item[1].isChecked() and lot_item[2].findChildren(gui.QDoubleSpinBox)[0].value() == 0.25,
-          "riaprendo si vede la personalizzazione")
-    lot_item[1].setChecked(False)
-    check(lot_item[2].findChildren(gui.QDoubleSpinBox)[0].value() == general_before["fixed_lot"],
-          "togliendo «personalizza» torna il valore generale")
-    cd.reject()
-    check(eng.settings["channel_overrides"][str(row.cid)]["fixed_lot"] == 0.25, "annulla non cambia niente")
-    # apri e salva senza toccare: identico
-    cd = gui.ChannelSettingsDialog(d, eng, row.cid, row.name, d.current_values())
-    cd.save()
-    check(eng.settings["channel_overrides"] == over, "aprire e salvare il canale non cambia niente")
-    # «usa tutte le generali»
-    cd = gui.ChannelSettingsDialog(d, eng, CHATS[2][0], CHATS[2][1], d.current_values())
-    next(it for it in cd.items if it[0] == ["tp_hit_action"])[1].setChecked(True)
-    cd.save()
-    check(str(CHATS[2][0]) in eng.settings["channel_overrides"], "secondo canale personalizzato")
-    cd = gui.ChannelSettingsDialog(d, eng, CHATS[2][0], CHATS[2][1], d.current_values())
-    cd.reset()
-    cd.save()
-    check(str(CHATS[2][0]) not in eng.settings["channel_overrides"] and
-          str(CHATS[0][0]) in eng.settings["channel_overrides"], "«usa tutte le generali» toglie solo quel canale")
-    # salvare le impostazioni generali non cancella quelle dei canali
+    check(not d.sw_scale.isChecked() and d.scale_wrap.isHidden() and d.cb_top.currentData() == "off"
+          and not d.sw_close_worst.isChecked(), "gestione del rischio spenta di base")
+    check(d.more_wrap.isHidden(), "«Altre impostazioni» chiuse")
+    d.btn_more.click()
+    check(not d.more_wrap.isHidden(), "«Altre impostazioni» si aprono")
+    d.sw_scale.setChecked(True)
+    check(not d.scale_wrap.isHidden(), "accesa: si vedono quante, dove e che lotto")
+    d.sp_scale_n.setValue(3)
+    d.sp_scale_pts.setValue(250)
+    d.sp_scale_lot.setValue(50)
+    d.cb_top.setCurrentIndex(d.cb_top.findData("back"))
+    d.sw_close_worst.setChecked(True)
+    ANSWER["q"] = QMessageBox.Yes
     d.save()
-    check(eng.settings["channel_overrides"] == over, "salvare le generali conserva quelle dei canali")
-    d = gui.SettingsDialog(win, eng, "Telegram")
-    d.show()
-    QTest.qWait(200)
-    check({r.cid: r.custom for r in d.rows} == {CHATS[0][0]: True, CHATS[1][0]: False, CHATS[2][0]: False},
-          "⚙ blu sul canale personalizzato", [(r.name, r.custom) for r in d.rows])
-
-    def visible():
-        return [next(r for r in d.rows if r.cid == c).isVisible() for c, _ in CHATS]
-
+    keys = ("scale_in", "scale_in_count", "scale_in_sl_points", "scale_in_lot_pct", "close_top_mode", "follow_close_worst")
+    check([eng.settings[k] for k in keys] == [True, 3, 250, 50, "back", True], "gestione del rischio salvata")
+    d = gui.SettingsDialog(win, eng, "Trading")
+    check(d.sw_scale.isChecked() and d.sp_scale_n.value() == 3 and d.cb_top.currentData() == "back", "riaprendo si rivede")
     d.reject()
+    eng.settings.update({k: gui_defaults[k] for k in keys})
 
     # ---------------------------------------------------- 3c) cestino accanto al nome
     VIP, FX, AMICI = CHATS[0][0], CHATS[1][0], CHATS[2][0]
@@ -404,7 +323,6 @@ def main():
           (row_fx.lbl.geometry(), row_fx.trash.geometry()))
     for r in d.rows:
         r.switch.setChecked(r.cid == VIP)
-        r.radar.setChecked(False)
     copy_before = eng.settings["tg_channels"]
     ANSWER["q"] = QMessageBox.No             # canale non in Copia: nessuna domanda, si toglie subito
     QTest.mouseClick(r_(FX).trash, Qt.LeftButton)
@@ -433,7 +351,7 @@ def main():
     d.resize(940, 660)
     QTest.qWait(50)
     d.grab().save(str(TMP / "cestino.png"))
-    for head, sw in zip(d.col_heads, (r_(VIP).radar, r_(VIP).switch)):
+    for head, sw in zip(d.col_heads, (r_(VIP).switch,)):
         need = head.fontMetrics().horizontalAdvance(head.text()) + 6
         hc = head.mapTo(d, head.rect().center()).x()
         sc = sw.mapTo(d, sw.rect().center()).x()
@@ -518,7 +436,7 @@ def main():
     check(win.pages.currentWidget() is v and v.isVisible() and len(tops()) == n_top,
           "Impostazioni dentro la finestra dell'app, nessuna finestra nuova")
     check(v.btn_back.isVisible() and v.btn_back.text().startswith("←"), "freccia «← Indietro»")
-    check(win.open_settings("Radar") is v and v.stack.currentWidget() is v.radar, "si riapre la stessa pagina")
+    check(win.open_settings("MetaTrader") is v and v.nav.currentRow() == 1, "si riapre la stessa pagina")
     v.btn_back.click()
     QTest.qWait(100)
     check(win.pages.currentWidget() is win.home and win.settings_view is None, "«← Indietro» torna alla schermata principale")
@@ -564,101 +482,28 @@ def main():
     fake_pos = [{"ticket": 1, "symbol": "XAUUSD", "side": "buy", "volume": 0.01, "price_open": 2000.0, "sl": 1990.0,
                  "tp": 2010.0, "profit": 3.5, "magic": 770077, "comment": "TG#1", "price_current": 2003.5}]
     win.update_status(dict(eng.status_snapshot(), positions=fake_pos))
-    check(win.table.rowCount() == 1 and not win.empty_lbl.isVisible() and win.table.item(0, 7).text() == "+3.50", "tabella operazioni")
-    win.table.selectRow(0)
-    check(win.selected_tickets() == [1], "selezione operazione")
-    win.do_button("close", False, 100)
+    card = next(iter(win.cards.values()), None)
+    check(len(win.cards) == 1 and win.empty_lbl.isHidden() and card.pl.text().startswith("+3.50") and card.tickets == [1]
+          and card.side.text() == "BUY", "una scheda per il segnale aperto", card and card.pl.text())
+    tr = card.track.d
+    check((tr["sl"], tr["entry"], tr["price"], tr["tps"]) == (1990.0, 2000.0, 2003.5, [2010.0]), "barra: SL, entrata, prezzo, TP", tr)
+    sent = []
+    keep_btn, win.do_button = win.do_button, lambda *a: sent.append(a)
+    ANSWER["q"] = QMessageBox.No
+    win._card_action("close", [1])
+    check(not sent, "«Chiudi» della scheda chiede conferma")
+    ANSWER["q"] = QMessageBox.Yes
+    for a in ("close", "close50", "breakeven"):
+        win._card_action(a, [1])
+    check(sent == [("close", [1], 100), ("close", [1], 50), ("breakeven", [1], 100)], "pulsanti: solo quel segnale", sent)
+    win.do_button = keep_btn
+    win.update_status(dict(eng.status_snapshot(), positions=[]))
+    check(not win.cards and not win.empty_lbl.isHidden(), "operazione chiusa: la scheda sparisce")
+    win.update_status(dict(eng.status_snapshot(), positions=fake_pos))
+    win.do_button("close", None, 100)
     check("→" in win.log.toPlainText(), "pulsanti operazioni")
     win.show_update({"version": "9.9", "notes": "Novità di prova"})
     check(win.update_box.isVisible() and "9.9" in win.update_lbl.text(), "avviso aggiornamento")
-
-    # ---------------------------------------------------- Lettore AI (in fondo al menu)
-    class FakeAI:
-        def __init__(self):
-            self.calls, self.bad = [], False
-
-        def __call__(self, url, headers, body, timeout):
-            self.calls.append(url)
-            if self.bad:
-                return 400, {"error": {"code": 400, "message": "API key not valid.", "status": "INVALID_ARGUMENT"}}
-            if url.endswith("/models?pageSize=1000"):
-                return 200, {"models": [{"name": "models/gemini-2.5-flash",
-                                         "supportedGenerationMethods": ["generateContent"]}]}
-            ans = {"is_instruction": True, "type": "breakeven", "reason": "ordine di mettere lo SL all'entrata",
-                   "targets": []}
-            return 200, {"candidates": [{"content": {"parts": [{"text": json.dumps(ans)}]}}]}
-    fake_ai = FakeAI()
-    eng.ai.http = fake_ai
-    d = gui.SettingsDialog(win, eng, "Lettore AI")
-    d.show()
-    QTest.qWait(100)
-    check(d.nav.item(d.nav.count() - 1).text() == "Lettore AI" and d.PAGES[d.stack.currentIndex()] == "Lettore AI",
-          "Lettore AI: ultima voce del menu delle impostazioni")
-    check("nessuna chiave" in d.lbl_ai_state.text() and not d.has_unsaved(), "senza chiave: spento, il programma va da solo")
-    d.cb_ai_prov.setCurrentIndex(1)
-    check("sk-" in d.lbl_ai_steps.text(), "ChatGPT: le istruzioni per la chiave cambiano")
-    d.cb_ai_prov.setCurrentIndex(0)
-    check("AIza" in d.lbl_ai_steps.text(), "Gemini: istruzioni per la chiave gratuita")
-    fake_ai.bad = True
-    d.ed_ai_key.setText("AIzaSBAGLIATA-chiave-di-prova-0000")
-    check(d.has_unsaved(), "chiave incollata e non salvata: lo sa")
-    ANSWER["q"] = QMessageBox.No
-    d.ai_connect()
-    check(not eng.settings["ai_key"], "chiave rifiutata e «non salvare»: non salvata")
-    ANSWER["q"] = QMessageBox.Yes
-    fake_ai.bad = False
-    d.ed_ai_key.setText("AIzaFINTA-chiave-di-prova-123456")
-    d.ai_connect()
-    check(eng.settings["ai_key"] == "AIzaFINTA-chiave-di-prova-123456" and eng.settings["ai_provider"] == "gemini"
-          and MSGS[-1][0] == "info" and "Funziona" in MSGS[-1][1], "«Collega»: prova la chiave e la salva", MSGS[-1:])
-    check("Attivo" in d.lbl_ai_state.text() and not d.has_unsaved(), "stato: attivo", d.lbl_ai_state.text())
-    d.sw_ai.click()
-    check(eng.settings["ai_enabled"] is False and "Collegata" in d.lbl_ai_state.text()
-          and "bot di Telegram" in d.lbl_ai_state.text(),
-          "interruttore: lettura dei canali spenta subito (la chiave resta collegata per il bot)", d.lbl_ai_state.text())
-    d.sw_ai.click()
-    check(eng.settings["ai_enabled"] is True, "interruttore: acceso")
-    check(d.sw_ai_bot.isChecked() and "AI nel bot" in d.lbl_ai_bot.text(), "AI nel bot: interruttore e stato",
-          d.lbl_ai_bot.text())
-    d.sw_ai_bot.click()
-    check(eng.settings["ai_bot"] is False and "spenta" in d.lbl_ai_bot.text(), "AI nel bot: spenta subito",
-          d.lbl_ai_bot.text())
-    d.sw_ai_bot.click()
-    check(eng.settings["ai_bot"] is True, "AI nel bot: riaccesa")
-    from app import ai_reader as AIR
-    saved_fast, AIR.FAST = AIR.FAST, -1.0          # Google «lento»: ogni risposta supera la soglia
-    d.ai_connect()
-    AIR.FAST = saved_fast
-    check(eng.settings["ai_enabled"] is False and not d.sw_ai.isChecked() and eng.settings["ai_bot"] is True
-          and "troppo lento" in MSGS[-1][1] and "Bot di Telegram: funziona" in MSGS[-1][1]
-          and "Collegata" in d.lbl_ai_state.text(),
-          "«Collega» con Google lento: lettura dei canali spenta, bot di Telegram sì", MSGS[-1:])
-    d.ai_connect()
-    check(eng.settings["ai_enabled"] is False and "troppo lento" not in MSGS[-1][1],
-          "«Collega» di nuovo: non riaccende da solo la lettura dei canali", MSGS[-1:])
-    d.sw_ai.click()
-    check(eng.settings["ai_enabled"] is True, "interruttore: riacceso a mano")
-    d.nav.setCurrentRow(d.PAGES.index("Prova un messaggio"))
-    d.test_in.setPlainText("Proteggete il profitto: portate lo stop sul prezzo di ingresso")
-    d.run_test()
-    check("Lettore AI" in d.test_out.text() and "pareggio" in d.test_out.text(),
-          "«Prova un messaggio»: mostra anche cosa capisce l'AI", d.test_out.text())
-    d.nav.setCurrentRow(d.PAGES.index("Lettore AI"))
-    QTest.qWait(50)
-    check("pareggio" in d.lbl_ai_hist.text(), "ultime decisioni dell'AI nella pagina", d.lbl_ai_hist.text())
-    d.resize(940, 660)
-    QTest.qWait(100)
-    d.grab().save(str(TMP / "set_Lettore_AI_attivo.png"))
-    from PySide6.QtWidgets import QScrollArea
-    for sa in d.findChildren(QScrollArea):
-        if sa.isVisible():
-            sa.ensureWidgetVisible(d.sw_ai_bot)
-    QTest.qWait(100)
-    d.grab().save(str(TMP / "set_Lettore_AI_bot.png"))
-    d.ai_disconnect()
-    check(not eng.settings["ai_key"] and "nessuna chiave" in d.lbl_ai_state.text(), "«Scollega la chiave»")
-    d.reject()
-    eng.ai.history.clear()
 
     # screenshot per controllo visivo
     win.update_status(dict(eng.status_snapshot(), positions=fake_pos, today_pl=12.4))

@@ -96,7 +96,7 @@ def quit_now(rc: int):
     (così dopo un aggiornamento l'app si riapre subito). Impostazioni e dati sono già salvati a ogni modifica."""
     import atexit
     try:
-        atexit._run_exitfuncs()        # registro e processi di «Migliora impostazioni»
+        atexit._run_exitfuncs()        # registro
         sys.stdout.flush()
         sys.stderr.flush()
     finally:

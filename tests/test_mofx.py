@@ -82,10 +82,10 @@ CASES = [
     ("TakeProfit 2 donee!! 🤑🤑🤑\n\nSet breakeven and milk some profits!💰", "partial+be"),
     ("I‘m taking some profits & breakeven set now for no risk!💪🏽🤑", "partial+be"),
     # entrate peggiori
-    ("Close worst entries now at TP1 and reduce risk", "ignore"),
-    ("Close your top entries and only hold bottom entries now 💰💪🏽", "ignore"),
-    ("Close worst entris now", "ignore"),
-    ("I‘ll close worst entries now and set breakeven on my bottom entries for zero risk!! 🤑🤑🙏🏽", "breakeven"),
+    ("Close worst entries now at TP1 and reduce risk", "close_worst"),
+    ("Close your top entries and only hold bottom entries now 💰💪🏽", "close_worst"),
+    ("Close worst entris now", "close_worst"),
+    ("I‘ll close worst entries now and set breakeven on my bottom entries for zero risk!! 🤑🤑🙏🏽", "close_worst+be"),
     # istruzioni al TP
     ("At TP1 we close worst entries ok", "ignore"),
     ("Once TP1 hit, set Breakeven immediately ok", "ignore"),
@@ -239,8 +239,122 @@ async def engine_tests():
     v0 = sum(x["volume"] for x in pos())
     await send("Milk some profits now")
     check(len(pos()) == 2 and sum(x["volume"] for x in pos()) < v0, "«Milk some profits now»: parziale", pos())
-    # nessuna impostazione nuova
+    # niente «entra subito» al «buy now»
     check("instant_entry" not in DEFAULTS, "niente «entra subito»")
+
+    # ------------------------------------------------- gestione del rischio (3.68)
+    def fill(t):                                  # il prezzo arriva all'ordine in attesa: diventa una posizione
+        o = ea.orders.pop(t)
+        o["otype"] = "MARKET"
+        ea.positions[t] = o
+
+    # di base spenta: nessun ordine in più
+    await reset(tp_pick=[1, 2])
+    await at(2000.0)
+    await send(FULL)
+    check(len(pos()) == 2 and not ea.orders, "di base nessuna entrata in più")
+    # «Close worst entries» con «Esegui chiudete le entrate peggiori» acceso ma un'entrata sola: niente
+    await reset(tp_pick=[1, 2], follow_close_worst=True)
+    await at(2000.0)
+    await send(FULL)
+    sent = await send("Close worst entries now")
+    check(not sent and len(pos()) == 2, "entrate tutte allo stesso livello: «close worst entries» non chiude niente")
+
+    # entrate in più: 2, l'ultima a 300 punti (3 $) dallo SL, stesso lotto
+    await reset(tp_pick=[1, 2], scale_in=True, scale_in_count=2, scale_in_sl_points=300, scale_in_lot_pct=100,
+                follow_close_worst=True)
+    await at(2000.0)
+    await send(FULL)                                   # entrata 2000, SL 1994: livelli 1998.5 e 1997
+    orders = sorted(ea.orders.values(), key=lambda o: -o["price"])
+    check([round(o["price"], 2) for o in orders] == [1998.5, 1998.5, 1997.0, 1997.0],
+          "entrate in più: 2 livelli (una posizione per TP ciascuno)", orders)
+    check(all(o["sl"] == 1994 and o["volume"] == 0.01 for o in orders) and
+          sorted({o["tp"] for o in orders}) == [2003, 2005], "stesso SL, stessi TP, stesso lotto", orders)
+    # il prezzo scende: si riempie il primo livello
+    for t, o in list(ea.orders.items()):
+        if round(o["price"], 2) == 1998.5:
+            fill(t)
+    await at(1998.4)
+    check(len(pos()) == 4 and len(ea.orders) == 2, "prima entrata in più presa", pos())
+    # «Close worst entries»: chiude le entrate più alte (2000) e tiene quelle a 1998.5
+    await send("Close worst entries now")
+    left = pos()
+    check(len(left) == 2 and all(round(p["price_open"], 2) == 1998.5 for p in left),
+          "«close worst entries»: chiuse le entrate più alte, tenute le migliori", left)
+    # al TP1 le entrate in più non prese si cancellano
+    await at(2003.2)
+    await eng._auto_manage()
+    await refresh()
+    check(not ea.orders, "al TP1: cancellate le entrate in più non prese", ea.orders)
+
+    # il TP1 toccato solo per un attimo: la sua posizione si è chiusa, il prezzo è già tornato giù → ordini cancellati
+    await reset(tp_pick=[1, 2], scale_in=True, scale_in_count=1, scale_in_sl_points=300, max_trades_per_symbol=3)
+    await at(2000.0)
+    await send(FULL)
+    check(len(ea.orders) == 2, "il limite nascosto per simbolo (3) non taglia le entrate in più", ea.orders)
+    await eng._auto_manage()
+    await refresh()
+    check(len(ea.orders) == 2, "niente è cambiato: gli ordini restano", ea.orders)
+    ea.positions.pop(pos()[0]["ticket"])
+    await at(2001.0)
+    await eng._auto_manage()
+    await refresh()
+    check(not ea.orders, "posizione del TP1 chiusa: entrate in più cancellate", ea.orders)
+    # il limite che vedi tu («Posizioni aperte al massimo») vale sempre
+    await reset(tp_pick=[1, 2], scale_in=True, scale_in_count=2, scale_in_sl_points=300, max_open_trades=3)
+    await at(2000.0)
+    await send(FULL)
+    check(len(pos()) == 2 and len(ea.orders) == 1, "«Posizioni aperte al massimo» = 3: mai più di 3", ea.orders)
+    # «chiudi tutto» del canale cancella anche gli ordini in attesa
+    await send("CLOSING ALL NOWWW")
+    check(not pos() and not ea.orders, "«closing all»: chiuse le posizioni e cancellate le entrate in più")
+
+    # «Chiudi le entrate più alte: quando il prezzo torna lì»
+    await reset(tp_pick=[1, 2], scale_in=True, scale_in_count=1, scale_in_sl_points=300, close_top_mode="back")
+    await at(2000.0)
+    await send(FULL)                                   # una entrata in più a 1997
+    for t in list(ea.orders):
+        fill(t)
+    await at(1997.5)
+    await eng._auto_manage()
+    check(len(pos()) == 4, "prezzo ancora sotto: niente", pos())
+    await at(2000.1)
+    await eng._auto_manage()
+    await refresh()
+    left = pos()
+    check(len(left) == 2 and all(round(p["price_open"], 2) == 1997.0 for p in left),
+          "prezzo tornato alle entrate più alte: chiuse a circa zero, tenute quelle a 1997", left)
+
+    # «… al TP1» con metà lotto
+    await reset(tp_pick=[2], scale_in=True, scale_in_count=1, scale_in_sl_points=300, scale_in_lot_pct=50,
+                close_top_mode="tp1", fixed_lot=0.04)
+    await at(2000.0)
+    await send(FULL)
+    o = next(iter(ea.orders.values()))
+    check(o["volume"] == 0.02 and round(o["price"], 2) == 1997.0 and o["tp"] == 2005, "metà lotto, TP2", o)
+    for t in list(ea.orders):
+        fill(t)
+    await at(2001.0)
+    await eng._auto_manage()
+    check(len(pos()) == 2, "prima del TP1: niente", pos())
+    await at(2003.1)
+    await eng._auto_manage()
+    await refresh()
+    left = pos()
+    check(len(left) == 1 and round(left[0]["price_open"], 2) == 1997.0, "al TP1: chiusa l'entrata più alta", left)
+
+    # SELL: le peggiori sono le più BASSE
+    await reset(tp_pick=[1], scale_in=True, scale_in_count=1, scale_in_sl_points=200, follow_close_worst=True)
+    await at(2000.0)
+    await send("Gold sell now 2000 - 2003\nSL: 2006\nTP: 1997\nTP: 1994")
+    o = next(iter(ea.orders.values()))
+    check(o["side"] == "SELL" and round(o["price"], 2) == 2004.0, "SELL: entrata in più sopra, 2 $ prima dello SL", o)
+    for t in list(ea.orders):
+        fill(t)
+    await at(2003.9)
+    await send("Close worst entries now")
+    left = pos()
+    check(len(left) == 1 and round(left[0]["price_open"], 2) == 2004.0, "SELL: chiusa la più bassa", left)
 
     task.cancel()
 

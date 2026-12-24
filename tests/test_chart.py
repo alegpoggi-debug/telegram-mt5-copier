@@ -157,10 +157,10 @@ def main():
             break
     check(eng.mt5_connected(), "MetaTrader simulato collegato")
     win.update_status(eng.status_snapshot())
-    check(win.table.rowCount() == 1, "operazione aperta in tabella")
+    check(len(win.cards) == 1, "operazione aperta: una scheda")
 
-    # doppio clic sulla riga
-    win.table.cellDoubleClicked.emit(0, 1)
+    # doppio clic sulla scheda
+    QTest.mouseDClick(next(iter(win.cards.values())), Qt.LeftButton)
     cw = chart.ChartWindow._instance
     wait_until(lambda: cw.chart.bars and cw.chart.trade is not None)
     check(cw is not None and cw.isVisible(), "doppio clic apre il grafico")

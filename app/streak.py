@@ -13,7 +13,6 @@ Al 3° SL di fila (e di nuovo al 6°) il programma guarda i dati veri di MetaTra
   · operazioni contro la tendenza (media a 50 ore)
   · il canale ha insistito più volte nella stessa direzione mentre il mercato andava dall'altra parte
   · il prezzo era arrivato al TP1 e poi è tornato indietro (con il pareggio al TP1 avresti salvato)
-  · la storia del canale nel Radar: serie così sono normali per lui oppure non gli erano mai capitate
   · le ultime operazioni vanno molto peggio di prima
 
 Ogni motivo ha un punteggio in base a quanto è evidente nei dati: si mostrano il principale e al massimo altri due,
@@ -314,20 +313,6 @@ def analyze(cases: list, ctx: dict) -> list[Reason]:
                                   f"{max(1, round(span / 3600))} ore mentre il mercato andava dall'altra parte: è "
                                   "testardaggine, non sfortuna.", "canale"))
 
-    # 10) storia del canale nel Radar
-    rep = ctx.get("report") or {}
-    worst, wr = rep.get("worst_streak"), rep.get("winrate")
-    if worst is not None and rep.get("executed"):
-        days = rep.get("days") or "?"
-        if worst >= n and (wr or 0) >= 45:
-            out.append(Reason("normal", 1.5,
-                              f"Per questo canale non è una novità: nel Radar ({days} giorni) ha già avuto serie fino a "
-                              f"{worst} SL di fila e alla fine ha chiuso con il {wr:.0f}% di operazioni vinte.", "normale"))
-        elif worst < n:
-            out.append(Reason("new", 3.5,
-                              f"Non gli era mai successo: nel Radar ({days} giorni) al massimo aveva perso {worst} volte di "
-                              "fila. Può essere un periodo difficile o un cambio di strategia del canale.", "canale"))
-
     # 11) le ultime vanno peggio di prima
     res = ctx.get("results") or []
     if len(res) >= 15:
@@ -351,13 +336,13 @@ def advice(reasons: list[Reason]) -> str:
         return ("👉 Il canale non è il problema: entri in ritardo. Prova «Aspetta il prezzo del canale» (ordini limite) "
                 "o una distanza massima dall'entrata più piccola.")
     if top.who == "impostazioni":
-        return "👉 Cambia l'impostazione indicata sopra (⚙ accanto al canale): il canale da solo andrebbe meglio."
+        return "👉 Cambia l'impostazione indicata sopra (Impostazioni → Trading): il canale da solo andrebbe meglio."
     if top.who == "mercato":
         return ("👉 È il mercato, non il canale: conviene fermarsi finché le acque si calmano (ad esempio evitando gli "
                 "orari delle notizie) e poi ripartire.")
     if top.who == "normale":
         return "👉 Rientra nella normalità di questo canale: di solito si riprende. Puoi continuare a copiarlo."
-    return "👉 Il problema sembra il canale: ti consiglio di smettere di copiarlo per un po' e osservarlo solo nel Radar."
+    return "👉 Il problema sembra il canale: ti consiglio di smettere di copiarlo per un po'."
 
 
 def message(name: str, n: int, reasons: list[Reason]) -> str:
@@ -425,13 +410,6 @@ class Watcher:
         """Prende dal ponte le candele che servono all'analisi (se MetaTrader non risponde, analisi parziale)."""
         eng = self.engine
         ctx = {"m15": {}, "h1": {}, "m1": {}, "settings": eng.settings_for(cid), "results": self.book.results(cid)}
-        try:
-            from . import radar as R
-            rep = R.load_report(cid)
-            if rep is not None:
-                ctx["report"] = dict(rep.stats, days=rep.days)
-        except Exception as e:      # noqa: BLE001
-            log.info("serie SL, Radar: %s", e)
         if eng.bridge is None or not eng.mt5_connected():
             return ctx
         from .chart import fetch, parse_rates

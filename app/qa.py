@@ -93,7 +93,6 @@ def is_question(text: str) -> bool:
 # ============================================================================ impostazioni
 TRADING = "Impostazioni → Trading"
 NOTIFY = "Impostazioni → Notifiche"
-GEAR = "⚙ accanto al canale (Impostazioni → Telegram)"
 NOGUI = "non si cambia dalla finestra: è un valore di base (se ti serve diverso dimmelo)"
 
 # chiave, nome, dove, parole con cui la chiami, spiegazione
@@ -103,7 +102,7 @@ SETTINGS: list[tuple[str, str, str, list[str], str]] = [
      "Se è accesa il programma legge i segnali e scrive cosa farebbe, ma non apre ordini veri."),
     ("allow_real", "Consenti conto reale", TRADING + " → Modalità", ["conto reale", "reale", "soldi veri",
      "conto vero"], "Se è spenta, sul conto REALE non apre niente (sul conto demo sì)."),
-    ("lot", "Lotto", TRADING + " → Dimensione (o " + GEAR + ")", ["lotto", "lotti", "lot", "dimensione",
+    ("lot", "Lotto", TRADING + " → Dimensione", ["lotto", "lotti", "lot", "dimensione",
      "quanto investo", "volume", "rischio per segnale", "percentuale di rischio", "rischio percentuale",
      "importo fisso", "quanto rischio per segnale", "size", "rischio per operazione", "quanto rischio per operazione",
      "rischio massimo per operazione", "rischio a operazione", "rischio per trade", "quanto rischio a trade"],
@@ -125,18 +124,18 @@ SETTINGS: list[tuple[str, str, str, list[str], str]] = [
     ("daily_profit_target", "Obiettivo giornaliero", NOGUI, ["obiettivo giornaliero", "target giornaliero",
      "obiettivo di profitto", "quando ho guadagnato abbastanza"],
      "Raggiunto questo guadagno nella giornata, non apre segnali nuovi fino al giorno dopo (0 = nessun obiettivo)."),
-    ("multi_tp_mode", "Segnali con più TP", TRADING + " → Entrata (o " + GEAR + ")", ["piu tp", "tp multipli",
+    ("multi_tp_mode", "Segnali con più TP", TRADING + " → Entrata", ["piu tp", "tp multipli",
      "una posizione per ogni tp", "solo il primo tp", "solo l ultimo tp", "tanti tp", "diversi tp", "tp1 tp2",
      "posizione per tp", "ogni tp"],
      "Con più TP nel segnale: una posizione per ogni TP (ognuna si chiude al suo TP), oppure una posizione sola con "
      "il primo, l'ultimo o un TP scelto."),
-    ("tp_pick", "TP da copiare", TRADING + " → Segnali (o " + GEAR + ")", ["primi tp", "solo i primi tp",
+    ("tp_pick", "TP da copiare", TRADING + " → Segnali", ["primi tp", "solo i primi tp",
      "tp da copiare", "quali tp", "scegliere i tp", "solo il secondo tp", "solo il tp2", "solo tp2", "solo il terzo tp",
      "primi 3 tp", "primi tre tp", "primi 2 tp", "primi due tp", "primi 4 tp", "solo 3 tp", "solo tre tp", "massimo tp",
      "massimo di tp", "numero di tp", "quanti tp copia", "quanti tp usa", "tp massimi", "max tp", "ignora gli altri tp",
      "tp in piu"],
      "Dal menu a tendina spunti quali TP del segnale copiare: tutti, solo i primi 3, solo il TP2… (con una posizione per ogni TP apre una posizione per ciascun TP scelto). Se il segnale non ha nessuno dei TP scelti uso il suo ultimo TP. Tutti spuntati = tutti i TP, anche TP6, TP7…"),
-    ("lot_split", "Ripartizione del lotto tra i TP", GEAR, ["ripartizione", "ripartizione del lotto",
+    ("lot_split", "Ripartizione del lotto tra i TP", TRADING + " → Segnali", ["ripartizione", "ripartizione del lotto",
      "dividere il lotto", "percentuali dei tp", "lotto tra i tp", "split"],
      "Con «una posizione per ogni TP» dice quanta parte del lotto va a ogni TP (es. 50,30,20). Vuoto = parti uguali."),
     ("order_type_mode", "Tipo di ordine", NOGUI, ["tipo di ordine", "sempre a mercato", "ordine pendente",
@@ -145,26 +144,26 @@ SETTINGS: list[tuple[str, str, str, list[str], str]] = [
     ("max_entry_distance_points", "Distanza massima dall'entrata", NOGUI, ["distanza massima dall entrata",
      "troppo lontano dall entrata", "distanza massima"], "Se il prezzo è già più lontano di così dall'entrata del "
      "segnale non entra (0 = nessun controllo)."),
-    ("skip_past_tp1", "Non entrare oltre il primo TP", TRADING + " → Entrata (o " + GEAR + ")", ["oltre il primo tp",
+    ("skip_past_tp1", "Non entrare oltre il primo TP", TRADING + " → Entrata", ["oltre il primo tp",
      "primo tp superato", "segnale in ritardo", "segnali in ritardo", "in ritardo", "tp gia superato",
      "superato il primo tp", "entrare oltre"],
      "Se quando arriva il segnale il prezzo ha già superato il primo TP, il segnale è in ritardo: il programma aspetta "
      "(per il tempo di attesa) che il prezzo torni prima del TP, altrimenti lo lascia perdere. MetaTrader comunque "
-     "rifiuta le posizioni con il TP già superato. Vale anche per il Radar."),
+     "rifiuta le posizioni con il TP già superato."),
     ("pending_expiry_min", "Scadenza degli ordini pendenti", NOGUI, ["scadenza", "ordini pendenti scadono",
      "scadenza ordini", "quanto dura un ordine pendente"], "Dopo quanti minuti un ordine limit/stop non eseguito si "
      "cancella da solo (0 = mai)."),
-    ("no_sl_mode", "Segnali senza Stop Loss", TRADING + " → Entrata (o " + GEAR + ")", ["senza stop loss",
+    ("no_sl_mode", "Segnali senza Stop Loss", TRADING + " → Entrata", ["senza stop loss",
      "senza sl", "senza stop", "manca lo sl", "sl predefinito", "stop predefinito"],
      "Cosa fare con un segnale senza SL: ignorarlo, usare uno SL predefinito (in punti) o aprire senza SL (rischioso). "
      "Se il canale manda lo SL in un secondo messaggio, aspetta qualche minuto i livelli."),
     ("no_tp_mode", "Segnali senza Take Profit", NOGUI, ["senza tp", "senza take profit", "manca il tp",
      "tp predefinito"], "Aprire senza TP oppure con un TP predefinito (in punti)."),
-    ("sl_adjust_points", "Stop Loss più largo di", TRADING + " → Entrata (o " + GEAR + ")", ["sl piu largo",
+    ("sl_adjust_points", "Stop Loss più largo di", TRADING + " → Entrata", ["sl piu largo",
      "allarga lo sl", "stop piu largo", "sl piu lontano", "allargare lo stop", "sl diverso dal segnale",
      "sl piu largo del segnale"], "Sposta lo SL più lontano dall'entrata di questi punti rispetto al segnale (negativo "
      "= più vicino, 0 = come il segnale). Serve a non farsi chiudere per un soffio."),
-    ("tp_adjust_points", "Take Profit anticipato di", TRADING + " → Entrata (o " + GEAR + ")", ["anticipa il tp",
+    ("tp_adjust_points", "Take Profit anticipato di", TRADING + " → Entrata", ["anticipa il tp",
      "tp anticipato", "tp piu vicino", "anticipare il tp"], "Avvicina il TP all'entrata di questi punti (più facile da "
      "prendere). Negativo = più lontano, 0 = come il segnale."),
     ("default_symbol", "Simbolo se il segnale non lo dice", NOGUI, ["simbolo predefinito", "simbolo di base",
@@ -172,24 +171,24 @@ SETTINGS: list[tuple[str, str, str, list[str], str]] = [
     ("reverse", "Inverti i segnali", NOGUI, ["inverti", "invertire", "al contrario", "segnali invertiti",
      "fare il contrario"], "BUY diventa SELL e viceversa, con SL e TP predefiniti (quelli del canale non hanno più "
      "senso)."),
-    ("direction_filter", "Direzioni ammesse", TRADING + " → Entrata (o " + GEAR + ")", ["solo buy", "solo sell",
+    ("direction_filter", "Direzioni ammesse", TRADING + " → Entrata", ["solo buy", "solo sell",
      "solo i buy", "solo i sell", "direzioni", "direzione", "solo acquisti", "solo vendite"],
      "Copia tutti i segnali, oppure solo i BUY o solo i SELL."),
-    ("zone_wait", "Aspetta il prezzo del segnale", TRADING + " → Entrata (o " + GEAR + ")", ["aspetta il prezzo",
+    ("zone_wait", "Aspetta il prezzo del segnale", TRADING + " → Entrata", ["aspetta il prezzo",
      "attesa del prezzo", "aspettare il prezzo", "fascia di entrata", "fascia", "zona di entrata",
      "entra al prezzo del segnale", "prezzo del segnale"],
      "Se il prezzo è fuori dalla fascia del segnale (o lontano dal suo prezzo) aspetta che ci arrivi; se non arriva in "
      "tempo il segnale viene ignorato. Se il prezzo è già migliore (BUY più basso, SELL più alto) entra subito."),
-    ("zone_wait_seconds", "Tempo massimo di attesa del prezzo", TRADING + " → Entrata (o " + GEAR + ")",
+    ("zone_wait_seconds", "Tempo massimo di attesa del prezzo", TRADING + " → Entrata",
      ["quanto aspetta", "tempo di attesa", "tempo massimo di attesa", "secondi di attesa", "per quanto aspetta",
       "quanto tempo aspetta", "quanti secondi", "quanti minuti", "minuti di attesa", "quanto aspettare"],
      "Quanto aspettare che il prezzo rientri (vale anche per i segnali in ritardo e lo "
      "spread troppo alto). 0 = non aspetta."),
-    ("zone_margin_points", "Margine dell'attesa del prezzo", TRADING + " → Entrata (o " + GEAR + ")",
+    ("zone_margin_points", "Margine dell'attesa del prezzo", TRADING + " → Entrata",
      ["margine dell attesa", "margine della fascia", "margine di entrata", "margine del prezzo", "quanto lontano",
       "margine dell attesa del prezzo", "margine della zona"], "Quanto può essere lontano il prezzo dalla fascia (o dal prezzo) del segnale, dalla parte "
      "sfavorevole. Oro: 100 punti = 1 dollaro."),
-    ("min_sl_distance_pips", "Distanza minima dallo Stop Loss", TRADING + " → Entrata (o " + GEAR + ")",
+    ("min_sl_distance_pips", "Distanza minima dallo Stop Loss", TRADING + " → Entrata",
      ["distanza minima dallo stop", "distanza dallo sl", "troppo vicino allo sl", "vicino allo stop",
       "distanza minima"], "Se il prezzo è già a questa distanza dallo SL o meno, non entra: sarebbe un'operazione con "
      "pochissimo margine (1 pip = 10 punti)."),
@@ -211,40 +210,52 @@ SETTINGS: list[tuple[str, str, str, list[str], str]] = [
     ("symbol_aliases", "Nomi alternativi dei simboli", NOGUI, ["nomi alternativi", "alias", "nome del simbolo",
      "simbolo non trovato"], "Se il canale chiama uno strumento con un nome diverso dal tuo broker (es. GOLD → "
      "XAUUSD.m): di solito il programma lo trova da solo."),
-    ("be_on_tp1", "Pareggio dopo il primo TP", TRADING + " → Gestione (o " + GEAR + ")",
+    ("scale_in", "Entrate in più verso lo Stop Loss", TRADING + " → Gestione del rischio",
+     ["entrate in piu", "entrata in piu verso lo sl", "mediare", "aggiungere entrate", "scale in", "piu entrate"],
+     "Dopo l'entrata mette ordini in attesa più vicini allo Stop Loss, con lo stesso SL e gli stessi TP: se il prezzo "
+     "scende entri anche a un prezzo migliore. Attenzione: se poi il prezzo tocca lo SL perdi anche su quelle. Quelle non "
+     "prese si cancellano al TP1 o quando il segnale si chiude."),
+    ("close_top_mode", "Chiudi le entrate più alte", TRADING + " → Gestione del rischio",
+     ["chiudi le entrate piu alte", "entrate piu alte", "chiudere le entrate alte", "operazioni piu alte"],
+     "Solo se hai entrate a livelli diversi: chiude le peggiori (BUY: le più alte, SELL: le più basse) e tiene le "
+     "migliori, quando il prezzo torna lì o al TP1. Con un'entrata sola non fa niente."),
+    ("follow_close_worst", "Segui «chiudete le entrate peggiori»", TRADING + " → Gestione del rischio",
+     ["entrate peggiori", "close worst entries", "worst entries", "close top entries"],
+     "Quando il canale scrive «close worst/top entries» chiude le tue entrate peggiori, solo se sono a livelli diversi."),
+    ("be_on_tp1", "Pareggio dopo il primo TP", TRADING + " → Gestione",
      ["pareggio dopo il primo tp", "pareggio dopo tp1", "be dopo tp1", "pareggio automatico dopo il tp",
       "pareggio al tp1", "dopo il primo tp", "breakeven dopo tp1"],
      "Quando una posizione di un segnale chiude al TP, lo SL delle altre posizioni dello stesso segnale va a pareggio "
      "(all'entrata scritta dal canale)."),
-    ("be_price", "Pareggio: dove va lo SL", TRADING + " → Gestione (o " + GEAR + ")", ["dove va lo sl",
+    ("be_price", "Pareggio: dove va lo SL", TRADING + " → Gestione", ["dove va lo sl",
      "pareggio dove", "dove mette lo sl", "prezzo del pareggio", "pareggio entrata canale", "pareggio al prezzo",
      "dove lo mette"],
      "Di base lo SL va esattamente al prezzo di entrata scritto dal canale, anche se il programma è entrato più su o "
      "più giù: così non chiudi a pareggio quando il canale è ancora dentro. Se il canale non ha scritto il prezzo, o il "
      "prezzo è già oltre, si usa l'entrata del programma e il registro dice perché. Il bottone «Pareggio» usa il "
      "prezzo del programma."),
-    ("be_offset_points", "Margine del pareggio", TRADING + " → Gestione (o " + GEAR + ")", ["margine del pareggio",
+    ("be_offset_points", "Margine del pareggio", TRADING + " → Gestione", ["margine del pareggio",
      "pareggio piu", "offset del pareggio", "punti del pareggio", "pareggio con margine"],
      "Solo quando il pareggio va al prezzo del programma (bottone «Pareggio», o canale senza prezzo scritto): lo SL va "
      "all'entrata più questi punti, per coprire spread e commissioni."),
-    ("be_after_points", "Pareggio automatico dopo X punti", TRADING + " → Gestione (o " + GEAR + ")",
+    ("be_after_points", "Pareggio automatico dopo X punti", TRADING + " → Gestione",
      ["pareggio dopo x punti", "pareggio automatico dopo", "pareggio dopo punti", "pareggio automatico",
       "be automatico"], "Quando un'operazione guadagna questi punti, lo SL va a pareggio da solo (0 = no)."),
-    ("trailing_points", "Trailing stop", TRADING + " → Gestione (o " + GEAR + ")", ["trailing", "trailing stop",
+    ("trailing_points", "Trailing stop", TRADING + " → Gestione", ["trailing", "trailing stop",
      "stop che segue", "segue il prezzo", "sl che segue"],
      "Quando un'operazione guadagna più di questi punti, lo SL la segue a questa distanza (si sposta solo in "
      "guadagno). 0 = spento."),
-    ("tp_hit_action", "Quando il canale scrive «TP raggiunto»", TRADING + " → Gestione (o " + GEAR + ")",
+    ("tp_hit_action", "Quando il canale scrive «TP raggiunto»", TRADING + " → Gestione",
      ["tp raggiunto", "tp preso", "tp hit", "quando scrive tp", "messaggio tp"],
      "Cosa fare quando il canale scrive «TP1 preso»: niente, SL a pareggio, chiudere una parte, o tutte e due."),
-    ("follow_breakeven", "Segui il pareggio del canale", TRADING + " → Gestione (o " + GEAR + ")",
+    ("follow_breakeven", "Segui il pareggio del canale", TRADING + " → Gestione",
      ["segui il pareggio", "pareggio del canale", "breakeven del canale", "sl a pareggio del canale"],
      "Quando il canale scrive «SL a pareggio» (breakeven, BE, «SL all'entrata»), lo SL va a pareggio."),
-    ("follow_move_sl", "Segui «sposta lo SL a …»", TRADING + " → Messaggi del canale (o " + GEAR + ")",
+    ("follow_move_sl", "Segui «sposta lo SL a …»", TRADING + " → Messaggi del canale",
      ["sposta lo sl", "nuovo sl", "nuovo stop", "move sl", "sl a"], "Quando il canale scrive un nuovo SL, lo sposta."),
-    ("follow_move_tp", "Segui «sposta il TP a …»", TRADING + " → Messaggi del canale (o " + GEAR + ")",
+    ("follow_move_tp", "Segui «sposta il TP a …»", TRADING + " → Messaggi del canale",
      ["sposta il tp", "nuovo tp", "move tp"], "Quando il canale scrive un nuovo TP, lo sposta."),
-    ("follow_add_entry", "Segui «aggiungi un'entrata a …»", TRADING + " → Messaggi del canale (o " + GEAR + ")",
+    ("follow_add_entry", "Segui «aggiungi un'entrata a …»", TRADING + " → Messaggi del canale",
      ["aggiungi un entrata", "entrata in piu", "seconda entrata", "aggiungere", "re entry"],
      "Quando il canale scrive di aggiungere un'entrata a un prezzo, apre un'altra posizione dello stesso segnale."),
     ("protect_chatter", "Protezione dai messaggi che non sono istruzioni", TRADING + " → Messaggi del canale",
@@ -283,15 +294,6 @@ SETTINGS: list[tuple[str, str, str, list[str], str]] = [
      "con il pulsante per smettere di copiarlo."),
     ("notify_chat", "Rispondi quando gli scrivi", NOTIFY, ["rispondi", "risponde quando scrivo", "chat col bot"],
      "Se è spenta il bot non risponde ai tuoi messaggi (le notifiche arrivano lo stesso)."),
-    ("hunter_auto", "Cacciatore di canali automatico", "Impostazioni → Radar", ["cacciatore", "cerca canali da solo",
-     "canali nuovi da solo", "domenica cerca"], "La domenica cerca da solo canali nuovi, li prova col Radar e ti "
-     "propone solo quelli buoni."),
-    ("ai_bot", "AI nel bot di Telegram", "Impostazioni → Lettore AI", ["ai nel bot", "intelligenza artificiale nel bot",
-     "ai risponde"], "Con una chiave (gratis) di Google Gemini o OpenAI, l'AI risponde alle domande più libere con "
-     "tutti i dati del programma. Non fa mai azioni."),
-    ("ai_enabled", "AI sui messaggi dei canali", "Impostazioni → Lettore AI", ["ai sui messaggi", "lettore ai",
-     "ai legge i messaggi", "ai sui canali"], "L'AI aiuta a leggere i messaggi dei canali difficili da capire. Se è "
-     "lenta resta spenta: li legge il programma da solo, subito."),
     ("mt5_auto_open", "Apri MetaTrader all'avvio", "Impostazioni → MetaTrader", ["apre metatrader da solo",
      "apertura automatica di metatrader", "metatrader all avvio", "riapre metatrader"],
      "All'avvio apre MetaTrader da solo e, se si chiude o si blocca, lo riapre."),
@@ -368,6 +370,11 @@ def value_text(key: str, s: dict, ccy: str = "EUR") -> str:
         return "tutti i TP del segnale"
     if key == "lot_split":
         return v or "parti uguali"
+    if key == "scale_in":
+        return on(v) + (f": fino a {s.get('scale_in_count')}, l'ultima a {s.get('scale_in_sl_points')} punti dallo SL, "
+                        f"lotto {s.get('scale_in_lot_pct')}% della prima" if v else "")
+    if key == "close_top_mode":
+        return {"off": "mai da solo", "back": "quando il prezzo torna lì", "tp1": "al TP1"}.get(v, str(v))
     if key == "order_type_mode":
         return {"as_signal": "come nel segnale", "market": "sempre a mercato",
                 "limit": "sempre pendente al prezzo di entrata"}.get(v, str(v))
@@ -523,8 +530,7 @@ def _beh_edit(s):
 
 def _beh_delete(_s):
     return ("🗑 <b>Se il canale cancella un messaggio</b>\n"
-            "Non succede niente: le operazioni già aperte restano con il loro SL e TP. Il Radar i messaggi cancellati non "
-            "li vede, quindi per un canale che cancella i segnali persi il Radar può sembrare migliore della realtà.")
+            "Non succede niente: le operazioni già aperte restano con il loro SL e TP.")
 
 
 def _beh_add(s):
@@ -561,8 +567,7 @@ def _beh_late(s):
             f"Non entrare oltre il primo TP: {value_text('skip_past_tp1', s)}. "
             + (f"Aspetto fino a {s.get('zone_wait_seconds')} secondi che il prezzo torni prima del TP, altrimenti lo "
                "lascio perdere." if s.get("skip_past_tp1", True) else "Entro lo stesso, ma MetaTrader rifiuta le "
-               "posizioni con il TP già superato.")
-            + " Il Radar fa lo stesso, così i canali che pubblicano in ritardo non sembrano migliori di come sono.")
+               "posizioni con il TP già superato."))
 
 
 def _beh_far(s):
@@ -688,6 +693,14 @@ def kind_answer(kind: str, s: dict, r: dict | None = None, text: str = "") -> st
                 + ".")
     if kind == "ignore":
         return f"niente: {_esc(r.get('info') or 'messaggio da ignorare')}."
+    if kind == "close_worst":
+        if not s.get("follow_close_worst"):
+            return ("niente: «Esegui chiudete le entrate peggiori» è spento (Impostazioni → Trading → Gestione del "
+                    "rischio).")
+        return ("chiuderei le tue entrate peggiori (BUY: le più alte; SELL: le più basse) e terrei le migliori, ma solo se "
+                "hai entrate a livelli davvero diversi (per esempio con le entrate in più). Con un'entrata sola non "
+                "chiudo niente." + (" Poi lo SL a pareggio sulle altre." if r.get("also_breakeven") and
+                                     s.get("follow_breakeven") else ""))
     fn = _KIND_BEH.get(kind)
     if fn is None:
         return None
@@ -716,36 +729,6 @@ def behavior_answer(t: str, s: dict) -> str | None:
 
 # ============================================================================ funzioni del programma
 FEATURES = [  # (domanda, risposta); {…} = valori del momento
-    (r"\bradar\b.*\b(affidabil\w*|preciso|precisa|giusto|sbaglia\w*|vero|veri|credere|fidarmi|realistic\w*)\b|"
-     r"\b(affidabil\w*|preciso|fidarmi)\b.*\bradar\b",
-     "📡 <b>Quanto è affidabile il Radar</b>\nRigioca i messaggi veri del canale sui prezzi veri al minuto di MetaTrader, con le "
-     "TUE impostazioni, come farebbe la copia: spread storico, posizioni che MetaTrader rifiuterebbe (TP già superato), "
-     "segnali in ritardo, attesa del prezzo, pareggi, chiusure del canale. Limiti: i messaggi cancellati dal canale non "
-     "li vede e quelli modificati li vede già modificati; dentro il minuto il percorso del prezzo è stimato. Con pochi "
-     "segnali (meno di 20-30) il risultato dice poco. È una simulazione: non apre niente."),
-    (r"\bradar\b.*\b(cos e|che cos\w*|come funziona|a cosa serve|come si usa|come lo uso|spiegami|cosa fa)\b|"
-     r"\b(cos e|cosa fa|a cosa serve|come funziona)\b.*\bradar\b",
-     "📡 <b>Il Radar</b>\nRilegge i messaggi passati di un canale (anche uno che non copi) e simula cosa sarebbe successo "
-     "copiandolo, sui prezzi veri di MetaTrader e con le tue impostazioni: operazioni, vinte e perse, guadagno con il "
-     "lotto che scegli, calo massimo. Nell'app: Impostazioni → Radar → scegli il canale → «Aggiorna». Da qui: «analizza "
-     "NOME col radar», «cosa dice il radar?». Non apre niente."),
-    (r"\b(migliora impostazioni|ottimizzator\w*|ottimizzazion\w*)\b.*\b(cos e|come funziona|a cosa serve|affidabil\w*|"
-     r"cosa fa|spiegami|come si usa)\b|\b(cos e|cosa fa|come funziona|a cosa serve)\b.*\bmigliora impostazioni\b",
-     "🔧 <b>Migliora impostazioni</b>\nPrende i dati dell'ultimo Radar del canale e prova migliaia di combinazioni "
-     "(TP, pareggio, attesa del prezzo, margine, SL più largo, trailing…). Le prova sui mesi vecchi e le controlla su quelli "
-     "mai visti, e scarta quelle che vincono solo per fortuna. Ti propone la consigliata (equilibrio), quella che "
-     "guadagna di più e la più tranquilla; le applichi tu, solo a quel canale. Scrivimi «migliora le impostazioni di "
-     "NOME»."),
-    (r"\b(cacciatore|cerca canali|canali nuovi)\b.*\b(cos e|come funziona|a cosa serve|cosa fa|spiegami)\b|"
-     r"\b(cos e|come funziona|a cosa serve)\b.*\bcacciatore\b",
-     "🔎 <b>Il cacciatore di canali</b>\nCerca canali di segnali nuovi (simili ai tuoi, nominati dai tuoi, e con la ricerca "
-     "di Telegram in più lingue), fa un controllo veloce e poi il Radar completo sui migliori; ti propone solo quelli che "
-     "avrebbero guadagnato, anche con impostazioni su misura. Non si iscrive a niente da solo. Scrivimi «cerca canali "
-     "nuovi»."),
-    (r"\b(canali insieme|combinazion\w* di canali|combinare (i )?canali)\b",
-     "🧩 <b>Canali insieme</b>\nProva col Radar le combinazioni dei tuoi canali (cosa sarebbe successo copiandoli insieme, "
-     "con i limiti di posizioni aperte) e ti dice quali funzionano meglio insieme. Scrivimi «quali canali funzionano "
-     "meglio insieme?»."),
     (r"\b(vocal\w*|audio|messaggio vocale|parlare)\b.*\b(posso|funzion\w*|capisci|mandare|mando|come)\b|"
      r"\b(posso|si puo)\b.*\bvocal\w*\b",
      "🎙 <b>Vocali</b>\nSì: mandami un vocale (fino a 2 minuti) e lo ascolto sul Mac, senza servizi esterni, poi ti rispondo "
@@ -755,9 +738,9 @@ FEATURES = [  # (domanda, risposta); {…} = valori del momento
      "vera di MetaTrader; «in diretta» la aggiorna ogni 5 secondi per 5 minuti."),
     (r"\bpausa\b.*\b(un solo canale|solo un canale|un canale|singolo canale|quel canale|canale)\b|"
      r"\b(fermare|smettere di copiare|non copiare piu)\b.*\b(un canale|solo un canale|quel canale|un solo canale)\b",
-     "⏸ <b>Pausa di un solo canale</b>\nNell'app: Impostazioni → Telegram → ⚙ accanto al canale → «Copia in pausa». Non apro "
-     "più segnali nuovi di quel canale; le operazioni già aperte continuano a essere gestite e il Radar lo osserva lo "
-     "stesso. Dopo l'avviso «3 SL di fila» c'è anche il pulsante qui su Telegram. Per riprendere: «riprendi»."),
+     "⏸ <b>Pausa di un solo canale</b>\nCopi un canale solo: usa «Pausa» nella Home (o scrivimi «pausa»). Non apro "
+     "segnali nuovi; le operazioni già aperte continuano a essere gestite. Dopo l'avviso «3 SL di fila» c'è anche il "
+     "pulsante qui su Telegram. Per riprendere: «riprendi»."),
     (r"\b(prova un messaggio|provare un messaggio|testare un messaggio|come legge|come capisce i messaggi|come leggi)\b",
      "🧪 <b>Prova un messaggio</b>\nAnche qui: scrivimi «prova:» seguito dal messaggio (o «prova per NOME: …» per usare "
      "le impostazioni di un canale), oppure <b>inoltrami</b> il messaggio direttamente dal canale. Ti dico come lo leggo "
@@ -776,29 +759,26 @@ FEATURES = [  # (domanda, risposta); {…} = valori del momento
      "📉 <b>Se chiudi MetaTrader</b>\nLe operazioni aperte restano sul server del broker con SL e TP. Senza MetaTrader però il "
      "programma non può aprire né gestire niente. Se «Apri MetaTrader all'avvio» è acceso lo riapre da solo."),
     (r"\b(consum\w*|pesante|rallent\w*|batteria|cpu|memoria)\b",
-     "🪶 <b>Quanto consuma</b>\nPoco: aspetta i messaggi di Telegram e legge lo stato di MetaTrader qualche volta al secondo. I "
-     "calcoli pesanti (Radar, Migliora impostazioni, cacciatore) girano a priorità bassa solo quando li chiedi (o la "
-     "domenica per il cacciatore), e la copia dei segnali ha sempre la precedenza."),
+     "🪶 <b>Quanto consuma</b>\nPoco: aspetta i messaggi di Telegram e legge lo stato di MetaTrader qualche volta al secondo."),
     (r"\b(costa|costo|costi|pagare|pago|pagamento|abbonament\w*|gratis|gratuit\w*)\b(?!.*\b(oro|gold|prezzo dell)\b)",
      "🆓 <b>Costi</b>\nIl programma è tuo e gratis: niente abbonamenti. Gli unici costi sono quelli del broker (spread, "
-     "commissioni, swap). L'AI è facoltativa e con la chiave gratuita di Google Gemini non paghi niente."),
+     "commissioni, swap)."),
     (r"\bconto (reale|vero)\b|\bsoldi veri\b",
      "💼 <b>Conto reale</b>\nSì, funziona anche sul conto reale. Per sicurezza le aperture sul reale sono bloccate finché non "
-     "accendi «Consenti conto reale» (Impostazioni → Trading → Modalità). Prima prova sul demo e guarda il Radar dei "
-     "canali; parti con un lotto piccolo."),
+     "accendi «Consenti conto reale» (Impostazioni → Trading → Modalità). Prima prova sul demo; parti con un lotto "
+     "piccolo."),
     (r"\b(piu conti|due conti|altro conto|un secondo conto|piu metatrader|due metatrader)\b",
      "👥 <b>Più conti</b>\nIl programma lavora con il MetaTrader collegato (un conto alla volta). Per cambiare conto basta "
      "accedere all'altro conto in MetaTrader: il programma usa quello."),
     (r"\b(lingu\w*|inglese|arabo|spagnolo|russo|hindi)\b",
      "🌍 <b>Lingue</b>\nCapisce i segnali e i messaggi dei canali in italiano, inglese e nelle lingue più usate dai canali "
-     "di segnali (spagnolo, portoghese, francese, tedesco, arabo…). Per i canali più strani c'è il Lettore AI."),
+     "di segnali (spagnolo, portoghese, francese, tedesco, arabo…)."),
     (r"\b(quanti canali|piu canali|tanti canali)\b.*\b(posso|massimo|copiare|seguire)\b",
-     "📡 <b>Quanti canali</b>\nQuanti vuoi: ogni canale si copia con le sue impostazioni (⚙). Più canali = più operazioni "
-     "insieme: controlla i limiti di posizioni aperte e prova «quali canali funzionano meglio insieme?»."),
+     "📡 <b>Quanti canali</b>\nIl programma è fatto per seguire bene un canale (GTMoFx), con le impostazioni generali. "
+     "Più canali = più operazioni insieme: controlla i limiti di posizioni aperte."),
     (r"\b(come (aggiungo|metto|copio|seguo) (un |il )?canale|aggiungere un canale|copiare un canale nuovo)\b",
      "➕ <b>Aggiungere un canale</b>\nImpostazioni → Telegram: accendi l'interruttore «Copia» accanto al canale (devi "
-     "esserci iscritto con il tuo Telegram; se non lo vedi premi «Aggiorna elenco»). Le scelte si salvano subito. Prima "
-     "di copiarlo guardalo col Radar."),
+     "esserci iscritto con il tuo Telegram; se non lo vedi premi «Aggiorna elenco»). Le scelte si salvano subito."),
     (r"\b(come (tolgo|rimuovo|smetto di copiare|elimino) (un |il )?canale|togliere un canale)\b",
      "➖ <b>Togliere un canale</b>\nImpostazioni → Telegram: spegni «Copia» accanto al canale (o 🗑 per toglierlo dall'elenco). "
      "Le sue operazioni aperte restano e continuano a essere gestite."),
@@ -813,22 +793,19 @@ FEATURES = [  # (domanda, risposta); {…} = valori del momento
     (r"\b(impostazion\w*|regol\w*) (per|di un|del|dei|diverse per|separate per|personalizzat\w* per) (ogni |singol\w* |"
      r"un |ciascun )?canal\w*\b|\b(ogni canale|canale per canale|ciascun canale)\b.*\b(impostazion\w*|divers\w*|lott\w*|"
      r"regol\w*)\b",
-     "⚙️ <b>Impostazioni per canale</b>\nOgni canale può avere le sue: Impostazioni → Telegram → ⚙ accanto al canale. Lì "
-     "cambi lotto o rischio, più TP, pareggio, attesa del prezzo, «Non entrare oltre il primo TP», trailing… e «Copia in "
-     "pausa». Quello che non cambi resta come nelle impostazioni generali. «Migliora impostazioni» applica i suoi "
-     "consigli proprio lì. Chiedimi «che impostazioni ha NOME?»."),
+     "⚙️ <b>Impostazioni per canale</b>\nDalla 3.68 non ci sono più: il programma segue un canale solo e usa le "
+     "impostazioni generali (Impostazioni → Trading). Chiedimi «che impostazioni ho?»."),
     (r"\b(risultat\w*|pips|guadagn\w*|profitt\w*|numeri)\b.*\b(divers\w*|meno|non tornano|non corrispond\w*|piu bass\w*|"
      r"peggior\w*)\b.*\b(canal\w*|miei|mio|io)\b|\bcanal\w*\b.*\b(dice|scrive|dichiara|fa vedere|mostra|pubblica)\b.*\b("
      r"pips|guadagn\w*|risultat\w*|vint\w*)\b.*\b(io|miei|mio|meno|divers\w*|invece)\b",
      "📊 <b>Perché i tuoi risultati sono diversi da quelli del canale</b>\n"
      "• Il canale conta i pips dal SUO prezzo di entrata, spesso fino al TP più lontano; tu entri qualche secondo dopo, "
      "al prezzo vero e con lo spread.\n"
-     "• Molti canali non contano gli SL presi o cancellano i segnali andati male: il Radar invece li rigioca tutti sui "
-     "prezzi veri.\n"
+     "• Molti canali non contano gli SL presi o cancellano i segnali andati male.\n"
      "• Con «una posizione per ogni TP» una parte chiude al TP1: incassi meno del «+150 pips» del TP3.\n"
      "• Segnali in ritardo, attesa del prezzo e distanza minima dallo SL ti fanno saltare segnali che il canale conta.\n"
      "• Commissioni e swap del broker.\n"
-     "Per i numeri veri: «quanto ho fatto con NOME?» e il Radar del canale."),
+     "Per i numeri veri: «quanto ho fatto con NOME?»."),
     (r"\b(foto|immagin\w*|fotografi\w*)\b.*\b(canal\w*|segnal\w*|legge|leggi|capisc\w*|copia\w*|mand\w*)\b|"
      r"\b(segnal\w*|canal\w*)\b.*\b(in foto|come foto|con la foto|solo foto|immagin\w*)\b",
      "📷 <b>Segnali in foto</b>\nLeggo il testo dei messaggi, compresa la didascalia sotto una foto. Il contenuto "
@@ -841,8 +818,7 @@ FEATURES = [  # (domanda, risposta); {…} = valori del momento
      r"apr\w*|entra\w*|segnal\w*|eseg\w*|ordin\w*)\b|\b(copia\w*|apr\w*|entra\w*)\b.*\b(veloc\w*|quanto ci mette|"
      r"in quanto tempo)\b",
      "⚡ <b>Velocità</b>\nAppena il messaggio arriva su Telegram lo leggo e mando l'ordine a MetaTrader: di solito meno "
-     "di un secondo, più il tempo del broker. Con il Lettore AI acceso solo i messaggi difficili aspettano l'AI (qualche "
-     "secondo): i segnali chiari partono subito. Se nel frattempo il prezzo si è mosso, l'Attività lo segna come "
+     "di un secondo, più il tempo del broker. Se nel frattempo il prezzo si è mosso, l'Attività lo segna come "
      "scivolamento."),
     (r"\b(bottone|pulsante|tasto) (del |di )?(pareggio|break ?even|be)\b|\b(pareggio|break ?even)\b.*\b(bottone|pulsante|"
      r"tasto)\b",
@@ -927,7 +903,7 @@ def search(text: str, min_score: float = 0.55):
 
 # ============================================================================ risposte con i dati
 class QA:
-    """Risponde alle domande precise usando l'assistente (dati di MetaTrader, registro, Radar)."""
+    """Risponde alle domande precise usando l'assistente (dati di MetaTrader, registro)."""
 
     def __init__(self, assistant):
         self.a = assistant
@@ -942,9 +918,6 @@ class QA:
         for cid, n in eng.channels.items():
             if n == name:
                 return cid
-        for c in eng.settings.get().get("radar_channels", []):
-            if c.get("name") == name and c.get("id"):
-                return int(c["id"])
         for c in eng.settings.get().get("tg_channels", []) or []:
             if isinstance(c, dict) and c.get("name") == name and c.get("id"):
                 return int(c["id"])
@@ -1077,35 +1050,8 @@ class QA:
     async def _ai(self, text, t, q):
         if not _any(t, r"\b(ai|ia|intelligenza artificiale|gemini|openai|chatgpt|gpt|lettore ai|chiave ai|api key)\b"):
             return None
-        s = self.eng.settings.get()
-        ai = getattr(self.eng, "ai", None)
-        if _any(t, r"\b(come|dove|chiave|key|configur\w*|collego|attivo|attivarla|metto|installo|aggiungo|uso)\b") and \
-                not _any(t, r"\b(e collegat\w*|e attiv\w*|funziona|va|sei)\b"):
-            return ("🧠 <b>Collegare l'AI (gratis)</b>\n1. Nell'app: Impostazioni → Lettore AI → «Prendi la chiave gratis»: "
-                    "si apre la pagina di Google AI Studio, accedi con il tuo account Google e crea la chiave.\n"
-                    "2. Copiala e incollala nella casella della pagina Lettore AI (mai qui in chat).\n"
-                    "3. Premi «Collega»: ti dico se funziona e quanto è veloce.\n"
-                    "Con la chiave gratuita non paghi niente. Nel bot risponde alle domande più libere con tutti i dati "
-                    "del programma; sui messaggi dei canali aiuta solo se è abbastanza veloce. Non fa mai azioni e non "
-                    "riceve mai numero di conto, nome o password.")
-        if _any(t, r"\b(gratis|costa|pagare|pago|costo)\b"):
-            return ("🧠 L'AI è facoltativa e con la chiave gratuita di Google Gemini non costa niente (ha un limite di "
-                    "richieste al giorno; se lo superi il programma continua da solo).")
-        if ai is None:
-            return None
-        # lo stato solo se la domanda è sull'AI («l'AI è collegata?», «e l'AI?»), non se la nomina e basta
-        if not (_any(t, r"\b(collegat\w*|attiv\w*|funzion\w*|accesa|acceso|spent\w*|c e|stato|abilitat\w*|connes\w*|"
-                        r"disponibil\w*|risponde|lavora|ce l ho|ho l|uso l|sto usando)\b")
-                or len(plain_words(text).split()) <= 3):
-            return None
-        color, msg = ai.status(s)
-        bot = ai.bot_available(s)
-        return ("🧠 <b>Lettore AI</b>\n" + ("✅" if color == "ok" else "⚠️" if color == "warn" else "⚪️") + " "
-                + _esc(msg) + "\n"
-                + ("Nel bot di Telegram: attiva — le domande più libere le passo all'AI con tutti i dati."
-                   if bot else "Nel bot di Telegram: spenta — rispondo io con le mie regole.")
-                + ("" if bot else "\nPer collegarla: Impostazioni → Lettore AI → «Prendi la chiave gratis», incolla, "
-                                  "«Collega»."))
+        return ("🧠 L'AI è stata tolta nella 3.68: il programma legge i messaggi del canale con le sue regole, "
+                "subito e senza chiavi. Io rispondo con i dati del programma.")
 
     # ------------------------------------------------------------ cosa succede se…
     async def _behavior(self, text, t, q):
@@ -1233,7 +1179,7 @@ class QA:
                          + _yn(s.get("follow_add_entry", False)) + "), ha mandato di nuovo il segnale con un livello "
                          "diverso (la protezione dai doppi blocca solo quelli identici), oppure due canali hanno mandato "
                          "segnali simili.")
-            lines.append("📍 Impostazioni → Trading → Entrata → «Segnali con più TP» (o ⚙ accanto al canale). Chiedimi "
+            lines.append("📍 Impostazioni → Trading → Entrata → «Segnali con più TP». Chiedimi "
                          "«perché ha aperto?» per vedere il messaggio e cosa ho fatto.")
             return "\n".join(lines)
         if _any(t, r"\blott\w*\b") and _any(t, r"\b(divers\w*|sbagliat\w*|piu grande|piu piccol\w*|piu alt\w*|piu bass\w*|"
@@ -1264,7 +1210,7 @@ class QA:
                         custom.append(_esc(cname))
             if custom:
                 lines.append("• Canali con il lotto personalizzato (⚙): " + ", ".join(custom[:5]) + ".")
-            lines.append("📍 Impostazioni → Trading → Dimensione (o ⚙ accanto al canale).")
+            lines.append("📍 Impostazioni → Trading → Dimensione.")
             return "\n".join(lines)
         return None
 
@@ -1333,23 +1279,30 @@ class QA:
         return None
 
     def _signals_per_day(self, text, chans):
-        from . import radar as R
+        """Quanti segnali al giorno ha mandato ogni canale, dai segnali copiati negli ultimi 30 giorni."""
         eng = self.eng
-        names = chans or list(dict.fromkeys(list(eng.channels.values()) + [
-            c.get("name") for c in eng.settings.get().get("radar_channels", [])]))
+        names = chans or list(eng.channels.values())
+        since = time.time() - 30 * 86400
         lines = []
         for n in names[:8]:
-            cid = self._cid(n)
-            rep = R.load_report(cid) if cid is not None else None
-            if rep and rep.days:
-                sig = sum(1 for x in rep.signals if x.parent is None)
-                lines.append(f"• <b>{_esc(n)}</b>: circa {num(sig / max(1, rep.days), 1)} segnali al giorno "
-                             f"({sig} in {rep.days} giorni, dal Radar)")
+            days, cnt = set(), 0
+            for sg in list(eng.db.data.get("signals", {}).values()):
+                if sg.get("channel") != n:
+                    continue
+                try:
+                    ts = dt.datetime.fromisoformat(sg["time"]).timestamp()
+                except (KeyError, TypeError, ValueError):
+                    continue
+                if ts >= since:
+                    cnt += 1
+                    days.add(sg["time"][:10])
+            if cnt:
+                lines.append(f"• <b>{_esc(n)}</b>: circa {num(cnt / 30, 1)} segnali al giorno ({cnt} negli ultimi 30 "
+                             f"giorni, in {len(days)} giorni diversi)")
         if not lines:
             return None
         return "📡 <b>Quanti segnali mandano</b>\n" + "\n".join(lines)
 
-    # ------------------------------------------------------------ operazioni aperte
     async def _positions(self, text, t, q):
         eng = self.eng
         want_tp = _any(t, r"\bse (la |il )?\w* ?(prende|arriva|tocca|colpisce|raggiunge|va)\w* (al |il |a )?(tp|take|target)\b|"
@@ -1613,8 +1566,7 @@ class QA:
             for ch2, it2 in rank[1:5]:
                 lines.append(f"• {_esc(ch2)}: {money(sum(c['profit'] for c in it2), ccy)} ({len(it2)} operazioni)")
             if res < 0:
-                lines.append("Se vuoi fermarlo: ⚙ accanto al canale → «Copia in pausa», oppure prima guardalo col Radar e "
-                             "con «Migliora impostazioni».")
+                lines.append("Se vuoi fermarlo: «pausa», oppure un lotto più piccolo.")
             return "\n".join(lines)
         if extreme:
             if not sel:
@@ -1723,7 +1675,6 @@ class QA:
         return None
 
     async def _channel_verdict(self, name: str) -> str:
-        from . import optimizer as O, radar as R
         ccy = self._ccy()
         lines = [f"🤔 <b>{_esc(name)} conviene?</b> Ecco cosa dicono i numeri"]
         score = 0
@@ -1743,50 +1694,16 @@ class QA:
                     lines.append("💼 Risultati veri: nessuna operazione copiata negli ultimi 90 giorni.")
             except Exception:   # noqa: BLE001
                 pass
-        cid = self._cid(name)
-        rep = R.load_report(cid) if cid is not None else None
-        if rep and rep.stats:
-            try:
-                st, _lab, lot, rccy = self.a._radar_stats(rep, "")
-                late = sum(1 for x in rep.signals if "ritardo" in x.status or "rifiuta" in x.status)
-                lines.append(f"📡 Radar ({rep.days} giorni, {num(lot)} lotti): {self.a._radar_value(st, rccy)} · "
-                             f"{st['executed']} operazioni, " + (f"{num(st['winrate'], 0)}% vinte" if st.get("winrate")
-                                                                is not None else "")
-                             + (f" · {late} segnali in ritardo" if late else ""))
-                val = st.get("money") if st.get("money") is not None else st.get("points", 0)
-                if st["executed"] >= 15:
-                    score += 2 if (val or 0) > 0 else -2
-                elif st["executed"] >= 5:
-                    score += 1 if (val or 0) > 0 else -1
-                if late and late >= max(3, 0.25 * max(1, st["signals"])):
-                    lines.append("⚠️ Tanti segnali arrivano quando il prezzo ha già superato il primo TP: copiarlo è "
-                                 "difficile.")
-                    score -= 1
-            except Exception:   # noqa: BLE001
-                pass
-        else:
-            lines.append(f"📡 Radar: nessuna analisi (scrivimi «analizza {_esc(name)} col radar»).")
-        try:
-            data = O.load_result(cid) if cid is not None else None
-            pick = ((data or {}).get("result") or {}).get("picks", {}).get("consigliata")
-            if pick:
-                res = data["result"]
-                pm = pick["m"]["tot"] / max(1e-9, (res.get("weeks") or 1) / 4.345)
-                lines.append(f"🔧 «Migliora impostazioni» ha una combinazione da circa {money(pm, ccy)} al mese: "
-                             f"«impostazioni consigliate per {_esc(name)}».")
-        except Exception:   # noqa: BLE001
-            pass
         if score >= 3:
-            lines.append("👍 <b>Finora conviene</b>: risultati veri e Radar vanno nella stessa direzione.")
+            lines.append("👍 <b>Finora conviene</b>: i risultati veri sono positivi.")
         elif score >= 1:
             lines.append("🙂 <b>Sembra di sì, ma con pochi dati</b>: tienilo d'occhio.")
         elif score <= -3:
-            lines.append("👎 <b>Finora non conviene</b>: valuta la pausa (⚙ accanto al canale → «Copia in pausa») o prova "
-                         "«Migliora impostazioni».")
+            lines.append("👎 <b>Finora non conviene</b>: valuta la pausa («pausa») o un lotto più piccolo.")
         elif score <= -1:
             lines.append("😐 <b>Per ora no</b>, ma i dati sono pochi: guardalo ancora un po' prima di decidere.")
         else:
-            lines.append("🤷 <b>Non si può ancora dire</b>: servono più operazioni (o un Radar più lungo).")
+            lines.append("🤷 <b>Non si può ancora dire</b>: servono più operazioni.")
         lines.append("<i>Sono numeri del passato: non garantiscono il futuro.</i>")
         return "\n".join(lines)
 
@@ -1817,8 +1734,8 @@ class QA:
                              f"({200 * dd / bal:.1f}% del saldo).")
                 risk = abs(avg_l) / bal * 100 if losses else 0
                 if tot <= 0:
-                    lines.append("👎 Con risultati negativi aumentare il lotto aumenta solo le perdite: prima sistema i "
-                                 "canali (Radar, «Migliora impostazioni»).")
+                    lines.append("👎 Con risultati negativi aumentare il lotto aumenta solo le perdite: prima guarda "
+                                 "come va il canale.")
                 elif dd / bal > 0.10 or risk > 2:
                     lines.append("⚠️ Il rischio è già alto per il tuo saldo: io non lo aumenterei.")
                 elif len(closed) < 30:
@@ -1829,7 +1746,7 @@ class QA:
                                  "prudente è non rischiare più dell'1-2% del saldo per segnale.")
         else:
             lines.append("Non ho ancora operazioni chiuse per fare i conti: parti piccolo.")
-        lines.append("<i>Il lotto si cambia nell'app: Impostazioni → Trading → Dimensione (o ⚙ per un canale).</i>")
+        lines.append("<i>Il lotto si cambia nell'app: Impostazioni → Trading → Dimensione.</i>")
         return "\n".join(lines)
 
     async def _more_profit(self) -> str:
@@ -1850,12 +1767,9 @@ class QA:
                                  f"({money(sum(best[1]), self._ccy())}).")
         except Exception:   # noqa: BLE001
             pass
-        lines += ["• «Migliora impostazioni» su ogni canale: TP, pareggio e attesa del prezzo su misura, provate anche "
-                  "sui mesi mai visti.",
-                  "• Lascia acceso «Non entrare oltre il primo TP»: i segnali in ritardo sono quelli che fanno perdere.",
+        lines += [                  "• Lascia acceso «Non entrare oltre il primo TP»: i segnali in ritardo sono quelli che fanno perdere.",
                   "• Pareggio all'entrata scritta dal canale (di base): non chiudi a pareggio quando il canale è ancora "
                   "dentro.",
-                  "• «Quali canali funzionano meglio insieme?» e «cerca canali nuovi»: più canali buoni, non più lotto.",
                   "• Non alzare il lotto per recuperare: aumenta guadagni e perdite allo stesso modo."]
         return "\n".join(lines)
 

@@ -13,7 +13,6 @@ TMP = Path(tempfile.mkdtemp())
 os.environ["TGMT5_DATA"] = str(TMP / "data")
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from app import radar  # noqa: E402
 from app.engine import Engine  # noqa: E402
 from app.parser import describe, parse_message  # noqa: E402
 from app.settings import CHANNEL_KEYS, DEFAULTS, SCHEMA, SettingsStore, for_channel  # noqa: E402
@@ -156,7 +155,7 @@ def main():
             v[k] = rnd.choice(values_for(k, kind, opts))
         variants.append(v)
     errors = []
-    n_plans = n_sims = 0
+    n_plans = 0
     store = SettingsStore(TMP / "data" / "prova.json")
     for var in variants:
         s = dict(DEFAULTS, days=list(range(7)))
@@ -170,62 +169,21 @@ def main():
                     n_plans += 1
                     plan_invariants(orders, s, r)
                     eng.test_message(text, s)
-            sig, rm, st, _eq = radar.analyze(msgs, dict(s), lambda raw: "XAUUSD" if "XAU" in raw or "GOLD" in raw else None,
-                                             lambda sym: b, spreads={"XAUUSD": 0.2}, points={"XAUUSD": 0.01})
-            n_sims += 1
-            for x in sig:
-                if not (x.status in ("vinto", "perso", "pareggio", "aperto", "scaduto", "senza prezzi",
-                                     "ordine mai eseguito") or x.status.startswith("ignorato")):
-                    PROBLEMS.append(("esito strano", x.status, var))
-                if not math.isfinite(x.points):
-                    PROBLEMS.append(("punti non validi", x.points, var))
-                if x.status in ("vinto", "perso", "pareggio", "aperto"):
-                    if s["direction_filter"] in ("buy", "sell") and x.side != s["direction_filter"]:
-                        PROBLEMS.append(("Radar: filtro direzione", var))
-                    if x.entry_t is None or (x.exit_t is not None and x.exit_t < x.entry_t):
-                        PROBLEMS.append(("Radar: tempi incoerenti", x.msg_id, var))
-            done = [x for x in sig if x.status in ("vinto", "perso", "pareggio", "aperto")]
-            free = dict(s, max_open_trades=99, max_trades_per_symbol=99, max_total_lots=1000)
-            sig2, *_x = radar.analyze(msgs, dict(free), lambda raw: "XAUUSD" if "XAU" in raw or "GOLD" in raw else None,
-                                      lambda sym: b, spreads={"XAUUSD": 0.2}, points={"XAUUSD": 0.01})
-            for x in [y for y in sig2 if y.status in ("vinto", "perso", "pareggio", "aperto")]:
-                # stesso numero di posizioni della copia vera (senza i limiti di posizioni aperte)
-                r = parse_message(x.text, s, None)
-                if r["kind"] == "signal" and r["symbol"] and not s["reverse"] and x.otype == "market":
-                    orders, why = eng.plan_signal(r, dict(s, max_open_trades=99, max_trades_per_symbol=99,
-                                                          max_total_lots=1000))
-                    # le posizioni con il TP già superato all'entrata MetaTrader le rifiuta: la copia vera non le
-                    # manda (Engine.open_signal) e il Radar non le apre
-                    bid_e = x.entry_p - 0.2 if x.side == "buy" else x.entry_p
-                    ask_e = x.entry_p if x.side == "buy" else x.entry_p + 0.2
-                    adj = s["tp_adjust_points"] * 0.01          # il TP come lo manda l'EA
-                    orders = [o for o in orders if not o.get("tp") or
-                              (o["tp"] - adj > bid_e if o["side"] == "BUY" else o["tp"] + adj < ask_e)]
-                    if not why and len(orders) != getattr(x, "n_pos", 1):
-                        PROBLEMS.append(("Radar e copia: posizioni diverse", len(orders), x.n_pos, var))
-            for x in done:     # posizioni aperte insieme entro il limite
-                live = sum(getattr(y, "n_pos", 1) for y in done
-                           if y.entry_t <= x.entry_t and (y.exit_t is None or y.exit_t > x.entry_t))
-                if live > s["max_open_trades"]:
-                    PROBLEMS.append(("Radar: oltre il massimo di posizioni", live, s["max_open_trades"], var))
-                    break
-            radar.settings_sig(s)
             store.update({k: v for k, v in var.items() if k in DEFAULTS})
         except Exception as e:      # noqa: BLE001
             import traceback
             errors.append((var, repr(e), traceback.format_exc().splitlines()[-3:]))
-    print(f"   ({len(variants)} varianti di impostazioni, {n_plans} piani di ordini, {n_sims} simulazioni del Radar)")
+    print(f"   ({len(variants)} varianti di impostazioni, {n_plans} piani di ordini)")
     check(not errors, "nessun errore con nessuna impostazione", errors[:3])
     uniq = []
     for p in PROBLEMS:
         if p[0] not in [u[0] for u in uniq]:
             uniq.append(p)
-    check(not PROBLEMS, "copia vera e Radar coerenti con le impostazioni", uniq[:6])
-    # impostazioni del canale: sovrascrivono le generali solo per quel canale
-    g = dict(DEFAULTS, channel_overrides={"-5": {"fixed_lot": 0.3, "multi_tp_mode": "last", "trailing_points": 800}})
-    eff, other = for_channel(g, -5), for_channel(g, -6)
-    check(eff["fixed_lot"] == 0.3 and eff["trailing_points"] == 800 and other["fixed_lot"] == DEFAULTS["fixed_lot"],
-          "impostazioni del canale solo per quel canale")
+    check(not PROBLEMS, "piani degli ordini coerenti con le impostazioni", uniq[:6])
+    # 3.68: niente più impostazioni per canale, valgono sempre le generali
+    g = dict(DEFAULTS, channel_overrides={"-5": {"fixed_lot": 0.3}}, paused_channels={"-5": {}})
+    check(for_channel(g, -5)["fixed_lot"] == DEFAULTS["fixed_lot"] and for_channel(g, -5)["channel_paused"] is True
+          and for_channel(g, -6)["channel_paused"] is False, "impostazioni generali per tutti, pausa per canale")
     reloaded = SettingsStore(TMP / "data" / "prova.json").get()
     check(set(DEFAULTS) <= set(reloaded), "impostazioni salvate e rilette senza perdere niente")
     # aggiornamento: chi ha le parole chiave di base vecchie riceve quelle nuove, chi le ha cambiate le tiene
@@ -239,21 +197,30 @@ def main():
           "aggiornamento: parole chiave nuove senza perdere le personalizzazioni", st["kw_move_sl"][:60])
     f.write_text(json.dumps({"kw_move_sl": "SPOSTA SOLO QUESTO"}))
     check(SettingsStore(f).get()["kw_move_sl"] == "SPOSTA SOLO QUESTO", "parole chiave cambiate da te: restano")
-    # 3.62: la nuova impostazione «Usa solo i primi TP» arriva su «tutti» e non cambia niente di quello che c'era
+    # 3.68: le impostazioni del canale copiato diventano le generali, una volta sola e senza perdere niente
     old = {"fixed_lot": 0.07, "multi_tp_mode": "last", "tp_index": 2, "lot_split": "50,30,20",
-           "channel_overrides": {"-5": {"fixed_lot": 0.2, "multi_tp_mode": "first"}},
-           "tg_channels": [{"id": -5, "name": "Canale"}]}
+           "channel_overrides": {"-5": {"fixed_lot": 0.2, "tp_pick": [1, 2], "be_channel_price": "fill"},
+                                 "-9": {"fixed_lot": 0.9}},
+           "tg_channels": [{"id": -5, "name": "GTMoFx"}], "radar_channels": [{"id": -9, "name": "Altro"}],
+           "ai_key": "chiave"}
     f.write_text(json.dumps(old))
-    st = SettingsStore(f).get()
-    saved = json.loads(f.read_text())
-    check(st["max_tps"] == 0 and st["tp_pick"] == [] and all(st[k] == v and saved[k] == v for k, v in old.items()),
-          "3.62: «Usa solo i primi TP» spento (tutti i TP) e le impostazioni di prima restano identiche",
-          {k: st[k] for k in list(old) + ["max_tps"]})
-    check(for_channel(dict(DEFAULTS, channel_overrides={"-5": {"max_tps": 3}}), -5)["max_tps"] == 3
-          and for_channel(dict(DEFAULTS, channel_overrides={"-5": {"max_tps": 3}}), -6)["max_tps"] == 0,
-          "«Usa solo i primi TP» si può scegliere anche per un solo canale")
-    check(for_channel(dict(DEFAULTS, channel_overrides={"-5": {"tp_pick": [2]}}), -5)["tp_pick"] == [2],
-          "«TP da copiare» si può scegliere anche per un solo canale")
+    store = SettingsStore(f)
+    st, saved = store.get(), json.loads(f.read_text())
+    check(store.merged_from == "GTMoFx" and st["fixed_lot"] == 0.2 and st["tp_pick"] == [1, 2]
+          and st["multi_tp_mode"] == "last" and st["lot_split"] == "50,30,20",
+          "3.68: le impostazioni di GTMoFx diventano le generali, le altre restano", (store.merged_from, st["fixed_lot"]))
+    check(all(saved[k] == old[k] for k in ("channel_overrides", "radar_channels", "ai_key", "tg_channels"))
+          and saved["general_before_merge"] == {"fixed_lot": 0.07, "tp_pick": []}, "nessun dato perso", saved["general_before_merge"])
+    store.update({"fixed_lot": 0.01})
+    again = SettingsStore(f)
+    check(again["fixed_lot"] == 0.01 and again.merged_from is None, "una volta sola: poi valgono le tue modifiche")
+    two = dict(old, tg_channels=[{"id": -5, "name": "goldtradermo"}, {"id": -9, "name": "Altro"}])
+    f.write_text(json.dumps(two))
+    check(SettingsStore(f)["fixed_lot"] == 0.2, "più canali personalizzati: vale quello di GTMoFx")
+    f.write_text(json.dumps(dict(two, tg_channels=[{"id": -5, "name": "Uno"}, {"id": -9, "name": "Altro"}])))
+    check(SettingsStore(f)["fixed_lot"] == 0.07, "più canali e nessuno è GTMoFx: le generali non cambiano")
+    check([DEFAULTS[k] for k in ("scale_in", "close_top_mode", "follow_close_worst")] == [False, "off", False],
+          "gestione del rischio: spenta finché non la accendi tu")
     # file delle impostazioni rovinato: si riprende l'ultima copia buona (canali e accesso non si perdono)
     import json
     d = Path(tempfile.mkdtemp())

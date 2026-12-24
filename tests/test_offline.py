@@ -278,21 +278,14 @@ async def main():
     await send(3012, "SL a pareggio", reply=3011)
     check(bes() == [2003.1] and not logged("entrata del canale"), "impostazione «al prezzo del programma»", bes())
 
+    # 3.68: le personalizzazioni per canale rimaste nel file non contano più, valgono le generali
     await reset()
     eng.settings.update({"channel_overrides": {str(CID): {"be_price": "program"}}})
     await at(2003.0)
     await send(3013, "BUY GOLD 2000 SL 1990 TP 2020")
     await at(2005.0)
     await send(3014, "SL a pareggio", reply=3013)
-    check(bes() == [2003.1], "impostazione personalizzata per il canale", bes())
-    eng.settings.update({"channel_overrides": {str(CID): {"be_channel_price": "fill"}}})   # voce della 3.56-3.58
-    await reset()
-    eng.settings.update({"channel_overrides": {str(CID): {"be_channel_price": "fill"}}})
-    await at(2003.0)
-    await send(3015, "BUY GOLD 2000 SL 1990 TP 2020")
-    await at(2005.0)
-    await send(3016, "SL a pareggio", reply=3015)
-    check(bes() == [2000.0], "vecchia personalizzazione (anche di «Migliora impostazioni»): non conta più", bes())
+    check(bes() == [2000.0], "vecchia personalizzazione del canale: non conta più", bes())
     eng.settings.update({"channel_overrides": {}})
 
     await reset()

@@ -15,7 +15,6 @@ TMP = Path(tempfile.mkdtemp())
 os.environ["TGMT5_DATA"] = str(TMP / "data")
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from app import radar  # noqa: E402
 from app.parser import LEVELS_WAIT, parse_message  # noqa: E402
 from app.settings import DEFAULTS  # noqa: E402
 
@@ -347,51 +346,9 @@ async def two_messages():
           (mods, ui.logs[-6:]))
 
 
-def radar_two_messages():
-    """Il Radar fa la stessa cosa della copia vera."""
-    t0 = 1_780_000_000 // 86400 * 86400 + 86400 * 3 + 8 * 3600
-    bars = []
-    price = 2345.0
-    for i in range(600):
-        t = t0 + i * 60
-        o = price
-        price += 0.05 if i < 300 else -0.02
-        bars.append((t, round(o, 2), round(max(o, price) + 0.1, 2), round(min(o, price) - 0.1, 2), round(price, 2), 20))
-    s = dict(DEFAULTS, days=list(range(7)), zone_wait=False, multi_tp_mode="split")
-    msgs = [{"id": 1, "t": t0 + 60, "utc": t0 + 60, "text": "XAUUSD BUY NOW", "reply_to": None, "edited": False},
-            {"id": 2, "t": t0 + 120, "utc": t0 + 120, "text": "SL 2335\nTP 2350\nTP 2355", "reply_to": None,
-             "edited": False},
-            {"id": 3, "t": t0 + 3000, "utc": t0 + 3000, "text": "GOLD SELL NOW", "reply_to": None, "edited": False},
-            {"id": 4, "t": t0 + 3000 + LEVELS_WAIT + 60, "utc": t0 + 3300, "text": "SL 2380\nTP 2340",
-             "reply_to": None, "edited": False}]
-    sig, rmsgs, st, _eq = radar.analyze(msgs, s, lambda raw: "XAUUSD", lambda sym: bars, spreads={"XAUUSD": 0.2},
-                                        points={"XAUUSD": 0.01})
-    a = next(x for x in sig if x.msg_id == 1)
-    check(a.sl == 2335.0 and a.tps == [2350.0, 2355.0] and a.t == t0 + 120 and a.status == "vinto",
-          "Radar: segnale in due messaggi aperto all'arrivo dei livelli, con quei livelli", (a.sl, a.tps, a.status))
-    b = next(x for x in sig if x.msg_id == 3)
-    check(b.status.startswith("ignorato") and b.sl is None, "Radar: livelli troppo tardi, non aperto", b.status)
-    check(rmsgs[3].note == "livelli arrivati troppo tardi", "Radar: lo dice", rmsgs[3].note)
-    # «Move SL to TP1» nel Radar: lo SL va a 2350 e l'operazione chiude lì quando il prezzo ritorna
-    msgs = [{"id": 1, "t": t0 + 60, "utc": t0 + 60, "text": "XAUUSD BUY NOW\nSL 2335\nTP1 2350\nTP2 2400",
-             "reply_to": None, "edited": False},
-            {"id": 2, "t": t0 + 9000, "utc": t0 + 9000, "text": "Move SL to TP1", "reply_to": None, "edited": False}]
-    up = [(t0 + i * 60, 2345 + i * 0.1, 2345 + i * 0.1 + 0.05, 2345 + i * 0.1 - 0.05, 2345 + i * 0.1, 20)
-          for i in range(160)]
-    top = up[-1][4]
-    down = [(t0 + (160 + i) * 60, top - i * 0.1, top - i * 0.1 + 0.05, top - i * 0.1 - 0.05, top - i * 0.1, 20)
-            for i in range(200)]
-    s2 = dict(s, multi_tp_mode="last")
-    sig, rmsgs, st, _eq = radar.analyze(msgs, s2, lambda raw: "XAUUSD", lambda sym: up + down,
-                                        spreads={"XAUUSD": 0.2}, points={"XAUUSD": 0.01})
-    check(sig[0].status == "vinto" and abs(sig[0].exit_p - 2350.0) < 0.3, "Radar: «SL al TP1» chiude al TP1",
-          (sig[0].status, sig[0].exit_p, sig[0].exit_reason))
-
-
 def main():
     corpus()
     asyncio.run(two_messages())
-    radar_two_messages()
     print(f"TUTTI I {len(PASSED)} TEST DEL LETTORE (CANALI NUOVI) SUPERATI")
     os._exit(0)
 

@@ -15,7 +15,6 @@ TMP = Path(tempfile.mkdtemp())
 os.environ["TGMT5_DATA"] = str(TMP / "data")
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from app import radar  # noqa: E402
 from app.parser import describe, parse_message  # noqa: E402
 from app.settings import DEFAULTS  # noqa: E402
 
@@ -481,30 +480,9 @@ async def engine():
     check(not [c for c in ea.received[n0:] if c["action"] in ("CLOSE", "CANCEL")], "«Don't close yet»: non chiude")
 
 
-def radar_sim():
-    """Il Radar fa lo stesso: SL in pips e «SL a +20 pips»."""
-    t0 = 1_780_000_000 // 86400 * 86400 + 86400 * 3 + 8 * 3600
-    up = [(t0 + i * 60, 2345 + i * 0.05, 2345 + i * 0.05 + 0.05, 2345 + i * 0.05 - 0.05, 2345 + i * 0.05, 20)
-          for i in range(200)]
-    top = up[-1][4]
-    down = [(t0 + (200 + i) * 60, top - i * 0.1, top - i * 0.1 + 0.05, top - i * 0.1 - 0.05, top - i * 0.1, 20)
-            for i in range(300)]
-    s = dict(DEFAULTS, days=list(range(7)), zone_wait=False, multi_tp_mode="first")
-    msgs = [{"id": 1, "t": t0 + 60, "utc": t0 + 60, "text": "XAUUSD BUY NOW\nSL 30 pips\nTP 300 pips",
-             "reply_to": None, "edited": False},
-            {"id": 2, "t": t0 + 150 * 60, "utc": t0 + 150 * 60, "text": "Move SL to +20 pips", "reply_to": None,
-             "edited": False}]
-    sig, rmsgs, st, _eq = radar.analyze(msgs, s, lambda raw: "XAUUSD", lambda sym: up + down,
-                                        spreads={"XAUUSD": 0.2}, points={"XAUUSD": 0.01})
-    a = sig[0]
-    check(a.entry_p is not None and a.status == "vinto" and abs(a.exit_p - (a.entry_p + 2.0)) < 0.3,
-          "Radar: SL in pips e poi «SL a +20 pips» chiude a +20 pips", (a.status, a.entry_p, a.exit_p, a.exit_reason))
-
-
 def main():
     corpus()
     asyncio.run(engine())
-    radar_sim()
     print(f"TUTTI I {len(PASSED)} TEST DEL LETTORE (BANCO DURO) SUPERATI")
 
 

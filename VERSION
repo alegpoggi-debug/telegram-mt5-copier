@@ -1,5 +1,21 @@
-3.67
-Tutto come nella 3.64, con il lettore che capisce molto meglio i canali dell'oro come GTMoFx.
+3.68
+Nuovo aspetto, gestione del rischio e programma più semplice, fatto per seguire GTMoFx.
+- Finestra nuova: colori chiari, nero e oro. Ogni segnale aperto ha la sua scheda con il risultato in corso e una barra
+  SL → Entrata → TP1, TP2… che si riempie mentre il prezzo si muove, con i pulsanti Grafico, Pareggio, Chiudi 50% e
+  Chiudi solo per quel segnale.
+- Gestione del rischio (Impostazioni → Trading), tutta SPENTA finché non la accendi tu:
+  • Entrate in più se il prezzo scende verso lo SL: scegli quante (1-5), a quanti punti dallo SL l'ultima e con che
+    lotto. Stesso SL e stessi TP. Quelle non prese si cancellano al TP1 o quando il segnale si chiude. Attenzione: con
+    più entrate, se il prezzo tocca lo SL la perdita è più grande.
+  • Chiudi le entrate più alte (nei SELL le più basse): mai, quando il prezzo torna lì, oppure al TP1.
+  • Segui «close worst/top entries» del canale: la stessa cosa quando lo scrive GTMoFx.
+  Le chiusure valgono solo se hai entrate a livelli davvero diversi: con un'entrata sola non succede niente.
+- Tolti: Radar, cacciatore di canali, Lettore AI, «Migliora impostazioni» e le impostazioni per canale. Quelle che avevi
+  messo per GTMoFx diventano le generali, così non cambia niente. Il resto è sotto «Altre impostazioni».
+- Tolte anche le funzioni della 3.65 e 3.66 che non volevi (entrata subito al «buy now», istruzioni «al TP…»).
+- Nessun dato cancellato: impostazioni di prima, canali del Radar e chiave AI restano salvati nel file.
+
+Nella 3.67 (lettore per GTMoFx):
 - Tolte le prove della 3.65 e 3.66: niente più entrata subito al «buy now» (aspetta il segnale completo, come
   prima), niente chiusura delle «entrate peggiori», niente istruzioni eseguite «al TP…» o «se tocca X», niente
   controlli che decidono da soli sul pareggio o sui parziali. Il programma fa quello che faceva nella 3.64.

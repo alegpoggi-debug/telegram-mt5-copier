@@ -1,6 +1,6 @@
 # Telegram → MT5 Copier: guida rapida (Mac)
 
-Copia in automatico su MetaTrader 5 i segnali dei canali Telegram che scegli. È **gratuito**: non usa nessuna AI a pagamento e tutto si imposta dalla finestra del programma.
+Copia in automatico su MetaTrader 5 i segnali del canale Telegram che scegli. È **gratuito**: non usa nessuna AI a pagamento e tutto si imposta dalla finestra del programma.
 
 ---
 
@@ -15,7 +15,7 @@ Copia in automatico su MetaTrader 5 i segnali dei canali Telegram che scegli. È
 ## 2) Collegare Telegram: pulsante "Configura Telegram"
 1. Premi **Apri my.telegram.org** e accedi con il tuo numero. Poi apri *API development tools*, crea un'app con nome a piacere e copia **api_id** e **api_hash** nei due campi.
 2. Premi **Accedi a Telegram**: scrivi il numero (+39…) e il codice che ricevi nell'app Telegram. Se hai la verifica in due passaggi, ti chiede anche la password.
-3. Si carica l'elenco dei tuoi canali: **spunta quelli da copiare** e premi **Salva**.
+3. Si carica l'elenco dei tuoi canali: accendi **Copia** su GTMoFx (il canale da seguire).
 
 ## 3) Collegare MetaTrader 5: pulsante "Configura MetaTrader"
 Prima installa MetaTrader 5 per Mac (dal sito del broker o da metatrader5.com), accedi al tuo **conto DEMO** e aprilo almeno una volta.
@@ -32,27 +32,29 @@ Quando il pallino **MetaTrader 5** nella finestra diventa verde, il collegamento
 ## 4) Prove (importante)
 - Il programma parte in **MODALITÀ PROVA**: legge i messaggi e mostra cosa farebbe, ma **non apre ordini**.
 - Con **🧪 Prova un messaggio** incolli un messaggio del canale e vedi subito come viene letto e quali ordini partirebbero.
-- Quando tutto è giusto, vai in *Impostazioni → Volume e rischio* e togli **Modalità PROVA**. Prova prima sul **conto demo**.
-- Sul conto **reale** il programma non apre nulla finché non attivi *Permetti operazioni sul conto REALE*.
+- Quando tutto è giusto, vai in *Impostazioni → Trading* e spegni **Modalità prova**. Prova prima sul **conto demo**.
+- Sul conto **reale** il programma non apre nulla finché non attivi *Consenti conto reale*.
 
 ---
 
-## Tutte le impostazioni (⚙ Impostazioni)
-| Scheda | Cosa puoi personalizzare |
+## Impostazioni (pulsante nero in alto a destra)
+| Pagina | Cosa trovi |
 |---|---|
-| **Volume e rischio** | lotto fisso, % del saldo o importo fisso di rischio; lotto massimo; lotti totali; numero massimo di posizioni (totali e per simbolo); perdita massima e obiettivo di profitto giornalieri; modalità prova; conto reale |
-| **Ingresso** | gestione dei TP multipli (una posizione per TP, solo il primo, solo l'ultimo, il TP numero X); ripartizione del lotto tra i TP (es. 50,30,20); ordini a mercato o pendenti; distanza massima dall'entrata; scadenza dei pendenti; SL/TP predefiniti se mancano; allargare lo SL o anticipare il TP; inversione dei segnali; solo BUY o solo SELL; simbolo predefinito |
-| **Orari e simboli** | orario di lavoro, giorni attivi, simboli ammessi e bloccati, nomi alternativi (es. GOLD=XAUUSD) |
-| **Gestione automatica** | pareggio sulle altre posizioni quando ne chiude una al TP; pareggio dopo X punti; trailing stop |
-| **Messaggi del canale** | cosa seguire tra: pareggio, nuovo SL, chiusure, parziali, cancellazioni, messaggi modificati; cosa fare al "TP raggiunto"; a quali posizioni si applicano gli aggiornamenti senza "rispondi" |
-| **Parole chiave** | tutte le parole e frasi che il programma riconosce, modificabili; parole per ignorare un messaggio |
+| **Telegram** | il tuo account e il canale da copiare |
+| **MetaTrader** | il ponte e l'apertura automatica |
+| **Trading** | modalità prova, lotto, TP da copiare, gestione del rischio, pareggio; il resto è sotto «Altre impostazioni» |
+| **Prova un messaggio** | incolli un messaggio e vedi come verrebbe letto |
+| **Notifiche** | il bot di Telegram |
 
-Ogni scheda ha il pulsante **Ripristina predefiniti**.
+### Gestione del rischio (spenta finché non la accendi)
+- **Entrate in più se il prezzo scende verso lo SL**: scegli quante, a quanti punti dallo SL l'ultima, e con che lotto. Quelle non prese si cancellano al TP1. *Più entrate vuol dire perdere di più se il prezzo tocca lo SL.*
+- **Chiudi le entrate più alte**: mai da solo, quando il prezzo torna lì, oppure al TP1. Solo se le entrate sono a livelli diversi.
+- **Segui «chiudete le entrate peggiori» del canale**: la stessa cosa, quando lo scrive il canale.
 
-## Pulsanti nella finestra principale
-- **⏸ Pausa / ▶ Riprendi**: ferma i nuovi segnali; la gestione delle posizioni aperte continua.
-- **Selezionate**: chiudi, chiudi 50%, SL a pareggio (seleziona prima le righe nella tabella).
-- **Tutte**: SL a pareggio su tutte, chiudi 50% di tutte, **CHIUDI TUTTO** (chiede conferma).
+## La finestra principale
+- Ogni segnale aperto ha la sua **scheda**: risultato in corso e la barra **SL → Entrata → TP** che si riempie con il prezzo. Sotto: *Grafico*, *Pareggio*, *Chiudi 50%*, *Chiudi* (solo quel segnale).
+- **Tutte**: pareggio, chiudi 50% o **Chiudi tutto** (chiede conferma).
+- **Pausa / Riprendi**: ferma i nuovi segnali; la gestione delle posizioni aperte continua.
 
 ## Da sapere
 - Tieni aperti **MetaTrader** e il **programma**. L'app Telegram invece non serve aperta. Finché il programma è aperto, il Mac non va in stop.

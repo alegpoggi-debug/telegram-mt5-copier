@@ -85,14 +85,7 @@ TERMS: list[tuple[list[str], str, str]] = [
      "È il messaggio del canale che dice cosa fare: BUY o SELL, su quale strumento, a che prezzo, con Stop Loss e "
      "Take Profit. Il programma lo legge e lo copia su MetaTrader."),
     (["canale", "canali"], "Canale",
-     "È il canale Telegram da cui arrivano i segnali. Scegli quali copiare in Impostazioni → Telegram; con ⚙ puoi "
-     "dare a ogni canale impostazioni diverse."),
-    (["radar"], "Radar",
-     "Il Radar simula come sarebbero andati i segnali di un canale, usando i prezzi veri, senza aprire niente. "
-     "Serve a capire se un canale è buono prima di copiarlo, o a confrontare le impostazioni."),
-    (["migliora impostazioni", "ottimizzatore", "ottimizza"], "Migliora impostazioni",
-     "È il pulsante del Radar che prova migliaia di combinazioni di impostazioni sui segnali passati e ti propone "
-     "la più costante, quella che guadagna di più e la più tranquilla. Le applichi con un clic."),
+     "È il canale Telegram da cui arrivano i segnali. Scegli quale copiare in Impostazioni → Telegram."),
     (["modalita prova", "prova", "dry run", "simulazione"], "Modalità prova",
      "Con la modalità prova il programma legge i segnali e scrive cosa farebbe, ma non apre ordini veri. Si cambia "
      "in Impostazioni → Trading."),
@@ -183,16 +176,6 @@ TERMS: list[tuple[list[str], str, str]] = [
 ]
 
 TERMS += [
-    (["ignorato", "ignorati", "ignorata"], "Segnale «ignorato» (Radar)",
-     "Nel Radar vuol dire che, con le tue impostazioni, quel segnale non sarebbe stato copiato: per esempio era un "
-     "doppione, arrivava in un giorno o orario escluso, lo spread era troppo alto, il prezzo era già troppo vicino "
-     "allo Stop Loss o era già scappato via. Accanto trovi il motivo preciso."),
-    (["senza prezzi"], "Segnale «senza prezzi» (Radar)",
-     "Il Radar non ha trovato i prezzi di quel momento su MetaTrader (storico non disponibile per quello strumento o "
-     "quel periodo), quindi non può simulare com'è andato. Non conta nei risultati."),
-    (["scaduto", "scaduta", "mai eseguito", "ordine mai eseguito"], "Ordine «scaduto» / «mai eseguito» (Radar)",
-     "Era un ordine in attesa (LIMIT o STOP) e il prezzo non è mai arrivato al livello di entrata nel tempo previsto: "
-     "nessuna operazione, nessun guadagno né perdita."),
     (["tp hit", "tp raggiunto", "tp1 hit", "tp preso"], "«TP raggiunto»",
      "È il messaggio con cui il canale avvisa che un obiettivo è stato preso. In Impostazioni → Trading scegli cosa fare "
      "quando arriva: niente, chiudere una parte, mettere a pareggio, o tutte e due."),
@@ -202,9 +185,6 @@ TERMS += [
     (["modificato dal canale", "messaggio modificato", "modificati"], "Messaggio modificato dal canale",
      "Il canale ha cambiato il testo del segnale dopo averlo pubblicato (per esempio ha corretto lo Stop Loss): il "
      "programma se ne accorge e aggiorna l'operazione, se lo hai permesso nelle impostazioni."),
-    (["lotto della stima", "lotto del radar"], "Lotto della stima del Radar",
-     "È il lotto che il Radar usa per trasformare i punti in soldi. Si cambia in Impostazioni → Radar, in basso "
-     "(«Stima in denaro»). Non cambia niente della copia vera."),
 ]
 
 APP_OVERVIEW = (
@@ -213,8 +193,7 @@ APP_OVERVIEW = (
     "2. Capisce i segnali (BUY/SELL, prezzo, SL, TP) e i messaggi di gestione (chiudete, pareggio, TP raggiunto…).\n"
     "3. Apre e gestisce le operazioni su MetaTrader 5 attraverso il ponte TelegramBridge, con le tue impostazioni "
     "di lotto e sicurezza.\n"
-    "4. Il Radar simula i canali senza aprire niente, e «Migliora impostazioni» cerca le impostazioni migliori.\n"
-    "5. Io ti aggiorno qui e rispondo alle tue domande.")
+    "4. Io ti aggiorno qui e rispondo alle tue domande.")
 
 
 def lookup(clean_text: str):

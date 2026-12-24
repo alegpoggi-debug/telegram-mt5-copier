@@ -478,14 +478,11 @@ def _parse(text: str, s: dict, broker_symbols: list[str] | None = None) -> dict:
         res["info"] = (f"istruzione per quando il prezzo arriva al TP{next(g for g in cond.groups() if g)}: "
                        "adesso non c'è niente da fare")
     elif worst:
-        # «Close worst entries»: il canale chiude le SUE entrate peggiori (le sue entrate sono a livelli diversi).
-        # Le tue posizioni non sono quelle: non si chiude niente. Se nello stesso messaggio c'è il pareggio, vale quello
+        # «Close worst entries»: il canale chiude le sue entrate peggiori. Il programma lo fa solo se è acceso
+        # «Esegui chiudete le entrate peggiori» e se le tue entrate sono a livelli davvero diversi (Engine)
+        res["kind"] = "close_worst"
         if be_set or _kw_cmd(t, _kw(s, "kw_breakeven")) or _BE_RE.search(t):
-            res["kind"] = "breakeven"
-            res["info"] = "il canale chiude le sue entrate peggiori (quelle non le chiudo): metto solo il pareggio"
-        else:
-            res["kind"] = "ignore"
-            res["info"] = "il canale chiude le sue entrate peggiori: non riguarda le tue posizioni, non chiudo niente"
+            res["also_breakeven"] = True
     elif _LAST_ENTRIES.search(t):
         res["kind"] = "close"                    # «Closing the last 2 entries now»: fuori anche dalle ultime
     elif _kw_cmd(t, _kw(s, "kw_close_partial")) or _PARTIAL_RE.search(t) or (be_set and re.search(
@@ -552,11 +549,11 @@ def _parse(text: str, s: dict, broker_symbols: list[str] | None = None) -> dict:
         res["kind"] = "signal"
         res["side"] = side
         res["info"] = "; ".join(x for x in (res.get("info"), "segnale senza SL e senza TP") if x)
-    if res["kind"] == "close" and _IF_COND.search(t):
+    if res["kind"] in ("close", "close_worst") and _IF_COND.search(t):
         res["guarded"] = res["kind"]             # «Will close it if it passes 99», «If I close all now…»: condizione
         res["kind"] = "ignore"
         res["info"] = "chiusura solo se succede qualcosa (condizione non chiara): non chiudo adesso"
-    if res["kind"] in ("partial", "close", "breakeven") and (_READY.search(t) or (
+    if res["kind"] in ("partial", "close", "breakeven", "close_worst") and (_READY.search(t) or (
             _NOT_YET.search(t) and not re.search(r"\bNOW+\b|\bADESSO\b|\bSUBITO\b", t))):
         res["guarded"] = res["kind"]             # «Be ready to reduce risk», «I'll get ready to milk profits shortly»
         res["kind"] = "ignore"
@@ -1104,6 +1101,8 @@ def describe(r: dict) -> str:
         "add_entry": (f"Gestione: entrata in più a {r.get('entry'):g}" if r.get("entry") is not None
                       else "Gestione: entrata in più"),
         "close": "Gestione: chiudere le posizioni",
+        "close_worst": "Gestione: chiudere le entrate peggiori (le più alte nei BUY, le più basse nei SELL)"
+                       + (" + SL a pareggio" if r.get("also_breakeven") else ""),
         "partial": f"Gestione: chiusura parziale {format(r['percent'], 'g') + '%' if r.get('percent') else ''}"
                    + (" + SL a pareggio" if r.get("also_breakeven") else ""),
         "cancel": "Gestione: cancellare gli ordini pendenti",
