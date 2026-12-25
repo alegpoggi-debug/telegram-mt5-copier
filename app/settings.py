@@ -140,6 +140,8 @@ DEFAULTS = {
     "follow_cancel": True,
     "follow_move_sl": True,
     "follow_move_tp": True,          # «sposta il TP a …» del canale
+    "claude_mode": "on",             # Claude legge tutti i messaggi: on (decide lui) / watch (solo a guardare) / off
+    "claude_timeout": 15,            # secondi: se Claude non risponde in tempo vale la lettura del programma
     "follow_add_entry": False,       # «aggiungi un'entrata a …»: apre posizioni in più, quindi di base è spento
     "add_entry_max": 1,              # entrate aggiunte al massimo per ogni segnale
     "protect_chatter": True,         # commenti, racconti, domande, risultati e pubblicità non sono mai istruzioni
@@ -234,6 +236,11 @@ SCHEMA = {
          "diversi. Con un'entrata sola non fa niente."),
     ],
     "Messaggi del canale": [
+        ("claude_mode", "Claude legge i messaggi", "choice",
+         [("on", "Sempre: decide lui"), ("watch", "Solo a guardare (scrive nel registro)"), ("off", "Spento")],
+         "Usa Claude Code installato sul Mac, con il tuo abbonamento (niente crediti API). Se non risponde legge il "
+         "programma."),
+        ("claude_timeout", "Quanto aspettare Claude al massimo (secondi)", "int", (3, 60), None),
         ("updates_target", "Gli aggiornamenti senza 'rispondi' valgono per", "choice", [("last_signal", "L'ultimo segnale del canale"), ("all_channel", "Tutte le posizioni del canale")], "Se il messaggio è una risposta a un segnale vale sempre per quel segnale."),
         ("follow_edits", "Segui i messaggi modificati (aggiorna SL/TP o apre se diventa un segnale)", "bool", None, None),
         ("follow_breakeven", "Esegui 'SL a pareggio' del canale", "bool", None, None),

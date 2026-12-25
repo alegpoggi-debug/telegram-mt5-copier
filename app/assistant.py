@@ -631,7 +631,6 @@ class Assistant:
     async def do_test_message(self, body: str, cid=None, title: str | None = None, forwarded: bool = False):
         """Come il programma leggerebbe questo messaggio di un canale e cosa farebbe, con le impostazioni di adesso
         (quelle del canale, se si sa qual è). Solo una prova: non manda niente a MetaTrader."""
-        from .parser import parse_message
         from .qa import kind_answer
         eng = self.engine
         body = (body or "").strip()
@@ -644,8 +643,10 @@ class Assistant:
         s = eng.settings_for(icid) if icid is not None else eng.settings.get()
         await self.typing()
         try:
-            r = parse_message(body, s, eng.broker_symbols())
-            out = await asyncio.get_running_loop().run_in_executor(None, eng.test_message, body, s)
+            loop = asyncio.get_running_loop()          # in un altro thread: Claude ci mette qualche secondo
+            read = await loop.run_in_executor(None, eng.test_reading, body, s)
+            r = read[0]
+            out = await loop.run_in_executor(None, eng.test_message, body, s, read)
         except Exception:       # noqa: BLE001
             log.exception("prova un messaggio")
             await self.say("😕 Non sono riuscito a provare il messaggio, riprova tra un attimo.")
@@ -668,8 +669,8 @@ class Assistant:
                 opens.append(html.escape(row[len("Verrebbe inviato: "):]))
             elif row.startswith("Non verrebbe eseguito: "):
                 lines.append("⛔️ <b>Non lo copierei</b>: " + self._explain(row[len("Non verrebbe eseguito: "):]))
-            elif row.startswith("Lettura finale: "):
-                lines.append(f"📖 <b>Lettura finale</b> (con l'AI): {html.escape(row[len('Lettura finale: '):])}")
+            elif row.startswith("Claude: "):
+                lines.append("🧠 " + html.escape(row))
             elif row.strip():
                 lines.append(html.escape(row))
         if opens:

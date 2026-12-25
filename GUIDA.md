@@ -1,6 +1,6 @@
 # Telegram → MT5 Copier: guida rapida (Mac)
 
-Copia in automatico su MetaTrader 5 i segnali del canale Telegram che scegli. È **gratuito**: non usa nessuna AI a pagamento e tutto si imposta dalla finestra del programma.
+Copia in automatico su MetaTrader 5 i segnali del canale Telegram che scegli. È **gratuito**: non usa crediti a pagamento (Claude, se lo vuoi, lavora con il tuo abbonamento) e tutto si imposta dalla finestra del programma.
 
 ---
 
@@ -42,6 +42,7 @@ Quando il pallino **MetaTrader 5** nella finestra diventa verde, il collegamento
 |---|---|
 | **Telegram** | il tuo account e il canale da copiare |
 | **MetaTrader** | il ponte e l'apertura automatica |
+| **Claude** | legge lui i messaggi con il tuo abbonamento: stato, «Prova adesso», sempre / solo a guardare / spento |
 | **Trading** | modalità prova, lotto, TP da copiare, gestione del rischio, pareggio; il resto è sotto «Altre impostazioni» |
 | **Prova un messaggio** | incolli un messaggio e vedi come verrebbe letto |
 | **Notifiche** | il bot di Telegram |

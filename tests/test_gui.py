@@ -279,8 +279,28 @@ def main():
     d.save()
 
     # 3.68: niente Radar, niente Lettore AI, niente ⚙ per canale
-    check(gui.SettingsDialog.PAGES == ["Telegram", "MetaTrader", "Trading", "Prova un messaggio", "Notifiche"]
+    check(gui.SettingsDialog.PAGES == ["Telegram", "MetaTrader", "Claude", "Trading", "Prova un messaggio", "Notifiche"]
           and not hasattr(gui, "ChannelSettingsDialog"), "solo le pagine che servono")
+    # pagina Claude: di base sempre, si può spegnere; senza Claude Code lo dice
+    d = gui.SettingsDialog(win, eng, "Claude")
+    d.show()
+    QTest.qWait(50)
+    check(d.cb_claude.currentData() == "on" and "non trovato" in d.lbl_claude_state.text(), "Claude: stato chiaro",
+          d.lbl_claude_state.text())
+    d.claude_probe()
+    for _ in range(100):
+        QTest.qWait(50)
+        if d.btn_claude_probe.isEnabled():
+            break
+    check("non trovato" in d.lbl_claude_probe.text(), "«Prova adesso» senza Claude: spiega", d.lbl_claude_probe.text())
+    d.cb_claude.setCurrentIndex(d.cb_claude.findData("off"))
+    d.sp_claude.setValue(9)
+    ANSWER["q"] = QMessageBox.Yes
+    d.save()
+    check((eng.settings["claude_mode"], eng.settings["claude_timeout"]) == ("off", 9), "Claude: scelte salvate")
+    win.update_status(eng.status_snapshot())
+    check("Claude" in win.lbl_claude.text() and "Spento" in win.lbl_claude.toolTip(), "Claude in alto nella finestra")
+    eng.settings.update({"claude_mode": "on", "claude_timeout": 15})
     # gestione del rischio: spenta di base, si salva quello che scegli
     d = gui.SettingsDialog(win, eng, "Trading")
     check(not d.sw_scale.isChecked() and d.scale_wrap.isHidden() and d.cb_top.currentData() == "off"

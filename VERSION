@@ -1,5 +1,16 @@
-3.68
-Nuovo aspetto, gestione del rischio e programma più semplice, fatto per seguire GTMoFx.
+3.69
+Claude legge tutti i messaggi del canale, con il tuo abbonamento (niente crediti API).
+- Il programma avvia da solo Claude Code all'apertura e lo tiene acceso in sottofondo. Ogni messaggio, segnali compresi,
+  aspetta la sua risposta (circa 3 secondi nelle prove, dipende dal tuo Mac) e il programma fa quello che dice.
+- Claude vede il messaggio e le operazioni aperte di quel canale. Mai numero di conto, nome, saldo o password. Può solo
+  scegliere tra le azioni del programma, e i prezzi devono essere scritti nel messaggio.
+- Se non risponde entro 15 secondi (lo cambi tu), se hai finito i limiti del piano o se non è collegato, legge il
+  programma come prima: il segnale non si perde. Se il problema resta ti avvisa nell'Attività e sul bot.
+- Impostazioni → Claude: stato, «Prova adesso» con il tempo di risposta, e la scelta tra «Sempre», «Solo a guardare»
+  (scrive cosa farebbe, decide il programma) e «Spento». Nell'Attività vedi cosa ha letto e, se non è d'accordo, cosa
+  avrebbe letto il programma.
+
+Nella 3.68 (nuovo aspetto e gestione del rischio):
 - Finestra nuova: colori chiari, nero e oro. Ogni segnale aperto ha la sua scheda con il risultato in corso e una barra
   SL → Entrata → TP1, TP2… che si riempie mentre il prezzo si muove, con i pulsanti Grafico, Pareggio, Chiudi 50% e
   Chiudi solo per quel segnale.

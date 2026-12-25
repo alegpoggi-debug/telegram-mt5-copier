@@ -70,6 +70,7 @@ def main():
     engine.start()
     refresh_icon_later()
     rc = app.exec()
+    engine.claude.close()
     try:
         if engine.tg is not None:
             engine.call(engine.tg.disconnect(), timeout=3)

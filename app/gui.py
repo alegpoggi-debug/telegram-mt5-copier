@@ -582,7 +582,7 @@ class MainWindow(QMainWindow):
         brand.setSpacing(0)
         brand.addWidget(_label("TELEGRAM → MT5", "brandSub"))
         brand.addWidget(_label("Copier", "brand"))
-        self.lbl_tg, self.lbl_mt5 = (_label("", "pill") for _ in range(2))
+        self.lbl_tg, self.lbl_mt5, self.lbl_claude = (_label("", "pill") for _ in range(3))
         self.lbl_mode = _label("", "pill")
         self.btn_pause = _btn("Pausa", self.toggle_pause)
         header = QHBoxLayout()
@@ -591,7 +591,7 @@ class MainWindow(QMainWindow):
         header.addSpacing(2)
         header.addLayout(brand)
         header.addSpacing(10)
-        for w in (self.lbl_tg, self.lbl_mt5):
+        for w in (self.lbl_tg, self.lbl_mt5, self.lbl_claude):
             header.addWidget(w)
         header.addStretch(1)
         header.addWidget(self.lbl_mode)
@@ -766,6 +766,9 @@ class MainWindow(QMainWindow):
         else:
             self.lbl_tg.setText(_pill(RED, "Telegram"))
         self.lbl_mt5.setText(_pill(GREEN if mt_ok else RED, "MetaTrader"))
+        col, txt = st.get("claude") or ("off", "")
+        self.lbl_claude.setText(_pill({"ok": GREEN, "warn": AMBER}.get(col, FAINT), "Claude"))
+        self.lbl_claude.setToolTip(txt)
         acc = st.get("account")
         if acc and mt_ok:
             kind = {0: "Demo", 1: "Contest", 2: "Reale"}.get(acc["trade_mode"], "?")
@@ -988,7 +991,8 @@ def _clean_spin(sp, width=130):
 
 
 class SettingsDialog(QDialog):
-    PAGES = ["Telegram", "MetaTrader", "Trading", "Prova un messaggio", "Notifiche"]
+    claude_done = Signal(bool, str)
+    PAGES = ["Telegram", "MetaTrader", "Claude", "Trading", "Prova un messaggio", "Notifiche"]
 
     def __init__(self, parent, engine, start_page=None, embedded=False):
         super().__init__(parent)
@@ -1011,6 +1015,7 @@ class SettingsDialog(QDialog):
         self.nav.setFixedWidth(180)
         self.stack = QStackedWidget()
         for name, page in (("Telegram", self._page_telegram()), ("MetaTrader", self._page_mt5()),
+                           ("Claude", self._page_claude()),
                            ("Trading", self._page_trading()), ("Prova un messaggio", self._page_test()),
                            ("Notifiche", self._page_notify())):
             QListWidgetItem(name, self.nav)
@@ -1844,6 +1849,8 @@ class SettingsDialog(QDialog):
             "tp_adjust_points": self.sp_tp_adj.value(),
             "direction_filter": self.cb_dir.currentData(),
             "trailing_points": self.sp_trail.value(),
+            "claude_mode": self.cb_claude.currentData(),
+            "claude_timeout": self.sp_claude.value(),
             "scale_in": self.sw_scale.isChecked(),
             "scale_in_count": self.sp_scale_n.value(),
             "scale_in_sl_points": self.sp_scale_pts.value(),
@@ -1980,6 +1987,85 @@ class SettingsDialog(QDialog):
         self.engine.settings.update(vals)
         self.s.update(vals)
         self._notify_refresh()
+
+    # ------------------------------------------------------------ Claude
+    def _page_claude(self):
+        s = self.s
+        w, lay = self._page("Claude", "Legge lui i messaggi del canale, con il tuo abbonamento: niente crediti API.")
+        c1, l1 = _card(spacing=14)
+        l1.addWidget(_label("STATO", "section"))
+        self.lbl_claude_state = _label("", "h2", wrap=True)
+        l1.addWidget(self.lbl_claude_state)
+        row = QHBoxLayout()
+        self.lbl_claude_probe = _label("Tre messaggi di esempio: vedi se funziona e in quanto risponde. Non apre niente.",
+                                       "muted", wrap=True)
+        row.addWidget(self.lbl_claude_probe, 1)
+        self.btn_claude_probe = _btn("Prova adesso", self.claude_probe, "primary")
+        row.addWidget(self.btn_claude_probe)
+        l1.addLayout(row)
+        lay.addWidget(c1)
+        c2, l2 = _card(spacing=14)
+        l2.addWidget(_label("COME LAVORA", "section"))
+        self.cb_claude = QComboBox()
+        for v, t in (("on", "Sempre: decide lui"), ("watch", "Solo a guardare"), ("off", "Spento")):
+            self.cb_claude.addItem(t, v)
+        self.cb_claude.setCurrentIndex(max(0, self.cb_claude.findData(s.get("claude_mode", "on"))))
+        self._row(l2, "Claude legge i messaggi", "«Sempre»: ogni messaggio aspetta la sua risposta, anche i segnali. «Solo a "
+                  "guardare»: scrive nell'Attività cosa farebbe, ma decide il programma.", self.cb_claude)
+        self.sp_claude = QSpinBox()
+        self.sp_claude.setRange(3, 60)
+        self.sp_claude.setSuffix(" secondi")
+        self.sp_claude.setValue(int(s.get("claude_timeout", 15)))
+        _clean_spin(self.sp_claude)
+        self._row(l2, "Quanto aspettarlo al massimo", "Se non risponde in tempo legge il programma, così il segnale non si "
+                  "perde.", self.sp_claude)
+        lay.addWidget(c2)
+        c3, l3 = _card(spacing=10)
+        l3.addWidget(_label("SE NON È COLLEGATO", "section"))
+        help_ = _label("1. Apri il Terminale e installa Claude Code: <b>curl -fsSL https://claude.ai/install.sh | bash</b><br>"
+                       "2. Scrivi <b>claude</b> e accedi con il tuo abbonamento.<br>3. Torna qui e premi «Prova adesso».<br><br>"
+                       "Claude vede solo i messaggi del canale e le operazioni aperte di quel canale: mai numero di conto, "
+                       "nome, saldo o password. Usa i limiti del tuo piano, gli stessi delle altre app di Claude.",
+                       "muted", wrap=True)
+        help_.setTextFormat(Qt.RichText)
+        help_.setTextInteractionFlags(Qt.TextSelectableByMouse)
+        l3.addWidget(help_)
+        lay.addWidget(c3)
+        lay.addStretch(1)
+        self._claude_timer = QTimer(self)
+        self._claude_timer.setInterval(2000)
+        self._claude_timer.timeout.connect(self._claude_refresh)
+        self._claude_timer.start()
+        self.claude_done.connect(self._claude_probed)
+        self._claude_refresh()
+        return w
+
+    def _claude_refresh(self):
+        col, text = self.engine.claude.status(self.engine.settings.get())
+        self.lbl_claude_state.setText(_pill({"ok": GREEN, "warn": AMBER}.get(col, FAINT), html.escape(text)))
+
+    def claude_probe(self):
+        self.btn_claude_probe.setEnabled(False)
+        self.lbl_claude_probe.setText("Sto provando… (la prima volta può volerci mezzo minuto)")
+
+        def work():
+            try:
+                ok, text = self.engine.lab().probe()
+                if ok:
+                    self.engine.claude.pause_until = 0.0       # ora funziona: riparte subito anche quello vero
+            except Exception as e:      # noqa: BLE001
+                ok, text = False, f"Non ha funzionato: {e}"
+            finally:
+                self.engine._close_lab()
+            try:
+                self.claude_done.emit(ok, text)
+            except RuntimeError:        # la pagina è già stata chiusa
+                pass
+        threading.Thread(target=work, daemon=True).start()
+
+    def _claude_probed(self, ok, text):
+        self.btn_claude_probe.setEnabled(True)
+        self.lbl_claude_probe.setText(_pill(GREEN if ok else RED, html.escape(text)))
 
     def _page_test(self):
         w, lay = self._page("Prova un messaggio", "Incolla un messaggio del canale: vedi come viene letto e cosa verrebbe "
