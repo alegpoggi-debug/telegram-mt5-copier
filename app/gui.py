@@ -990,8 +990,80 @@ def _clean_spin(sp, width=130):
     return sp
 
 
+class DiaryRow(QFrame):
+    """Un messaggio del diario di Claude: cosa ha capito, cosa ha fatto, «Giusto» / «Sbagliato» con la correzione."""
+
+    def __init__(self, e, result, on_judge):
+        super().__init__()
+        self.e, self.on_judge = e, on_judge
+        self.setObjectName("diaryRow")
+        self.setStyleSheet(f"QFrame#diaryRow {{ background: {BG}; border: 1px solid {BORDER}; border-radius: 14px; }}")
+        lay = QVBoxLayout(self)
+        lay.setContentsMargins(14, 10, 14, 10)
+        lay.setSpacing(4)
+        quiet = e.get("kind") in ("none", "ignore", "tp_hit")
+        top = QHBoxLayout()
+        when = dt.datetime.fromtimestamp(e["t"]).strftime("%H:%M") + (" · modificato" if e.get("edited") else "")
+        top.addWidget(_label(when, "muted"))
+        top.addStretch(1)
+        self.b_ok = _btn("Giusto", lambda: self._vote(True), "small")
+        self.b_no = _btn("Sbagliato", self._open_note, "small")
+        top.addWidget(self.b_ok)
+        top.addWidget(self.b_no)
+        lay.addLayout(top)
+
+        def line(title, text, color=None):
+            t = _label("", wrap=True)
+            t.setTextFormat(Qt.RichText)
+            t.setTextInteractionFlags(Qt.TextSelectableByMouse)
+            t.setText(f'<span style="color:{MUTED}">{title}</span>&nbsp; '
+                      + f'<span style="color:{color or TEXT}">{html.escape(text)}</span>'.replace("\n", "<br>"))
+            lay.addWidget(t)
+        line("Canale", e["text"])
+        line("Ha capito", e.get("read") or "—", FAINT if quiet else GOLD_DK)
+        if e.get("why"):
+            line("Perché", e["why"], MUTED)
+        if e.get("trades") and not quiet:
+            line("Operazioni in quel momento", " · ".join(e["trades"]), MUTED)
+        if e.get("did"):
+            line("Ha fatto", "\n".join(e["did"]))
+        if result and not quiet:
+            line("Il segnale", result, RED if result.startswith("-") else GREEN)
+        self.note_box = QWidget()
+        nb = QHBoxLayout(self.note_box)
+        nb.setContentsMargins(0, 4, 0, 0)
+        self.note = QLineEdit(e.get("note") or "")
+        self.note.setPlaceholderText("Cosa doveva fare, e perché? Es. non chiudere se il guadagno è meno di 2 $")
+        self.note.returnPressed.connect(lambda: self._vote(False))
+        nb.addWidget(self.note, 1)
+        nb.addWidget(_btn("Insegna", lambda: self._vote(False), "primary"))
+        lay.addWidget(self.note_box)
+        self.note_box.setVisible(e.get("ok") is False)
+        self._paint()
+
+    def editing(self) -> bool:
+        return not self.note_box.isHidden() and self.note.text().strip() != (self.e.get("note") or "")
+
+    def _open_note(self):
+        self.note_box.show()
+        self.note.setFocus()
+        self.e["ok"] = False
+        self._paint()
+
+    def _vote(self, ok):
+        self.e["ok"], self.e["note"] = ok, "" if ok else self.note.text().strip()
+        self.note_box.setVisible(not ok)
+        self._paint()
+        self.on_judge(self.e["id"], ok, self.e["note"])
+
+    def _paint(self):
+        for b, on, col in ((self.b_ok, self.e.get("ok") is True, GREEN), (self.b_no, self.e.get("ok") is False, RED)):
+            b.setStyleSheet(f"color: {col}; border-color: {col};" if on else "")
+
+
 class SettingsDialog(QDialog):
     claude_done = Signal(bool, str)
+    diary_done = Signal(dict)
     PAGES = ["Telegram", "MetaTrader", "Claude", "Trading", "Prova un messaggio", "Notifiche"]
 
     def __init__(self, parent, engine, start_page=None, embedded=False):
@@ -2030,13 +2102,14 @@ class SettingsDialog(QDialog):
         l3.addWidget(_label("SE NON È COLLEGATO", "section"))
         help_ = _label("1. Apri il Terminale e installa Claude Code: <b>curl -fsSL https://claude.ai/install.sh | bash</b><br>"
                        "2. Scrivi <b>claude</b> e accedi con il tuo abbonamento.<br>3. Torna qui e premi «Prova adesso».<br><br>"
-                       "Claude vede solo i messaggi del canale e le operazioni aperte di quel canale: mai numero di conto, "
-                       "nome, saldo o password. Usa i limiti del tuo piano, gli stessi delle altre app di Claude.",
+                       "Claude vede solo i messaggi del canale e le operazioni aperte di quel canale (lotti, prezzi, guadagno): "
+                       "mai numero di conto, nome, saldo o password. Usa i limiti del tuo piano, gli stessi delle altre app di Claude.",
                        "muted", wrap=True)
         help_.setTextFormat(Qt.RichText)
         help_.setTextInteractionFlags(Qt.TextSelectableByMouse)
         l3.addWidget(help_)
         lay.addWidget(c3)
+        self._diary_cards(lay)
         lay.addStretch(1)
         self._claude_timer = QTimer(self)
         self._claude_timer.setInterval(2000)
@@ -2046,7 +2119,141 @@ class SettingsDialog(QDialog):
         self._claude_refresh()
         return w
 
+    # ---- diario (temporaneo, vedi diary.py)
+    def _diary_cards(self, lay):
+        c, cl = _card(spacing=10)
+        head = QHBoxLayout()
+        head.addWidget(_label("LE TUE REGOLE", "section"))
+        head.addStretch(1)
+        cl.addLayout(head)
+        self.lbl_rules = _label("", "muted", wrap=True)
+        cl.addWidget(self.lbl_rules)
+        self.rules_box = QVBoxLayout()
+        self.rules_box.setSpacing(6)
+        cl.addLayout(self.rules_box)
+        lay.addWidget(c)
+        c, cl = _card(spacing=10)
+        head = QHBoxLayout()
+        head.addWidget(_label("DIARIO", "section"))
+        head.addStretch(1)
+        self.cb_day = QComboBox()
+        self.cb_day.currentIndexChanged.connect(lambda _i: self._diary_show(reset=True))
+        head.addWidget(self.cb_day)
+        head.addWidget(_btn("Copia per Claude", self.diary_copy))
+        cl.addLayout(head)
+        self.lbl_diary = _label("Ogni messaggio del canale: cosa ha capito e cosa ha fatto. Con «Sbagliato» scrivi cosa doveva "
+                                "fare: vale dal messaggio dopo.", "muted", wrap=True)
+        cl.addWidget(self.lbl_diary)
+        self.sw_diary = Switch(False)
+        self.sw_diary.toggled.connect(lambda _on: self._diary_show(reset=True))
+        self._row(cl, "Nascondi commenti e pubblicità", None, self.sw_diary)
+        self.diary_box = QVBoxLayout()
+        self.diary_box.setSpacing(8)
+        cl.addLayout(self.diary_box)
+        self.btn_diary_more = _btn("Mostra altri", self._diary_more, "ghost")
+        cl.addWidget(self.btn_diary_more, 0, Qt.AlignCenter)
+        lay.addWidget(c)
+        self.diary_rows: list = []
+        self._diary_n, self._diary_seen, self._diary_res, self._diary_t = 40, None, {}, 0.0
+        self.diary_done.connect(self._diary_got)
+        self._rules_show()
+        self._diary_tick()
+
+    def _rules_show(self):
+        while self.rules_box.count():
+            w = self.rules_box.takeAt(0).widget()
+            if w:
+                w.deleteLater()
+        rules = self.engine.diary.rules
+        self.lbl_rules.setText("Claude le segue a ogni messaggio. Puoi cambiarle qui; se svuoti la riga la regola si toglie."
+                               if rules else "Ancora nessuna. Nascono dal diario qui sotto, quando segni «Sbagliato».")
+        for i, r in enumerate(rules):
+            w = QWidget()
+            h = QHBoxLayout(w)
+            h.setContentsMargins(0, 0, 0, 0)
+            ed = QLineEdit(r["text"])
+            ed.setCursorPosition(0)
+            ed.setToolTip("Nata dal messaggio: " + r.get("about", ""))
+            ed.editingFinished.connect(lambda i=i, ed=ed: self._rule_changed(i, ed.text()))
+            h.addWidget(_label(f"{i + 1}.", "muted"))
+            h.addWidget(ed, 1)
+            h.addWidget(_btn("Togli", lambda _c=False, i=i: self._rule_changed(i, ""), "small"))
+            self.rules_box.addWidget(w)
+
+    def _rule_changed(self, i, text):
+        rules = self.engine.diary.rules
+        if i < len(rules) and rules[i]["text"] != " ".join(text.split()):
+            self.engine.diary.set_rule(i, text)
+            QTimer.singleShot(0, self._rules_show)
+
+    def _diary_judge(self, eid, ok, note):
+        self.engine.diary.judge(eid, ok, note)
+        self._rules_show()
+        if not ok and note:
+            self.lbl_diary.setText(_pill(GREEN, "Imparato: vale dal prossimo messaggio."))
+
+    def _diary_tick(self):
+        """Ogni 2 secondi: giorni nuovi e messaggi nuovi (mai mentre stai scrivendo una correzione)."""
+        seen = (len(self.engine.diary.entries), self.engine.diary.entries[-1]["id"] if self.engine.diary.entries else 0)
+        if seen == self._diary_seen or any(r.editing() for r in self.diary_rows):
+            return
+        self._diary_seen = seen
+        cur, days = self.cb_day.currentData(), self.engine.diary.days()
+        self.cb_day.blockSignals(True)
+        self.cb_day.clear()
+        today = dt.date.today()
+        for d in days or [today.isoformat()]:
+            ago = (today - dt.date.fromisoformat(d)).days
+            self.cb_day.addItem({0: "Oggi", 1: "Ieri"}.get(ago, dt.date.fromisoformat(d).strftime("%d/%m")), d)
+        self.cb_day.setCurrentIndex(max(0, self.cb_day.findData(cur)))
+        self.cb_day.blockSignals(False)
+        self._diary_show()
+
+    def _diary_more(self):
+        self._diary_n += 40
+        self._diary_show()
+
+    def _diary_show(self, reset=False):
+        if reset:
+            self._diary_n = 40
+        for r in self.diary_rows:
+            r.deleteLater()
+        self.diary_rows = []
+        while self.diary_box.count():
+            w = self.diary_box.takeAt(0).widget()
+            if w:
+                w.deleteLater()
+        items = self.engine.diary.of_day(self.cb_day.currentData() or "", self.sw_diary.isChecked())
+        for e in items[:self._diary_n]:
+            row = DiaryRow(e, self._diary_res.get(str(e.get("key"))), self._diary_judge)
+            self.diary_box.addWidget(row)
+            self.diary_rows.append(row)
+        if not items:
+            self.diary_box.addWidget(_label("Ancora nessun messaggio.", "muted"))
+        self.btn_diary_more.setVisible(len(items) > self._diary_n)
+        if items and time.time() - self._diary_t > 20 and self.engine.mt5_connected():     # com'è finito ogni segnale
+            self._diary_t = time.time()
+
+            def work():
+                try:
+                    res = self.engine.call(self.engine.diary_results(12), timeout=20)
+                    self.diary_done.emit(res)
+                except Exception:       # noqa: BLE001 - senza risultati il diario si legge lo stesso
+                    pass
+            threading.Thread(target=work, daemon=True).start()
+
+    def _diary_got(self, res):
+        if res != self._diary_res:
+            self._diary_res = res
+            if not any(r.editing() for r in self.diary_rows):
+                self._diary_show()
+
+    def diary_copy(self):
+        QApplication.clipboard().setText(self.engine.diary.export(self.cb_day.currentData() or "", self._diary_res))
+        self.lbl_diary.setText(_pill(GREEN, "Copiato: incollalo nella chat con Claude."))
+
     def _claude_refresh(self):
+        self._diary_tick()
         col, text = self.engine.claude.status(self.engine.settings.get())
         self.lbl_claude_state.setText(_pill({"ok": GREEN, "warn": AMBER}.get(col, FAINT), html.escape(text)))
 

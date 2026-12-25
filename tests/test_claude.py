@@ -168,6 +168,23 @@ async def engine():
     q = [x["q"] for x in log() if "q" in x][-1]
     check("BUY XAUUSD, entry 2000" in q and "open positions 2" in q, "a Claude arrivano le operazioni aperte", q)
     check(not any(w in q for w in ("123456", "10000", "Demo-Server")), "mai conto, saldo o server", q)
+    e = eng.diary.entries[-1]
+    check(e["text"] == txt and "pareggio" in e["read"] and e["did"] and "BUY 0.01 da 2000" in e["trades"][0] and e["key"],
+          "il diario ha messaggio, lettura, operazioni e cosa ha fatto", e)
+
+    async def deals(_days):
+        t = pos()[0]
+        return [{"pos": t["ticket"], "entry": 0, "magic": int(eng.settings["magic"]), "comment": t.get("comment", ""),
+                 "profit": -0.5}], 0
+    eng.assistant._deals = deals
+    res = await eng.diary_results()
+    check("aperte" in res.get(str(e["key"]), ""), "il diario sa com'è il segnale", res)
+    # una correzione dal diario arriva a Claude dal messaggio dopo
+    eng.diary.judge(e["id"], False, "non mettere mai il pareggio prima del TP1")
+    await send("Good evening")
+    argv = [x["argv"] for x in log() if "argv" in x][-1]
+    check("non mettere mai il pareggio prima del TP1" in argv[argv.index("--system-prompt") + 1], "Claude riceve la regola")
+    eng.diary.judge(e["id"], True)
     # Claude non è d'accordo con il lettore: decide Claude
     rules(**{"CLOSED": dict(a="none", why="racconto di un iscritto")})
     await send("CLOSED ALL NOW")

@@ -293,6 +293,31 @@ def main():
         if d.btn_claude_probe.isEnabled():
             break
     check("non trovato" in d.lbl_claude_probe.text(), "«Prova adesso» senza Claude: spiega", d.lbl_claude_probe.text())
+    # diario: voto «Sbagliato» con la correzione → regola; si toglie dalla lista; copia
+    e = eng.diary.add(text="Keep taking <b>profits</b>", kind="partial", read="chiusura parziale", why="3 s", did=["chiuso 0.01"],
+                      trades=["BUY 0.02 da 2000 (+1.10)"], key=1, edited=False)
+    d._diary_tick()
+    check(len(d.diary_rows) == len(eng.diary.of_day(eng.diary.days()[0])) and d.diary_rows[0].e["id"] == e["id"],
+          "diario: il messaggio nuovo compare da solo")
+    row = d.diary_rows[0]
+    check(row.note_box.isHidden(), "diario: la correzione appare solo con «Sbagliato»")
+    row.b_no.click()
+    row.note.setText("non chiudere sotto 2 $")
+    eng.diary.add(text="altro", kind="none", read="Nessuna azione")
+    d._diary_tick()
+    check(d.diary_rows[0] is row and row.note.text() == "non chiudere sotto 2 $", "mentre scrivi il diario non si aggiorna")
+    row._vote(False)
+    check([r["text"] for r in eng.diary.rules] == ["non chiudere sotto 2 $"] and d.rules_box.count() == 1, "regola creata")
+    d._diary_tick()
+    check(d.diary_rows[0].e["text"] == "altro", "poi si aggiorna")
+    d.sw_diary.setChecked(True)
+    check(all(r.e["kind"] not in ("none", "ignore") for r in d.diary_rows), "commenti nascosti")
+    d.diary_copy()
+    check("SBAGLIATO → non chiudere sotto 2 $" in gui.QApplication.clipboard().text(), "copia per Claude")
+    check(not d.has_unsaved(), "il diario si salva da solo")
+    d._rule_changed(0, "")
+    QTest.qWait(30)
+    check(not eng.diary.rules and d.rules_box.count() == 0, "regola tolta dalla lista")
     d.cb_claude.setCurrentIndex(d.cb_claude.findData("off"))
     d.sp_claude.setValue(9)
     ANSWER["q"] = QMessageBox.Yes

@@ -105,7 +105,8 @@ def find_claude() -> str | None:
 class Session:
     """Un Claude Code acceso in sottofondo: si avvia una volta e poi risponde ai messaggi uno alla volta."""
 
-    def __init__(self, exe: str, model: str):
+    def __init__(self, exe: str, model: str, system: str = SYSTEM):
+        self.system = system
         # senza chiavi API nell'ambiente: si usa solo l'abbonamento, mai i crediti
         env = {k: v for k, v in os.environ.items() if k not in ("ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN")}
         env["PATH"] = os.pathsep.join([str(Path(exe).parent), env.get("PATH", "")] + extra_paths())
@@ -113,7 +114,7 @@ class Session:
         self.err = open(Path(self.dir) / "errori.txt", "w+", encoding="utf-8")
         self.p = subprocess.Popen(
             [exe, "-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose", "--model", model,
-             "--effort", "low", "--system-prompt", SYSTEM, "--tools", "", "--safe-mode", "--no-session-persistence"],
+             "--effort", "low", "--system-prompt", system, "--tools", "", "--safe-mode", "--no-session-persistence"],
             stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=self.err, cwd=self.dir, env=env, text=True,
             encoding="utf-8", errors="replace", bufsize=1)
         self.q: queue.Queue = queue.Queue()
@@ -328,6 +329,7 @@ class ClaudeReader:
         self.times: collections.deque = collections.deque(maxlen=50)
         self.history: collections.deque = collections.deque(maxlen=30)
         self.closed = False
+        self.rules = lambda: ""                # regole del diario (diary.py), aggiunte alle istruzioni
 
     # ---------------------------------------------------------------- stato
     @staticmethod
@@ -357,14 +359,19 @@ class ClaudeReader:
         if s is not None:
             threading.Thread(target=s.close, daemon=True).start()
 
+    def stale(self) -> bool:
+        """Serve un Claude nuovo: non c'è, si è chiuso, ha letto tanti messaggi o le regole sono cambiate."""
+        s = self.session
+        return s is None or not s.alive() or s.asked >= RECYCLE or s.system != SYSTEM + self.rules()
+
     def _ready(self) -> Session:
-        if self.session is not None and self.session.alive() and self.session.asked < RECYCLE:
+        if not self.stale():
             return self.session
         self._drop()
         exe = self.find()
         if not exe:
             raise RuntimeError("Claude Code non trovato su questo Mac")
-        self.session = self.make(exe, MODEL)
+        self.session = self.make(exe, MODEL, SYSTEM + self.rules())
         return self.session
 
     def warm(self):
@@ -421,6 +428,9 @@ class ClaudeReader:
             lines.append(f"- {str(t.get('side') or '?').upper()} {t.get('symbol') or 'XAUUSD'}, entry {t.get('entry')}, "
                          f"stop now {t.get('sl')}, targets {tps or 'none'}, open positions {t.get('positions', 0)}, "
                          f"pending orders {t.get('pending', 0)}" + (f", price now {t['price']}" if t.get("price") else ""))
+            for p in (t.get("each") or [])[:8]:
+                lines.append(f"    position: {p['lots']:g} lots, opened at {p['open']:g}, target {p['tp'] or 'none'}, "
+                             f"gain now {p['gain']:+.2f}")
         head = "OPEN TRADES OF THIS CHANNEL:\n" + ("\n".join(lines) if lines else "none")
         if ctx.get("waiting"):
             head += f"\nWAITING FOR SL AND TP of this signal sent {ctx['waiting']['ago']} seconds ago: " \

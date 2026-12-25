@@ -124,6 +124,9 @@ class Engine:
         self._turns: dict = {}              # turno di ogni canale: i suoi messaggi si eseguono nell'ordine di arrivo
         from .claude_reader import ClaudeReader
         self.claude = ClaudeReader(self.ui.on_log, self._claude_problem)   # legge i messaggi con l'abbonamento Claude
+        from .diary import Diary
+        self.diary = Diary(DATA_DIR / "diario_claude.json")      # temporaneo: messaggi, voti e regole per Claude
+        self.claude.rules = self.diary.rules_text
         self._claude_lab = None             # un Claude a parte per le prove: non sporca la conversazione vera
         self.db = SignalDB(DATA_DIR / "signals.json")
         self.bridge: Bridge | None = None
@@ -240,7 +243,7 @@ class Engine:
                 c = self.claude
                 if c.mode(self.settings.get()) == "off":
                     c._drop()
-                elif c.session is None or not c.session.alive():
+                elif c.stale():
                     await asyncio.to_thread(c.warm)
             except Exception:       # noqa: BLE001
                 log.exception("Claude")
@@ -478,6 +481,7 @@ class Engine:
             self.ui.on_log(f"Lettura: {describe(first)}", "ai")
             if note:
                 self.ui.on_log(f"Claude: {note}", "warn" if "ha letto il programma" in note else "ai")
+        before = self._diary_trades(cid)
         age = _msg_age(m)
         if age is not None:
             r["_t"] = time.time() - age            # quando il canale l'ha mandato
@@ -501,6 +505,12 @@ class Engine:
         self.journal.append({"t": time.time(), "channel": channel, "text": text[:600], "kind": r.get("kind"),
                              "reading": describe(r) + (f" · Claude: {note}" if note else ""),
                              "results": list(results), "edited": edited, "cid": cid, "msg_id": m.id})
+        try:
+            key = self.db.by_message(cid, m.id)[0] or (before[0][0] if before else None)
+            self.diary.add(text=text, kind=r.get("kind"), read=describe(r), why=note, did=[str(x)[:300] for x in results][:12],
+                           trades=[x[1] for x in before], key=key, edited=edited)
+        except Exception:       # noqa: BLE001 - il diario non deve mai fermare la copia
+            log.exception("diario")
 
     # ---------------------------------------------------------------- Claude
     def _claude_problem(self, why: str):
@@ -517,7 +527,9 @@ class Engine:
         for k, t in sorted(self._channel_signals(cid).items(), key=lambda x: -x[0])[:4]:
             px = next((p.get("price_current") for p in self.my_positions()
                        if self.db.key_for(p["ticket"], p.get("comment", "")) == k), None)
-            ctx["trades"].append(dict(t, price=px))
+            each = [{"lots": p["volume"], "open": p["price_open"], "tp": p.get("tp"), "gain": p.get("profit", 0.0)}
+                    for p in self.my_positions() if self.db.key_for(p["ticket"], p.get("comment", "")) == k]
+            ctx["trades"].append(dict(t, price=px, each=each))
         w = self.waiting.get(cid)
         if w and time.time() - w["t"] <= LEVELS_WAIT:
             ctx["waiting"] = {"text": w["text"], "ago": int(time.time() - w["t"])}
@@ -527,6 +539,36 @@ class Engine:
             ctx["reply"] = (sig or {}).get("text") or next(
                 (j["text"] for j in reversed(self.journal) if j.get("cid") == cid and j.get("msg_id") == rid), None)
         return ctx
+
+    def _diary_trades(self, cid) -> list[tuple]:
+        """Per il diario: le operazioni aperte in quel momento, dalla più recente (segnale, descrizione)."""
+        out = []
+        for k, t in sorted(self._channel_signals(cid).items(), key=lambda x: -x[0])[:4]:
+            ps = [p for p in self.my_positions() if self.db.key_for(p["ticket"], p.get("comment", "")) == k]
+            if ps:
+                out.append((k, f"{str(t['side']).upper()} " + ", ".join(f"{p['volume']:g} da {p['price_open']:g} "
+                                                                       f"({p.get('profit', 0):+.2f})" for p in ps[:8])
+                            + f", SL {t['sl'] or '—'}, prezzo {ps[0].get('price_current') or 0:g}"))
+        return out
+
+    async def diary_results(self, days: int = 3) -> dict:
+        """Com'è finito ogni segnale: numero → «+12.40 (chiuso)» / «+3.10 finora, 1 posizione aperta»."""
+        deals, _now = await self.assistant._deals(days)
+        tot: dict = {}
+        for d in self.assistant._ours(deals):
+            k = self.db.key_for(d["pos"], d.get("comment", ""))
+            if k is not None:
+                tot[k] = tot.get(k, 0.0) + d["profit"]
+        alive: dict = {}
+        for p in self.my_positions():
+            k = self.db.key_for(p["ticket"], p.get("comment", ""))
+            alive.setdefault(k, []).append(p.get("profit", 0.0))
+        out = {}
+        for k in set(tot) | set(alive):
+            n = len(alive.get(k, []))
+            v = tot.get(k, 0.0) + sum(alive.get(k, []))
+            out[str(k)] = f"{v:+.2f} " + (f"finora ({n} {'aperta' if n == 1 else 'aperte'})" if n else "(chiuso)")
+        return out
 
     def _channel_signals(self, cid) -> dict:
         """Segnali del canale con posizioni o ordini ancora aperti: numero del segnale → dati per l'AI."""
@@ -1788,7 +1830,7 @@ class Engine:
         from .claude_reader import ClaudeReader
         if self._claude_lab is None:
             c = ClaudeReader()
-            c.find, c.make = self.claude.find, self.claude.make
+            c.find, c.make, c.rules = self.claude.find, self.claude.make, self.claude.rules
             self._claude_lab = c
             t = threading.Timer(180, self._close_lab)
             t.daemon = True
