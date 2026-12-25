@@ -136,7 +136,7 @@ DEFAULTS = {
     "be_price": "channel",            # pareggio: esattamente all'entrata scritta dal canale ("program" = dove è entrato)
     "follow_close": True,
     "follow_partial": True,
-    "partial_percent": 50,
+    "partial_percent": 50,           # non più usata dalla 3.70 (resta salvata)
     "follow_cancel": True,
     "follow_move_sl": True,
     "follow_move_tp": True,          # «sposta il TP a …» del canale
@@ -261,8 +261,9 @@ SCHEMA = {
          "Commenti, racconti («ho aggiunto un'entrata e ho fatto…»), domande, riepiloghi dei risultati e pubblicità "
          "non diventano mai segnali né istruzioni."),
         ("follow_close", "Esegui 'chiudete' del canale", "bool", None, None),
-        ("follow_partial", "Esegui 'chiudete parziale' del canale", "bool", None, None),
-        ("partial_percent", "Percentuale da chiudere nei parziali (se non indicata)", "int", (1, 99), None),
+        ("follow_partial", "Segui «prendete profitto» / «chiudete una parte» del canale", "bool", None,
+         "Se il canale non dice quanto: solo dalle posizioni in guadagno, chiude le entrate al prezzo peggiore; se sono tutte "
+         "allo stesso prezzo circa il 30% (0,02 → 0,01; con 0,01 niente)."),
         ("follow_cancel", "Esegui 'cancellate l'ordine' del canale", "bool", None, None),
         ("tp_hit_action", "Quando il canale scrive 'TP raggiunto'", "choice", [("nothing", "Non fare nulla"), ("breakeven", "Sposta SL a pareggio"), ("partial", "Chiudi una parte"), ("partial_be", "Chiudi una parte e SL a pareggio")], None),
         ("tp_hit_partial_percent", "Parte da chiudere al 'TP raggiunto' (%)", "int", (1, 99), None),

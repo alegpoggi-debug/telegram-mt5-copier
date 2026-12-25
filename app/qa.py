@@ -273,8 +273,9 @@ SETTINGS: list[tuple[str, str, str, list[str], str]] = [
      "lo apre. Modifiche di messaggi vecchi (ore dopo) non chiudono niente."),
     ("follow_close", "Segui «chiudete»", NOGUI, ["segui chiudete", "chiudete del canale", "quando dice chiudete"],
      "Quando il canale scrive di chiudere, chiude le posizioni di quel segnale."),
-    ("follow_partial", "Segui «chiudete metà»", NOGUI, ["chiudete meta", "chiusura parziale", "parziale",
-     "chiudi meta"], "Quando il canale scrive di chiudere una parte, chiude quella percentuale (di base il 50%)."),
+    ("follow_partial", "Segui «prendete profitto»", TRADING + " → Gestione del rischio", ["chiudete meta", "chiusura parziale", "parziale",
+     "chiudi meta"], "Se il canale dice quanto («chiudete metà») chiude quella parte. Se scrive solo «prendete profitto»: solo "
+     "dalle posizioni in guadagno, chiude le entrate al prezzo peggiore, o circa il 30% se sono tutte allo stesso prezzo."),
     ("follow_cancel", "Segui «cancellate l'ordine»", NOGUI, ["cancellate l ordine", "cancella l ordine",
      "annulla l ordine"], "Cancella gli ordini pendenti del segnale quando il canale lo dice."),
     ("notify_open", "Notifiche di apertura", NOTIFY, ["notifiche di apertura", "avviso quando apre",
@@ -395,7 +396,7 @@ def value_text(key: str, s: dict, ccy: str = "EUR") -> str:
     if key == "updates_target":
         return {"last_signal": "l'ultimo segnale del canale", "all_channel": "tutte le posizioni del canale"}.get(v, str(v))
     if key == "follow_partial":
-        return on(v) + f" (se il canale non dice quanto: {s.get('partial_percent', 50)}%)"
+        return on(v)
     if key == "follow_add_entry":
         return on(v) + f" (al massimo {s.get('add_entry_max', 1)} per segnale)"
     if key == "zone_wait":
@@ -463,13 +464,13 @@ def _yn(b) -> str:
 
 def _beh_partial(s):
     return ("✂️ <b>Se il canale scrive «chiudete metà» / «chiudete una parte»</b>\n"
-            f"Chiudo la parte che dice (se non lo dice il {s.get('partial_percent', 50)}%) delle posizioni di quel "
-            f"segnale {_yn(s.get('follow_partial', True))}. Se nello stesso messaggio dice anche «SL a pareggio», sulla "
+            f"Chiudo la parte che dice delle posizioni di quel segnale {_yn(s.get('follow_partial', True))}. Se scrive solo "
+            "«prendete profitto»: solo dalle posizioni in guadagno, chiudo le entrate al prezzo peggiore; se sono tutte allo "
+            "stesso prezzo circa il 30% (con 0,02 lotti chiudo 0,01). Se nello stesso messaggio dice anche «SL a pareggio», sulla "
             f"parte che resta lo SL va all'entrata scritta dal canale {_yn(s.get('follow_breakeven', True))}.\n"
             "Se il messaggio risponde a un segnale vale per quello; altrimenti per "
             + value_text("updates_target", s) + ".\n"
-            "<i>Con lotti piccoli (0,01) una posizione non si può dividere: in quel caso chiude intere alcune posizioni "
-            "del segnale.</i>")
+            "<i>Una posizione da 0,01 lotti non si può dividere: resta aperta e la chiude il suo TP.</i>")
 
 
 def _beh_close(s):

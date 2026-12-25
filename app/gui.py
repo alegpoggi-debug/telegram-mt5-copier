@@ -1704,6 +1704,11 @@ class SettingsDialog(QDialog):
                   "entries»: chiude le tue entrate più alte, con la stessa regola (solo se sono a livelli diversi).",
                   self.sw_close_worst)
 
+        self.sw_partial = Switch(s["follow_partial"])
+        self._row(l8, "Segui «prendete profitto» del canale", "Solo dalle posizioni in guadagno: chiude le entrate al prezzo "
+                  "peggiore e tiene le altre. Se sono tutte allo stesso prezzo chiude circa il 30% (0,02 → 0,01; con 0,01 "
+                  "niente). Se il canale dice quanto («chiudete metà») chiude quello.", self.sw_partial)
+
         # istruzioni del canale e protezione
         c7, l7 = _card(spacing=14)
         l7.addWidget(_label("MESSAGGI DEL CANALE", "section"))
@@ -1828,6 +1833,7 @@ class SettingsDialog(QDialog):
             "skip_past_tp1": self.sw_late.isChecked(),
             "follow_move_sl": self.sw_move_sl.isChecked(),
             "follow_move_tp": self.sw_move_tp.isChecked(),
+            "follow_partial": self.sw_partial.isChecked(),
             "follow_add_entry": self.sw_add_entry.isChecked(),
             "add_entry_max": self.sp_add_max.value(),
             "protect_chatter": self.sw_protect.isChecked(),

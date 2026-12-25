@@ -592,7 +592,7 @@ def main():
         ("quante volte segnali pro ha preso lo stop?", ["🔢 <b>2</b> operazioni chiuse allo Stop Loss", "−18,20 €"]),
         ("quanti tp ho preso questo mese?", ["operazioni chiuse al Take Profit di questo mese"]),
         ("mi avvisi se prendo 3 stop di fila?", ["Avviso dopo 3 Stop Loss di fila</b>: acceso"]),
-        ("cosa succede se il canale scrive chiudete metà?", ["Se il canale scrive «chiudete metà»", "50%"]),
+        ("cosa succede se il canale scrive chiudete metà?", ["Se il canale scrive «chiudete metà»", "solo dalle posizioni in guadagno", "circa il 30%"]),
         ("se il canale scrive tp1 preso cosa fai?", ["Se il canale scrive «TP1 preso»"]),
         ("cosa succede se due canali mandano lo stesso segnale?", ["Vale anche tra canali diversi"]),
         ("cosa succede se il segnale arriva a mercato chiuso?", ["Se il segnale arriva a mercato chiuso"]),

@@ -231,8 +231,31 @@ async def engine_tests():
     await send(FULL)
     await send("CLOSING ALL NOWWW")
     check(not pos(), "«CLOSING ALL NOWWW»: chiude", pos())
-    # «Milk some profits now»: chiusura parziale come «take some profits»
-    await reset(tp_pick=[1, 2], partial_percent=50)
+    # «prendete profitto» senza dire quanto: solo in guadagno; 0,02 → 0,01; 0,03 → 0,01; 0,10 → 0,03; 0,01 niente
+    for lot, closed in ((0.01, 0), (0.02, 0.01), (0.03, 0.01), (0.04, 0.01), (0.07, 0.02), (0.1, 0.03)):
+        await reset(tp_pick=[1, 2], fixed_lot=lot, max_total_lots=5)
+        await at(2000.0)
+        await send(FULL)
+        await send("Keep taking profitsss")
+        check([x["volume"] for x in pos()] == [lot, lot], f"{lot}: non in guadagno, non chiude niente", pos())
+        await at(2001.0)
+        await send("Keep taking profitsss")
+        check([round(x["volume"], 2) for x in pos()] == [round(lot - closed, 2)] * 2, f"{lot} in guadagno: chiude {closed}", pos())
+    # il canale dice quanto: quello
+    await reset(tp_pick=[1, 2], fixed_lot=0.1, max_total_lots=5)
+    await at(2000.0)
+    await send(FULL)
+    await at(2001.0)
+    await send("Close half now")
+    check([round(x["volume"], 2) for x in pos()] == [0.05, 0.05], "«close half»: metà", pos())
+    # interruttore spento: niente
+    await reset(tp_pick=[1, 2], fixed_lot=0.1, follow_partial=False)
+    await at(2000.0)
+    await send(FULL)
+    await at(2001.0)
+    sent = await send("Milk some profits now")
+    check(not sent, "«Segui prendete profitto» spento: niente", sent)
+    await reset(tp_pick=[1, 2], fixed_lot=0.02)
     await at(2000.0)
     await send(FULL)
     await at(2002.0)
@@ -308,6 +331,22 @@ async def engine_tests():
     # «chiudi tutto» del canale cancella anche gli ordini in attesa
     await send("CLOSING ALL NOWWW")
     check(not pos() and not ea.orders, "«closing all»: chiuse le posizioni e cancellate le entrate in più")
+
+    # «prendete profitto» con entrate a prezzi diversi: via le peggiori, solo se sono in guadagno
+    await reset(tp_pick=[1, 2], scale_in=True, scale_in_count=1, scale_in_sl_points=300)
+    await at(2000.0)
+    await send(FULL)
+    for t in list(ea.orders):
+        fill(t)
+    await at(1998.0)                                   # 1997 in guadagno, 2000 in perdita
+    sent = await send("Keep taking profits")
+    check(not sent and len(pos()) == 4, "le entrate peggiori sono in perdita: non chiude niente", sent)
+    await at(2001.0)
+    await send("Keep taking profits")
+    left = pos()
+    check(len(left) == 2 and all(round(p["price_open"], 2) == 1997.0 for p in left), "in guadagno: chiuse quelle a 2000", left)
+    sent = await send("Keep taking profits")
+    check(not sent and len(pos()) == 2, "di nuovo, 0,01 allo stesso prezzo: restano", sent)
 
     # «Chiudi le entrate più alte: quando il prezzo torna lì»
     await reset(tp_pick=[1, 2], scale_in=True, scale_in_count=1, scale_in_sl_points=300, close_top_mode="back")

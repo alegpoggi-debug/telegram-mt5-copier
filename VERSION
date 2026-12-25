@@ -1,5 +1,13 @@
-3.69
-Claude legge tutti i messaggi del canale, con il tuo abbonamento (niente crediti API).
+3.70
+«Prendete profitto» come lo vuoi tu («take/milk/keep taking profits», «close 2 more entries»).
+- Solo dalle posizioni in guadagno: se sono in perdita non chiude niente.
+- Se hai entrate a prezzi diversi chiude quelle aperte al prezzo peggiore e tiene le altre.
+- Se sono tutte allo stesso prezzo: da 0,03 lotti in su chiude circa il 30%, con 0,02 chiude 0,01, con 0,01 niente (la
+  chiude il suo TP). Prima chiudeva sempre il 50% di tutto.
+- Se il canale dice quanto («close half», «close 70%») chiude quella parte, come prima.
+- Interruttore nuovo: Impostazioni → Trading → Gestione del rischio → «Segui prendete profitto del canale».
+
+Nella 3.69 (Claude legge tutti i messaggi, con il tuo abbonamento):
 - Il programma avvia da solo Claude Code all'apertura e lo tiene acceso in sottofondo. Ogni messaggio, segnali compresi,
   aspetta la sua risposta (circa 3 secondi nelle prove, dipende dal tuo Mac) e il programma fa quello che dice.
 - Claude vede il messaggio e le operazioni aperte di quel canale. Mai numero di conto, nome, saldo o password. Può solo

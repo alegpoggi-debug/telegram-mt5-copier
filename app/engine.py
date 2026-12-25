@@ -694,7 +694,10 @@ class Engine:
         if kind == "partial":
             if not s["follow_partial"]:
                 return ["'chiusura parziale' del canale disattivata nelle impostazioni"]
-            out = await self.close([p[1]["ticket"] for p in pos], r.get("percent") or s["partial_percent"])
+            if r.get("percent"):
+                out = await self.close([p[1]["ticket"] for p in pos], r["percent"])      # il canale dice quanto
+            else:
+                out = await self._take_profits(pos)
             if r.get("also_breakeven") and s["follow_breakeven"]:
                 await asyncio.sleep(1.2)
                 self.state = self.bridge.read_state() if self.bridge else self.state
@@ -834,6 +837,45 @@ class Engine:
                        + ", ".join(f"#{p['ticket']} a {p['price_open']:g}" for p in top) + ") e tengo le altre")
             out += await self.close([p["ticket"] for p in top], 100)
         return out or ["nessuna posizione aperta a cui applicare il messaggio"]
+
+    async def _take_profits(self, pos) -> list[str]:
+        """«Take some profits», «keep taking profits» (il canale non dice quanto). Solo posizioni in guadagno:
+        - entrate a livelli diversi: si chiudono quelle aperte al prezzo peggiore, si tengono le migliori;
+        - tutte allo stesso livello: da 0,03 lotti circa il 30%, con 0,02 se ne chiude 0,01, con 0,01 niente (non si
+          può dividere, e ogni posizione ha già il suo TP)."""
+        by_key: dict = {}
+        for _k, p in pos:
+            by_key.setdefault(self.db.key_for(p["ticket"], p.get("comment", "")), []).append(p)
+
+        def wins(p):
+            return (p["price_current"] - p["price_open"]) * (1 if p["side"] == "buy" else -1) > 0
+        out = []
+        for key, items in by_key.items():
+            groups = self._level_groups(items)
+            if len(groups) > 1:
+                bad = [p for p in groups[0] if wins(p)]
+                if not bad:
+                    out.append(f"segnale #{key}: le entrate al prezzo peggiore non sono in guadagno, non chiudo niente")
+                    continue
+                out.append(f"segnale #{key}: prendo profitto dalle entrate al prezzo peggiore ({bad[0]['price_open']:g}) e "
+                           "tengo le altre")
+                out += await self.close([p["ticket"] for p in bad], 100)
+                continue
+            good = [p for p in items if wins(p)]
+            if not good:
+                out.append(f"segnale #{key}: nessuna posizione in guadagno, non chiudo niente")
+                continue
+            for p in good:
+                cents = int(round(p["volume"] * 100))              # lotti in centesimi: 0,03 → 3
+                part = 0 if cents < 2 else 1 if cents < 4 else int(cents * 0.3 + 1e-9)
+                if not part:
+                    out.append(f"#{p['ticket']}: {p['volume']:g} lotti non si dividono, lascio che la chiuda il suo TP")
+                    continue
+                out.append(await self._send({"action": "CLOSE", "ticket": p["ticket"], "volume": part / 100,
+                                             "deviation": NO_SLIPPAGE_LIMIT},
+                                            f"presa di profitto {p['symbol']} #{p['ticket']}: chiudo {part / 100:g} lotti su "
+                                            f"{p['volume']:g}"))
+        return out or ["nessuna posizione aperta"]
 
     async def _manage_levels(self):
         """Gestione del rischio automatica: al TP1 si cancellano le entrate in più non prese; con «chiudi le entrate
