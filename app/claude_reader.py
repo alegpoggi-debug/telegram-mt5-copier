@@ -83,6 +83,12 @@ Rules:
   "TakeProfit 3 checkkk", "TP2 hit take profitsss 🚀🚀" as a cheer, "all entries in profitsss", counting the targets hit
   today, a trade that is already over. If after the context you still doubt whether close_part or close_worst is a real
   order for now, answer "none".
+- "Risk free", "zero risk", "no risk now", "secure the trade" mean the stop at entry. Look at "stop now":
+  not yet at entry (or better) and the owner says it about the trade open now, telling to take profits too ("take some
+  profits, 100% risk free") -> close_part with "be": true; without profits ("make it risk free now") -> breakeven.
+  Stop already at entry -> it only describes the trade: no "be". In adverts or general talk ("risk free signals") it means nothing.
+- A percentage is "percent" only if it is the part to close ("take 80% profits"). "100% risk free", "90% win rate", "+150% this
+  week" are not: percent null.
 - If the same thing was just ordered and done, and the message only repeats or comments it, answer "none". But look at
   "stop now": if the owner repeats breakeven and the stop is not yet at the entry (or better), answer "breakeven".
 - This doubt is only for taking profits. Orders that protect (close_all, breakeven, move_sl) are followed whenever the owner
