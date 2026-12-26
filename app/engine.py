@@ -704,7 +704,11 @@ class Engine:
         if kind in ("move_sl", "move_tp"):
             what = "SL" if kind == "move_sl" else "TP"
             if not s["follow_move_sl" if kind == "move_sl" else "follow_move_tp"]:
-                return [f"'nuovo {what}' del canale disattivato nelle impostazioni"]
+                out = [f"'nuovo {what}' del canale disattivato nelle impostazioni"]
+                keys = [k for k in (self.db.key_for(it["ticket"], it.get("comment", "")) for _k, it in pos) if k]
+                if kind == "move_sl" and r.get("also_add") and s["follow_add_entry"] and keys:
+                    out += await self._add_now(max(keys), s)          # l'entrata sì, con lo SL di adesso
+                return out
             level = r["new_sl"] if kind == "move_sl" else r["new_tp"]
             if kind == "move_sl" and level is None and r.get("sl_tp_n"):
                 # «Move SL to TP1»: il prezzo del TP1 del segnale a cui appartengono le posizioni
@@ -752,19 +756,22 @@ class Engine:
                 out += await self.cancel([o[1]["ticket"] for o in ords])
             return out
         if kind == "partial":
+            # due ordini nello stesso messaggio: ognuno segue il SUO interruttore
             if not s["follow_partial"]:
-                return ["'chiusura parziale' del canale disattivata nelle impostazioni"]
-            if r.get("percent"):
+                out = ["'prendete profitto' del canale spento nelle impostazioni: non chiudo niente"]
+            elif r.get("percent"):
                 out = await self.close([p[1]["ticket"] for p in pos], r["percent"])      # il canale dice quanto
             else:
                 out = await self._take_profits(pos)
+            if r.get("also_breakeven") and not s["follow_breakeven"]:
+                out.append("'SL a pareggio' del canale disattivato nelle impostazioni")
             if r.get("also_breakeven") and s["follow_breakeven"]:
-                await asyncio.sleep(1.2)
+                await asyncio.sleep(1.2 if any(x.startswith("OK") for x in out) else 0)
                 self.state = self.bridge.read_state() if self.bridge else self.state
                 out += await self.breakeven([p[1]["ticket"] for p in pos], channel=True)
             elif r.get("also_new_sl") is not None and s["follow_move_sl"]:
                 # «Close half and move SL to 2350»: anche il nuovo SL sulla parte che resta
-                await asyncio.sleep(1.2)
+                await asyncio.sleep(1.2 if any(x.startswith("OK") for x in out) else 0)
                 self.state = self.bridge.read_state() if self.bridge else self.state
                 lv, ok = r["also_new_sl"], []
                 for _k, it in pos:

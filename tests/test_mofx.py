@@ -268,6 +268,28 @@ async def engine_tests():
     await at(2001.0)
     sent = await send("Milk some profits now")
     check(not sent, "«Segui prendete profitto» spento: niente", sent)
+    # due ordini nello stesso messaggio: ognuno segue il suo interruttore
+    two = "Set breakeven now and take some more profits"
+
+    async def both(text=two, **kw):
+        await reset(tp_pick=[1, 2], fixed_lot=0.1, **kw)
+        await at(2000.0)
+        await send(FULL)
+        await at(2002.0)
+        await send(text)
+        return [(round(x["volume"], 2), x["sl"]) for x in pos()]
+    x = await both()
+    check(x == [(0.07, 2000), (0.07, 2000)], "accesi tutti e due: profitto e pareggio", x)
+    x = await both(follow_partial=False)
+    check(x == [(0.1, 2000), (0.1, 2000)], "solo pareggio: non chiude, ma mette il pareggio", x)
+    x = await both(follow_breakeven=False)
+    check(x == [(0.07, 1994), (0.07, 1994)], "solo profitto: chiude una parte, SL fermo", x)
+    x = await both(follow_partial=False, be_on_tp1=True, be_tp_n=2, follow_breakeven=False)
+    check(x == [(0.1, 1994), (0.1, 1994)], "spenti tutti e due: niente", x)
+    x = await both("Close half and move SL to 1998", follow_partial=False)
+    check(x == [(0.1, 1998), (0.1, 1998)], "solo nuovo SL: non chiude, ma sposta lo SL", x)
+    x = await both("Close half and move SL to 1998", follow_move_sl=False)
+    check(x == [(0.05, 1994), (0.05, 1994)], "solo profitto: metà chiusa, SL fermo", x)
     await reset(tp_pick=[1, 2], fixed_lot=0.02)
     await at(2000.0)
     await send(FULL)
@@ -399,6 +421,16 @@ async def engine_tests():
     x = [p for p in pos() if round(p["price_open"], 2) == 1997.0]
     check(len(pos()) == 3 and all(p["sl"] == 1993 for p in pos()) and (x[0]["tp"], x[0]["volume"]) == (2005, 0.01),
           "nuovo SL e entrata nello stesso messaggio", (out, pos()))
+    for sl_on, add_on in ((False, True), (True, False)):
+        await reset(follow_add_entry=add_on, follow_move_sl=sl_on, **Z)
+        await at(2000.0)
+        await send(FULL)
+        await at(1997.0)
+        out = await eng.process({"kind": "move_sl", "new_sl": 1993.0, "also_add": True, "symbol": None}, eng.settings_for(cid),
+                                cid, "Oro", 9999, None, "x", False)
+        await refresh()
+        check(len(pos()) == (3 if add_on else 2) and all(p["sl"] == (1993 if sl_on else 1994) for p in pos()),
+              f"SL e entrata: fa solo quello acceso (SL {sl_on}, entrata {add_on})", (out, pos()))
     await reset(**Z)
     await at(2000.0)
     await send(FULL)

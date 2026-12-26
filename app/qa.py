@@ -718,6 +718,8 @@ def kind_answer(kind: str, s: dict, r: dict | None = None, text: str = "") -> st
     except Exception:   # noqa: BLE001 - una spiegazione in meno, non un errore
         return None
     body = txt.split("\n", 1)[1] if "\n" in txt else txt
+    if kind == "partial" and r.get("also_breakeven") and s.get("follow_breakeven"):
+        body += " Lo SL a pareggio, scritto nello stesso messaggio, lo metto comunque."
     if "risponde a un segnale" in body:
         return body
     return (body + " Vale solo per le operazioni di quel canale: se il messaggio risponde a un segnale solo per quello, "

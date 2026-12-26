@@ -1811,7 +1811,8 @@ class SettingsDialog(QDialog):
         self.sw_partial = Switch(s["follow_partial"])
         self._row(l8, "Segui «prendete profitto» del canale", "Solo dalle posizioni in guadagno: chiude le entrate al prezzo "
                   "peggiore e tiene le altre. Se sono tutte allo stesso prezzo chiude circa il 30% (0,02 → 0,01; con 0,01 "
-                  "niente). Se il canale dice quanto («chiudete metà») chiude quello.", self.sw_partial)
+                  "niente). Se il canale dice quanto («chiudete metà») chiude quello. Spento: non chiude niente, ma il "
+                  "pareggio o il nuovo SL dello stesso messaggio seguono le loro impostazioni.", self.sw_partial)
 
         # istruzioni del canale e protezione
         c7, l7 = _card(spacing=14)

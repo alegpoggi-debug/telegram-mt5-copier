@@ -1,5 +1,10 @@
-3.74
-Claude capisce il contesto, non solo il singolo messaggio.
+3.75
+Due ordini nello stesso messaggio: ognuno segue la sua impostazione.
+- «Set breakeven now and take some more profits»: se hai acceso tutti e due li fa tutti e due, se ne hai acceso uno fa solo
+  quello. Prima, con «Segui prendete profitto» spento, saltava anche il pareggio o il nuovo SL.
+- Vale anche per «Close half and move SL to …» e «Move SL to … and place last entries now».
+
+Nella 3.74 (Claude capisce il contesto):
 - Insieme a ogni messaggio riceve gli ultimi 8 del canale (con quanto tempo fa e se il programma ha fatto qualcosa), da quanto è
   aperto il segnale, quali TP sono già stati toccati e se ha già preso profitto. Mai conto, nome, saldo o password.
 - «Take profits» detto per festeggiare i TP presi («TP2 and TP3 SMASHH», «all entries in profitsss») non chiude niente. Se
