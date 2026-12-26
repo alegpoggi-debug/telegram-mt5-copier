@@ -210,11 +210,6 @@ SETTINGS: list[tuple[str, str, str, list[str], str]] = [
     ("symbol_aliases", "Nomi alternativi dei simboli", NOGUI, ["nomi alternativi", "alias", "nome del simbolo",
      "simbolo non trovato"], "Se il canale chiama uno strumento con un nome diverso dal tuo broker (es. GOLD → "
      "XAUUSD.m): di solito il programma lo trova da solo."),
-    ("zone_add", "Piccola entrata in più nella parte bassa della zona", TRADING + " → Gestione del rischio",
-     ["parte bassa della zona", "fondo della zona", "entrata in fondo alla zona", "entrata nella zona", "piccola entrata"],
-     "Se il prezzo scende in fondo alla zona del segnale prima del TP1 (SELL: se sale in cima) entra un'altra volta, con un "
-     "lotto piccolo, lo stesso SL e il TP che scegli (1 o 2). Una sola per segnale. Se poi il prezzo tocca lo SL perdi anche "
-     "su quella."),
     ("scale_in", "Entrate in più verso lo Stop Loss", TRADING + " → Gestione del rischio",
      ["entrate in piu", "entrata in piu verso lo sl", "mediare", "aggiungere entrate", "scale in", "piu entrate"],
      "Dopo l'entrata mette ordini in attesa più vicini allo Stop Loss, con lo stesso SL e gli stessi TP: se il prezzo "
@@ -253,17 +248,18 @@ SETTINGS: list[tuple[str, str, str, list[str], str]] = [
     ("tp_hit_action", "Quando il canale scrive «TP raggiunto»", TRADING + " → Gestione",
      ["tp raggiunto", "tp preso", "tp hit", "quando scrive tp", "messaggio tp"],
      "Cosa fare quando il canale scrive «TP1 preso»: niente, SL a pareggio, chiudere una parte, o tutte e due."),
-    ("follow_breakeven", "Segui il pareggio del canale", TRADING + " → Gestione",
+    ("follow_breakeven", "Pareggio quando lo dice il canale", TRADING + " → Gestione",
      ["segui il pareggio", "pareggio del canale", "breakeven del canale", "sl a pareggio del canale"],
-     "Quando il canale scrive «SL a pareggio» (breakeven, BE, «SL all'entrata»), lo SL va a pareggio."),
+     "Quando il canale scrive «SL a pareggio» (breakeven, BE, «SL all'entrata»), lo SL va a pareggio. Si sceglie un "
+     "pareggio solo: questo, oppure quello automatico al TP o dopo X punti."),
     ("follow_move_sl", "Segui «sposta lo SL a …»", TRADING + " → Messaggi del canale",
      ["sposta lo sl", "nuovo sl", "nuovo stop", "move sl", "sl a"], "Quando il canale scrive un nuovo SL, lo sposta."),
     ("follow_move_tp", "Segui «sposta il TP a …»", TRADING + " → Messaggi del canale",
      ["sposta il tp", "nuovo tp", "move tp"], "Quando il canale scrive un nuovo TP, lo sposta."),
-    ("follow_add_entry", "Segui «aggiungi un'entrata a …»", TRADING + " → Messaggi del canale",
+    ("follow_add_entry", "Aggiungi un'entrata quando lo dice il canale", TRADING + " → Gestione del rischio",
      ["aggiungi un entrata", "entrata in piu", "seconda entrata", "aggiungere", "re entry"],
      "Quando il canale scrive di aggiungere un'entrata apre un'altra posizione dello stesso segnale, con SL e TP del "
-     "segnale anche se non li ripete. Senza un prezzo scritto è piccola e solo se il prezzo è conveniente nella zona."),
+     "segnale anche se non li ripete: piccola, una sola, e solo se il prezzo è migliore della prima. Da solo non lo fa mai."),
     ("protect_chatter", "Protezione dai messaggi che non sono istruzioni", TRADING + " → Messaggi del canale",
      ["protezione dai messaggi", "messaggi che non sono istruzioni", "commenti", "chiacchiere", "pubblicita",
       "racconti", "protezione"],
@@ -377,8 +373,6 @@ def value_text(key: str, s: dict, ccy: str = "EUR") -> str:
         return "tutti i TP del segnale"
     if key == "lot_split":
         return v or "parti uguali"
-    if key == "zone_add":
-        return on(v) + (f": lotto {s.get('zone_add_lot_pct')}% della prima, TP{s.get('zone_add_tp')}" if v else "")
     if key == "be_on_tp1":
         return on(v) + (f": al TP{s.get('be_tp_n', 1)}" if v else "")
     if key == "scale_in":
@@ -408,7 +402,7 @@ def value_text(key: str, s: dict, ccy: str = "EUR") -> str:
     if key == "follow_partial":
         return on(v)
     if key == "follow_add_entry":
-        return on(v) + f" (al massimo {s.get('add_entry_max', 1)} per segnale)"
+        return on(v) + (f": lotto {s.get('zone_add_lot_pct', 50)}% della prima, TP{s.get('zone_add_tp', 1)}" if v else "")
     if key == "zone_wait":
         return on(v) + (f" · aspetta fino a {s.get('zone_wait_seconds')} secondi, margine "
                         f"{s.get('zone_margin_points')} punti" if v else "")
@@ -477,7 +471,7 @@ def _beh_partial(s):
             f"Chiudo la parte che dice delle posizioni di quel segnale {_yn(s.get('follow_partial', True))}. Se scrive solo "
             "«prendete profitto»: solo dalle posizioni in guadagno, chiudo le entrate al prezzo peggiore; se sono tutte allo "
             "stesso prezzo circa il 30% (con 0,02 lotti chiudo 0,01). Se nello stesso messaggio dice anche «SL a pareggio», sulla "
-            f"parte che resta lo SL va all'entrata scritta dal canale {_yn(s.get('follow_breakeven', True))}.\n"
+            f"parte che resta lo SL va all'entrata scritta dal canale {_yn(s.get('follow_breakeven', False))}.\n"
             "Se il messaggio risponde a un segnale vale per quello; altrimenti per "
             + value_text("updates_target", s) + ".\n"
             "<i>Una posizione da 0,01 lotti non si può dividere: resta aperta e la chiude il suo TP.</i>")
@@ -493,7 +487,7 @@ def _beh_close(s):
 
 def _beh_be(s):
     return ("⚖️ <b>Se il canale scrive «SL a pareggio» / «breakeven» / «SL all'entrata»</b>\n"
-            f"Sposto lo SL {_yn(s.get('follow_breakeven', True))} "
+            f"Sposto lo SL {_yn(s.get('follow_breakeven', False))} "
             + ("<b>esattamente al prezzo di entrata scritto dal canale</b>, anche se il programma è entrato più su o "
                "più giù" if s.get("be_price", "channel") == "channel" else "al prezzo in cui è entrato il programma "
                f"(+ {s.get('be_offset_points', 0)} punti)")
@@ -547,13 +541,13 @@ def _beh_delete(_s):
 def _beh_add(s):
     return ("➕ <b>Se il canale scrive «aggiungete un'entrata a 2345»</b>\n"
             f"Apro un'altra posizione dello stesso segnale a quel prezzo {_yn(s.get('follow_add_entry', False))} "
-            f"(al massimo {s.get('add_entry_max', 1)} per segnale), con lo stesso SL e gli stessi TP: a mercato se il "
+            f"(al massimo {s.get('add_entry_max', 1)} per segnale), con lo stesso SL, il TP{s.get('zone_add_tp', 1)} e il "
+            f"{s.get('zone_add_lot_pct', 50)}% del lotto: a mercato se il "
             "prezzo è già lì, altrimenti con un ordine in attesa che si cancella da solo quando il segnale finisce. Mai "
             "nella direzione opposta e mai oltre lo SL.\n"
             "Se scrive solo che sta aggiungendo entrate, senza prezzo, SL e TP («placed my last entries here»): entro subito "
-            f"con lo SL del segnale, il suo TP{s.get('zone_add_tp', 1)} e il {s.get('zone_add_lot_pct', 50)}% del lotto, una "
-            "volta sola e solo se il prezzo è conveniente nella zona (lo capisce Claude, quando è acceso).\n"
-            "In più, da solo: piccola entrata in fondo alla zona " + _yn(s.get("zone_add", False)))
+            "con lo SL del segnale, lo stesso lotto e lo stesso TP, una volta sola e solo se il prezzo è migliore della prima "
+            "entrata (lo capisce Claude, quando è acceso). Da solo non aggiungo mai.")
 
 
 def _beh_no_sl(s):

@@ -1,5 +1,15 @@
-3.72
-Una piccola entrata in più nella parte bassa della zona, e pareggio al TP1 o al TP2.
+3.73
+Entrata in più solo quando lo dice Mo, e un pareggio solo.
+- Tolta l'entrata automatica nella parte bassa della zona: il programma non aggiunge mai da solo.
+- Impostazioni → Trading → Gestione del rischio → «Aggiungi un'entrata quando lo dice il canale» (SPENTA finché non la
+  accendi). Quando Mo scrive che sta aggiungendo («placed my last entries here») entra con lo SL del segnale, anche se lui
+  non lo ripete; lotto e TP (1 o 2) li scegli tu. Una sola per segnale, solo se il prezzo è migliore della prima entrata e ad
+  almeno 1 $ dallo SL. Vale anche per «Move SL to … and place last entries now». Lo riconosce Claude.
+- Impostazioni → Trading → Gestione → «Pareggio: quando»: scegli UNA cosa tra «Quando lo dice il canale», «Da solo al TP1»,
+  «Da solo al TP2», «Da solo dopo X punti» e «Mai». ATTENZIONE: se avevi acceso sia quello del canale sia quello al TP, ora
+  vale quello al TP, e i «set breakeven» di Mo non spostano più lo SL. Controlla e scegli tu.
+
+Nella 3.72 (pareggio al TP1 o al TP2):
 - Impostazioni → Trading → Gestione del rischio → «Una piccola entrata in più nella parte bassa della zona» (SPENTA finché
   non la accendi). Se il prezzo scende nell'ultimo quarto della zona prima del TP1 (SELL: se sale in cima) entra un'altra
   volta: stesso SL, TP1 o TP2 e lotto li scegli tu (di base metà, minimo 0,01). Una sola per segnale.

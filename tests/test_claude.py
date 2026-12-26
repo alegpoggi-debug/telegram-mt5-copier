@@ -123,6 +123,7 @@ async def engine():
     eng.loop = asyncio.get_running_loop()
     eng.lock = asyncio.Lock()
     base = {k: v for k, v in DEFAULTS.items() if not k.startswith("tg_")}
+    base.update(be_on_tp1=False, follow_breakeven=True)       # un pareggio solo: quello del canale
     base.update({"mt5_dir": str(common), "dry_run": False, "ignore_duplicates": False, "days": list(range(7)),
                  "max_open_trades": 20, "max_trades_per_symbol": 20, "zone_wait": False, "tp_pick": [1, 2]})
     eng.settings.update(base)

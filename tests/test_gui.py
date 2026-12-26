@@ -137,7 +137,7 @@ def main():
     d.tp_pick.acts[4].trigger()
     check(d.tp_pick.value() == [1, 2, 3] and d.tp_pick.text() == "TP 1, 2, 3", "menu: spunte dei TP", d.tp_pick.text())
     d.cb_nosl.setCurrentIndex(d.cb_nosl.findData("ignore"))
-    d.sw_be.setChecked(True)
+    d.cb_be.setCurrentIndex(d.cb_be.findData("tp1"))
     d.cb_tphit.setCurrentIndex(d.cb_tphit.findData("breakeven"))
     d.sw_hours.setChecked(False)
     check(d.zone_wrap.isHidden(), "opzioni della fascia nascoste se spenta")
@@ -164,7 +164,7 @@ def main():
           d2.tp_pick.text())
     eng.settings.update({"max_tps": 0})
     d = gui.SettingsDialog(win, eng, "Trading")
-    check(d.sw_follow_be.isChecked() == eng.settings["follow_breakeven"] and d.sp_be_off.value() == eng.settings["be_offset_points"],
+    check(d.cb_be.currentData() == "tp1" and d.be_pts_wrap.isHidden() and not eng.settings["follow_breakeven"] and d.sp_be_off.value() == eng.settings["be_offset_points"],
           "pareggio del copiatore: valori attuali mostrati")
     d.cb_tphit.setCurrentIndex(d.cb_tphit.findData("nothing"))
     check(d.tphit_wrap.isHidden(), "percentuale al «TP raggiunto» nascosta se non si chiude una parte")
@@ -181,11 +181,13 @@ def main():
     d.sp_tp_adj.setValue(50)
     d.cb_dir.setCurrentIndex(d.cb_dir.findData("buy"))
     d.sp_trail.setValue(800)
-    d.sw_follow_be.setChecked(False)
+    d.cb_be.setCurrentIndex(d.cb_be.findData("points"))
+    check(not d.be_pts_wrap.isHidden(), "«dopo X punti»: si vede quanti")
     d.sp_be_after.setValue(200)
     d.sp_be_off.setValue(15)
     d.save()
-    check((eng.settings["follow_breakeven"], eng.settings["be_after_points"], eng.settings["be_offset_points"]) == (False, 200, 15),
+    check((eng.settings["follow_breakeven"], eng.settings["be_after_points"], eng.settings["be_offset_points"]) == (False, 200, 15)
+          and not eng.settings["be_on_tp1"],
           "pareggio del copiatore salvato")
     check((eng.settings["sl_adjust_points"], eng.settings["tp_adjust_points"], eng.settings["direction_filter"],
            eng.settings["trailing_points"]) == (300, 50, "buy", 800), "SL più largo, TP anticipato, direzione e trailing salvati",
@@ -195,12 +197,11 @@ def main():
     check(d2.sw_move_sl.isChecked() and d2.sw_move_tp.isChecked() and not d2.sw_add_entry.isChecked()
           and d2.sw_protect.isChecked() and d2.add_wrap.isHidden(), "messaggi del canale: valori di base mostrati")
     d2.sw_add_entry.setChecked(True)
-    check(not d2.add_wrap.isHidden(), "«entrate in più al massimo» visibile solo se acceso")
-    d2.sp_add_max.setValue(3)
+    check(not d2.add_wrap.isHidden(), "lotto e TP dell'entrata visibili solo se accesa")
     d2.sw_move_tp.setChecked(False)
     d2.save()
-    check((eng.settings["follow_add_entry"], eng.settings["add_entry_max"], eng.settings["follow_move_tp"],
-           eng.settings["protect_chatter"]) == (True, 3, False, True), "messaggi del canale salvati")
+    check((eng.settings["follow_add_entry"], eng.settings["follow_move_tp"],
+           eng.settings["protect_chatter"]) == (True, False, True), "messaggi del canale salvati")
     eng.settings.update({"follow_add_entry": False, "add_entry_max": 1, "follow_move_tp": True})
     check(eng.settings["tp_hit_action"] == "partial_be" and eng.settings["tp_hit_partial_percent"] == 70,
           "percentuale al «TP raggiunto» salvata", (eng.settings["tp_hit_action"], eng.settings["tp_hit_partial_percent"]))
@@ -213,7 +214,7 @@ def main():
     s = eng.settings.get()
     exp = {"lot_mode": "fixed", "fixed_lot": 0.07, "risk_percent": 2.0, "risk_money": 25.0, "dry_run": True,
            "allow_real": False, "max_lot_per_trade": 0.5, "max_open_trades": 8, "multi_tp_mode": "first",
-           "no_sl_mode": "ignore", "be_on_tp1": True, "tp_hit_action": "breakeven", "hours_enabled": False}
+           "no_sl_mode": "ignore", "be_on_tp1": False, "tp_hit_action": "breakeven", "hours_enabled": False}
     bad = {k: (v, s[k]) for k, v in exp.items() if s[k] != v}
     check(not bad, "ogni impostazione Trading viene salvata", bad)
     check(s["max_total_lots"] == 4.0 and s["max_trades_per_symbol"] == 8, "limiti collegati aggiornati",
@@ -333,14 +334,12 @@ def main():
     check(d.more_wrap.isHidden(), "«Altre impostazioni» chiuse")
     d.btn_more.click()
     check(not d.more_wrap.isHidden(), "«Altre impostazioni» si aprono")
-    check(not d.sw_zadd.isChecked() and d.zadd_wrap.isHidden() and d.cb_be_tp.currentData() == 1, "entrata nella zona: spenta")
-    zw = d.trading_values()["zone_wait"]
-    d.sw_zadd.setChecked(True)
-    check(d.trading_values()["zone_wait"] == zw, "l'entrata nella zona non tocca «aspetta il prezzo nella zona»")
-    check(not d.zadd_wrap.isHidden(), "entrata nella zona: si vedono lotto e TP")
+    check(not d.sw_add_entry.isChecked() and d.add_wrap.isHidden(), "entrata chiesta dal canale: spenta di base")
+    d.sw_add_entry.setChecked(True)
+    check(not d.add_wrap.isHidden(), "accesa: si vedono lotto e TP")
+    d.sw_add_entry.setChecked(False)
     d.sw_scale.setChecked(True)
     check(not d.scale_wrap.isHidden(), "accesa: si vedono quante, dove e che lotto")
-    check(not d.sw_zadd.isChecked(), "una o l'altra, mai insieme")
     d.sp_scale_n.setValue(3)
     d.sp_scale_pts.setValue(250)
     d.sp_scale_lot.setValue(50)
@@ -352,17 +351,16 @@ def main():
     check([eng.settings[k] for k in keys] == [True, 3, 250, 50, "back", True], "gestione del rischio salvata")
     d = gui.SettingsDialog(win, eng, "Trading")
     check(d.sw_scale.isChecked() and d.sp_scale_n.value() == 3 and d.cb_top.currentData() == "back", "riaprendo si rivede")
-    d.sw_zadd.setChecked(True)
+    d.sw_add_entry.setChecked(True)
     d.sp_zadd_lot.setValue(40)
     d.cb_zadd_tp.setCurrentIndex(d.cb_zadd_tp.findData(2))
-    d.sw_be.setChecked(True)
-    d.cb_be_tp.setCurrentIndex(d.cb_be_tp.findData(2))
+    d.cb_be.setCurrentIndex(d.cb_be.findData("tp2"))
     d.save()
-    zk = ("zone_add", "zone_add_lot_pct", "zone_add_tp", "be_tp_n", "scale_in")
-    check([eng.settings[k] for k in zk] == [True, 40, 2, 2, False], "entrata nella zona e pareggio al TP2: salvati")
+    zk = ("follow_add_entry", "zone_add_lot_pct", "zone_add_tp", "be_tp_n", "be_on_tp1", "follow_breakeven", "be_after_points")
+    check([eng.settings[k] for k in zk] == [True, 40, 2, 2, True, False, 0], "entrata del canale e pareggio al TP2: salvati")
     keys += zk
     d = gui.SettingsDialog(win, eng, "Trading")
-    check(d.sw_zadd.isChecked() and d.cb_zadd_tp.currentData() == 2 and d.cb_be_tp.currentData() == 2, "riaprendo si rivedono")
+    check(d.sw_add_entry.isChecked() and d.cb_zadd_tp.currentData() == 2 and d.cb_be.currentData() == "tp2", "riaprendo si rivedono")
     d.reject()
     eng.settings.update({k: gui_defaults[k] for k in keys})
 

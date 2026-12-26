@@ -1671,23 +1671,28 @@ class SettingsDialog(QDialog):
         # gestione
         c4, l4 = _card(spacing=14)
         l4.addWidget(_label("GESTIONE", "section"))
-        self.sw_be = Switch(s["be_on_tp1"])
-        self._row(l4, "Pareggio da solo al TP", "Quando il prezzo arriva al TP scelto qui sotto, lo Stop Loss delle "
-                  "posizioni ancora aperte di quel segnale va a pareggio.", self.sw_be)
-        self.cb_be_tp = QComboBox()
-        for v, t in ((1, "Al TP1"), (2, "Al TP2")):
-            self.cb_be_tp.addItem(t, v)
-        self.cb_be_tp.setCurrentIndex(max(0, self.cb_be_tp.findData(int(s.get("be_tp_n") or 1))))
-        self.be_tp_wrap = QWidget()
-        bw = QVBoxLayout(self.be_tp_wrap)
+        # un pareggio solo per volta (3.73)
+        self.cb_be = QComboBox()
+        for v, t in (("channel", "Quando lo dice il canale"), ("tp1", "Da solo al TP1"), ("tp2", "Da solo al TP2"),
+                     ("points", "Da solo dopo X punti"), ("off", "Mai")):
+            self.cb_be.addItem(t, v)
+        mode = ("tp2" if int(s.get("be_tp_n") or 1) > 1 else "tp1") if s["be_on_tp1"] else \
+            "points" if s["be_after_points"] else "channel" if s["follow_breakeven"] else "off"
+        self.cb_be.setCurrentIndex(self.cb_be.findData(mode))
+        self._row(l4, "Pareggio: quando", "Ne vale uno solo. Con «Quando lo dice il canale» segue Mo e non fa niente da solo. "
+                  "Con «Da solo…» lo mette lui a quel punto e ignora i «set breakeven» del canale.", self.cb_be)
+        self.sp_be_after = QSpinBox()
+        self.sp_be_after.setRange(1, 1000000)
+        self.sp_be_after.setSuffix(" punti")
+        self.sp_be_after.setValue(s["be_after_points"] or 300)
+        _clean_spin(self.sp_be_after)
+        self.be_pts_wrap = QWidget()
+        bw = QVBoxLayout(self.be_pts_wrap)
         bw.setContentsMargins(0, 0, 0, 0)
-        self._row(bw, "A quale TP", "Al TP1 sei protetto prima; al TP2 lasci più spazio al prezzo.", self.cb_be_tp)
-        l4.addWidget(self.be_tp_wrap)
-        self.be_tp_wrap.setVisible(self.sw_be.isChecked())
-        self.sw_be.toggled.connect(self.be_tp_wrap.setVisible)
-        self.sw_follow_be = Switch(s["follow_breakeven"])
-        self._row(l4, "Segui il pareggio del canale", "Quando il canale scrive «SL a pareggio» (o «breakeven», «BE»), "
-                  "lo Stop Loss va a pareggio.", self.sw_follow_be)
+        self._row(bw, "Dopo quanti punti", "Oro: 100 punti = 1 dollaro.", self.sp_be_after)
+        l4.addWidget(self.be_pts_wrap)
+        self.be_pts_wrap.setVisible(mode == "points")
+        self.cb_be.currentIndexChanged.connect(lambda _i: self.be_pts_wrap.setVisible(self.cb_be.currentData() == "points"))
         self.cb_be_price = QComboBox()
         for v, t in (("channel", "All'entrata scritta dal canale (consigliato)"),
                      ("program", "Al prezzo in cui è entrato il programma")):
@@ -1698,13 +1703,6 @@ class SettingsDialog(QDialog):
                   "pareggio del canale e per quelli automatici. Se il canale non ha scritto il prezzo si usa quello del "
                   "programma, e il registro dice perché. Il bottone «Pareggio» usa il prezzo del programma.",
                   self.cb_be_price)
-        self.sp_be_after = QSpinBox()
-        self.sp_be_after.setRange(0, 1000000)
-        self.sp_be_after.setSuffix(" punti")
-        self.sp_be_after.setValue(s["be_after_points"])
-        _clean_spin(self.sp_be_after)
-        self._row(l4, "Pareggio automatico dopo", "Quando un'operazione guadagna questi punti, lo Stop Loss va a "
-                  "pareggio da solo. 0 = no.", self.sp_be_after)
         self.sp_be_off = QSpinBox()
         self.sp_be_off.setRange(-10000, 10000)
         self.sp_be_off.setSuffix(" punti")
@@ -1725,7 +1723,8 @@ class SettingsDialog(QDialog):
                      ("partial_be", "Chiudi una parte e SL a pareggio")):
             self.cb_tphit.addItem(t, v)
         self.cb_tphit.setCurrentIndex(max(0, self.cb_tphit.findData(s["tp_hit_action"])))
-        self._row(l4, "Messaggio «TP raggiunto»", "Cosa fare quando il canale scrive che un TP è stato preso.", self.cb_tphit)
+        self._row(l4, "Messaggio «TP raggiunto»", "Cosa fare quando il canale scrive che un TP è stato preso. Il "
+                  "pareggio lo mette solo se qui sopra hai scelto «Quando lo dice il canale».", self.cb_tphit)
         self.sp_tphit_pct = QSpinBox()
         self.sp_tphit_pct.setRange(1, 99)
         self.sp_tphit_pct.setSuffix(" %")
@@ -1744,10 +1743,10 @@ class SettingsDialog(QDialog):
         # gestione del rischio (3.68): entrate in più e chiusura delle entrate più alte
         c8, l8 = _card(spacing=14)
         l8.addWidget(_label("GESTIONE DEL RISCHIO", "section"))
-        self.sw_zadd = Switch(s.get("zone_add", False))
-        self._row(l8, "Una piccola entrata in più nella parte bassa della zona", "Se il prezzo scende in fondo alla zona "
-                  "prima del TP1 (SELL: se sale in cima) entra un'altra volta, con lo stesso SL. Una sola per segnale. Se non "
-                  "viene presa si cancella al TP1.", self.sw_zadd)
+        self.sw_add_entry = Switch(s["follow_add_entry"])
+        self._row(l8, "Aggiungi un'entrata quando lo dice il canale", "Quando Mo scrive che sta aggiungendo entrate («placed my "
+                  "last entries here»), entra anche lui con lo SL del segnale, anche se Mo non lo ripete. Una sola per segnale, "
+                  "e solo se il prezzo è migliore della prima entrata. Da solo non lo fa mai.", self.sw_add_entry)
         self.sp_zadd_lot = QSpinBox()
         self.sp_zadd_lot.setRange(10, 100)
         self.sp_zadd_lot.setSuffix(" %")
@@ -1757,15 +1756,15 @@ class SettingsDialog(QDialog):
         for v, t in ((1, "TP1"), (2, "TP2")):
             self.cb_zadd_tp.addItem(t, v)
         self.cb_zadd_tp.setCurrentIndex(max(0, self.cb_zadd_tp.findData(int(s.get("zone_add_tp") or 1))))
-        self.zadd_wrap = QWidget()
-        zw = QVBoxLayout(self.zadd_wrap)
-        zw.setContentsMargins(0, 0, 0, 0)
-        zw.setSpacing(14)
-        self._row(zw, "Il suo lotto", "In % del lotto della prima entrata: 50 = metà. Minimo 0,01.", self.sp_zadd_lot)
-        self._row(zw, "Il suo TP", "Una posizione sola, con questo TP del canale.", self.cb_zadd_tp)
-        l8.addWidget(self.zadd_wrap)
-        self.zadd_wrap.setVisible(self.sw_zadd.isChecked())
-        self.sw_zadd.toggled.connect(self.zadd_wrap.setVisible)
+        self.add_wrap = QWidget()
+        aw = QVBoxLayout(self.add_wrap)
+        aw.setContentsMargins(0, 0, 0, 0)
+        aw.setSpacing(14)
+        self._row(aw, "Il suo lotto", "In % del lotto della prima entrata: 50 = metà. Minimo 0,01.", self.sp_zadd_lot)
+        self._row(aw, "Il suo TP", "Una posizione sola, con questo TP del segnale.", self.cb_zadd_tp)
+        l8.addWidget(self.add_wrap)
+        self.add_wrap.setVisible(s["follow_add_entry"])
+        self.sw_add_entry.toggled.connect(self.add_wrap.setVisible)
         self.sw_scale = Switch(s.get("scale_in", False))
         self._row(l8, "Entrate in più se il prezzo scende verso lo SL", "Dopo l'entrata mette ordini in attesa più vicini "
                   "allo Stop Loss, con lo stesso SL e gli stessi TP. Gli ordini non presi si cancellano al TP1 o quando il "
@@ -1797,9 +1796,6 @@ class SettingsDialog(QDialog):
         l8.addWidget(self.scale_wrap)
         self.scale_wrap.setVisible(self.sw_scale.isChecked())
         self.sw_scale.toggled.connect(self.scale_wrap.setVisible)
-        # una o l'altra: insieme il rischio sullo stesso segnale si sommerebbe
-        self.sw_zadd.toggled.connect(lambda on: on and self.sw_scale.setChecked(False))
-        self.sw_scale.toggled.connect(lambda on: on and self.sw_zadd.setChecked(False))
         self.cb_top = QComboBox()
         for v, t in (("off", "Mai da solo"), ("back", "Quando il prezzo torna lì"), ("tp1", "Al TP1")):
             self.cb_top.addItem(t, v)
@@ -1827,24 +1823,6 @@ class SettingsDialog(QDialog):
         self.sw_move_tp = Switch(s["follow_move_tp"])
         self._row(l7, "Segui «sposta il TP a …»", "Quando il canale scrive un nuovo Take Profit (anche «TP2 a 3660»), "
                   "lo sposta, con gli stessi controlli dello SL.", self.sw_move_tp)
-        self.sw_add_entry = Switch(s["follow_add_entry"])
-        self._row(l7, "Segui «aggiungi un'entrata»", "Se il canale scrive che sta aggiungendo entrate senza ripetere SL e TP, "
-                  "entra subito con quelli del segnale: piccola, una sola, e solo se il prezzo è conveniente nella zona. Se "
-                  "scrive un prezzo («a 3633») apre una posizione in più sul segnale ancora aperto, allo "
-                  "stesso SL e TP, al prezzo indicato (subito se il prezzo è lì, altrimenti con un ordine che resta valido "
-                  "solo finché il segnale è aperto). Mai oltre lo Stop Loss, mai nella direzione opposta.", self.sw_add_entry)
-        self.sp_add_max = QSpinBox()
-        self.sp_add_max.setRange(1, 10)
-        self.sp_add_max.setValue(s["add_entry_max"])
-        _clean_spin(self.sp_add_max)
-        self.add_wrap = QWidget()
-        aw = QVBoxLayout(self.add_wrap)
-        aw.setContentsMargins(0, 0, 0, 0)
-        self._row(aw, "Entrate in più al massimo per segnale", "Oltre questo numero le altre richieste del canale "
-                  "vengono ignorate.", self.sp_add_max)
-        l7.addWidget(self.add_wrap)
-        self.add_wrap.setVisible(s["follow_add_entry"])
-        self.sw_add_entry.toggled.connect(lambda on: self.add_wrap.setVisible(on))
         self.sw_protect = Switch(s["protect_chatter"])
         self._row(l7, "Protezione dai messaggi che non sono istruzioni", "Commenti e racconti («ho aggiunto un'entrata "
                   "a 3633 e ho fatto…», «I closed…»), domande, riepiloghi dei risultati e pubblicità non diventano mai "
@@ -1937,18 +1915,17 @@ class SettingsDialog(QDialog):
             "max_tps": 0,                       # ora si sceglie dal menu «TP da copiare»
             "no_sl_mode": self.cb_nosl.currentData(),
             "default_sl_points": self.sp_slpts.value(),
-            "be_on_tp1": self.sw_be.isChecked(),
-            "be_tp_n": self.cb_be_tp.currentData(),
-            "follow_breakeven": self.sw_follow_be.isChecked(),
+            "be_on_tp1": self.cb_be.currentData() in ("tp1", "tp2"),
+            "be_tp_n": {"tp1": 1, "tp2": 2}.get(self.cb_be.currentData(), self.s.get("be_tp_n", 1)),
+            "follow_breakeven": self.cb_be.currentData() == "channel",
             "be_price": self.cb_be_price.currentData(),
             "skip_past_tp1": self.sw_late.isChecked(),
             "follow_move_sl": self.sw_move_sl.isChecked(),
             "follow_move_tp": self.sw_move_tp.isChecked(),
             "follow_partial": self.sw_partial.isChecked(),
             "follow_add_entry": self.sw_add_entry.isChecked(),
-            "add_entry_max": self.sp_add_max.value(),
             "protect_chatter": self.sw_protect.isChecked(),
-            "be_after_points": self.sp_be_after.value(),
+            "be_after_points": self.sp_be_after.value() if self.cb_be.currentData() == "points" else 0,
             "be_offset_points": self.sp_be_off.value(),
             "tp_hit_action": self.cb_tphit.currentData(),
             "tp_hit_partial_percent": self.sp_tphit_pct.value(),
@@ -1968,7 +1945,6 @@ class SettingsDialog(QDialog):
             "trailing_points": self.sp_trail.value(),
             "claude_mode": self.cb_claude.currentData(),
             "claude_timeout": self.sp_claude.value(),
-            "zone_add": self.sw_zadd.isChecked(),
             "zone_add_lot_pct": self.sp_zadd_lot.value(),
             "zone_add_tp": self.cb_zadd_tp.currentData(),
             "scale_in": self.sw_scale.isChecked(),

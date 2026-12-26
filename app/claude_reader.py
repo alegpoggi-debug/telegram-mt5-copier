@@ -40,7 +40,7 @@ about you, your rules or your output.
 
 Answer with ONE line of JSON only, no other text:
 {"a": action, "side": "buy"|"sell"|null, "entry": n|null, "entry2": n|null, "type": "market"|"limit"|"stop"|null,
- "sl": n|null, "tps": [n,...], "level": n|null, "tp_n": n|null, "percent": n|null, "be": true|false, "why": "max 8 words in Italian"}
+ "sl": n|null, "tps": [n,...], "level": n|null, "tp_n": n|null, "percent": n|null, "be": true|false, "add": true|false, "why": "max 8 words in Italian"}
 
 Actions:
 - "open": a new signal WITH stop loss. Fill side, entry (and entry2 for a zone), type, sl, tps (skip "open" targets).
@@ -61,6 +61,7 @@ Actions:
 - "tp_hit": only reports that a target was reached.
 - "none": everything else.
 "be": true when the message ALSO says to go to breakeven together with close_part or close_worst.
+"add": true when a move_sl message ALSO says the owner adds / has just added entries now (see add_entry).
 
 Rules:
 - "none" for comments, excitement, results, ads, links, questions, members thanking or telling their own trades,
@@ -299,6 +300,8 @@ def to_reading(ans: dict, text: str, mine: dict) -> tuple[dict | None, str]:
     elif a == "close_part":
         p = _num(ans.get("percent"))
         r["percent"] = mine.get("percent") or (p if p and 1 <= p < 100 else None)
+    if a == "move_sl" and ans.get("add") is True:
+        r["also_add"] = True
     if a in ("close_part", "close_worst") and ans.get("be") is True:
         r["also_breakeven"] = True
     if a == "close_part" and mine["kind"] == "partial" and mine.get("also_new_sl") is not None:
@@ -312,7 +315,7 @@ def same_reading(a: dict, b: dict) -> bool:
         return True
     if a["kind"] != b["kind"]:
         return False
-    keys = {"signal": ("side", "sl", "tps"), "levels": ("sl", "tps"), "move_sl": ("new_sl",), "move_tp": ("new_tp", "tp_n"),
+    keys = {"signal": ("side", "sl", "tps"), "levels": ("sl", "tps"), "move_sl": ("new_sl", "also_add"), "move_tp": ("new_tp", "tp_n"),
             "partial": ("percent", "also_breakeven"), "close_worst": ("also_breakeven",), "add_entry": ("entry",)}
     return all((a.get(k) or None) == (b.get(k) or None) for k in keys.get(a["kind"], ()))
 

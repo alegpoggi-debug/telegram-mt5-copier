@@ -119,6 +119,7 @@ DEFAULTS = {
     # Gestione automatica
     "be_on_tp1": True,
     "be_tp_n": 1,                    # pareggio dopo il TP1 o il TP2 del canale
+    "be_before_one": {},             # com'erano i pareggi prima della 3.73 (adesso se ne sceglie uno solo)
     "be_offset_points": 10,
     "be_after_points": 0,
     "trailing_points": 0,
@@ -128,15 +129,15 @@ DEFAULTS = {
     "scale_in_count": 2,             # quante entrate in più al massimo per segnale
     "scale_in_sl_points": 300,       # l'ultima entrata in più a questi punti dallo SL
     "scale_in_lot_pct": 100,         # lotto di ogni entrata in più, in % di quello della prima
-    "zone_add": False,               # una piccola entrata in più nella parte bassa della zona (3.72)
-    "zone_add_lot_pct": 50,          # il suo lotto, in % della prima (minimo 0,01)
-    "zone_add_tp": 1,                # il suo TP: 1 o 2
+    "zone_add": False,               # non più usata dalla 3.73: l'entrata in più si mette solo quando lo dice il canale
+    "zone_add_lot_pct": 50,          # entrata in più chiesta dal canale: lotto in % della prima (minimo 0,01)
+    "zone_add_tp": 1,                # … e il suo TP: 1 o 2
     "close_top_mode": "off",         # chiudi le entrate più alte: off / back (prezzo tornato lì) / tp1 (al TP1)
     "follow_close_worst": False,     # «close worst/top entries» del canale: chiude le entrate più alte
     # Messaggi del canale
     "updates_target": "last_signal",
     "follow_edits": True,
-    "follow_breakeven": True,
+    "follow_breakeven": False,       # un pareggio solo per volta: vedi one_breakeven
     "be_price": "channel",            # pareggio: esattamente all'entrata scritta dal canale ("program" = dove è entrato)
     "follow_close": True,
     "follow_partial": True,
@@ -223,11 +224,8 @@ SCHEMA = {
         ("trailing_step_points", "Passo del trailing (punti)", "int", (1, 100000), None),
     ],
     "Gestione del rischio": [
-        ("zone_add", "Una piccola entrata in più nella parte bassa della zona", "bool", None,
-         "Se il prezzo scende in fondo alla zona del segnale prima del TP1 (SELL: se sale in cima), entra un'altra volta con "
-         "un lotto piccolo e lo stesso SL. Una sola per segnale; se non viene presa si cancella al TP1."),
-        ("zone_add_lot_pct", "Il suo lotto (% della prima)", "int", (10, 100), "Minimo 0,01."),
-        ("zone_add_tp", "Il suo TP", "choice", [(1, "TP1"), (2, "TP2")], None),
+        ("zone_add_lot_pct", "Entrata in più chiesta dal canale: lotto (% della prima)", "int", (10, 100), "Minimo 0,01."),
+        ("zone_add_tp", "Entrata in più chiesta dal canale: TP", "choice", [(1, "TP1"), (2, "TP2")], None),
         ("scale_in", "Entrate in più se il prezzo scende verso lo SL", "bool", None,
          "Dopo l'entrata del segnale mette degli ordini in attesa più vicini allo Stop Loss, con lo stesso SL e gli stessi "
          "TP: se il prezzo scende un po' prima di ripartire entri anche lì, a un prezzo migliore. Gli ordini non presi si "
@@ -365,6 +363,19 @@ OLD_DEFAULTS = {"kw_move_sl": "MOVE SL, NEW SL, NUOVO SL, SPOSTA SL, SPOSTATE SL
                                     "TAKE PARTIAL, SECURE PROFIT"}
 
 
+def one_breakeven(data: dict, changed: dict | None = None):
+    """Un solo pareggio per volta (3.73): da solo al TP, da solo dopo X punti, oppure quando lo dice il canale. Se ne
+    risulta più d'uno resta quello appena acceso, altrimenti il primo nell'ordine qui sotto."""
+    keys = ("be_on_tp1", "be_after_points", "follow_breakeven")
+    on = [k for k in keys if data.get(k)]
+    if len(on) < 2:
+        return
+    new = [k for k in on if changed and changed.get(k)] or on
+    for k in on:
+        if k != new[0]:
+            data[k] = 0 if k == "be_after_points" else False
+
+
 class SettingsStore:
     def __init__(self, path: Path):
         self.path = path
@@ -396,6 +407,10 @@ class SettingsStore:
                     saved[k] = DEFAULTS[k]
             self.data.update({k: v for k, v in saved.items() if k in DEFAULTS})
             self.merged_from = merge_channel_overrides(self.data)
+            if not self.data.get("be_before_one"):           # le scelte di prima restano scritte qui
+                self.data["be_before_one"] = {k: self.data.get(k) for k in ("be_on_tp1", "be_after_points",
+                                                                            "follow_breakeven")}
+            one_breakeven(self.data)
         else:
             self.data["overrides_merged"] = True        # installazione nuova: niente da unire
         self.save()
@@ -418,6 +433,7 @@ class SettingsStore:
             for k, v in changes.items():
                 if k in DEFAULTS:
                     self.data[k] = v
+            one_breakeven(self.data, changes)
             self._save_locked()
 
     def save(self):

@@ -189,6 +189,7 @@ async def main():
         ea.positions.clear()
         ea.orders.clear()
         base = {k: v for k, v in DEFAULTS.items() if not k.startswith("tg_")}
+        base.update(be_on_tp1=False, follow_breakeven=True)       # un pareggio solo: quello del canale
         base.update({"mt5_dir": str(common), "dry_run": False, "ignore_duplicates": False, "days": list(range(7))})
         base.update(kw)
         eng._seen.clear()

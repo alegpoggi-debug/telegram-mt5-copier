@@ -1094,7 +1094,8 @@ def describe(r: dict) -> str:
                 f"entrata {entry}, SL {sl}, TP {tps}{extra}")
     return {
         "breakeven": "Gestione: SL a pareggio",
-        "move_sl": (f"Gestione: nuovo SL a {r.get('new_sl'):g}" if r.get("new_sl") is not None else
+        "move_sl": (f"Gestione: nuovo SL a {r.get('new_sl'):g}"
+                    + (" + entrata in più" if r.get("also_add") else "") if r.get("new_sl") is not None else
                     f"Gestione: SL al TP{r['sl_tp_n']}" if r.get("sl_tp_n") else "Gestione: nuovo SL"),
         "move_tp": (f"Gestione: nuovo TP{r.get('tp_n') or ''} a {r.get('new_tp'):g}" if r.get("new_tp") is not None
                     else "Gestione: nuovo TP"),
