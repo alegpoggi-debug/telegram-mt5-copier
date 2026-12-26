@@ -1672,8 +1672,19 @@ class SettingsDialog(QDialog):
         c4, l4 = _card(spacing=14)
         l4.addWidget(_label("GESTIONE", "section"))
         self.sw_be = Switch(s["be_on_tp1"])
-        self._row(l4, "Pareggio dopo il primo TP", "Quando una posizione di un segnale chiude in TP, "
-                  "lo Stop Loss delle altre va a pareggio.", self.sw_be)
+        self._row(l4, "Pareggio da solo al TP", "Quando il prezzo arriva al TP scelto qui sotto, lo Stop Loss delle "
+                  "posizioni ancora aperte di quel segnale va a pareggio.", self.sw_be)
+        self.cb_be_tp = QComboBox()
+        for v, t in ((1, "Al TP1"), (2, "Al TP2")):
+            self.cb_be_tp.addItem(t, v)
+        self.cb_be_tp.setCurrentIndex(max(0, self.cb_be_tp.findData(int(s.get("be_tp_n") or 1))))
+        self.be_tp_wrap = QWidget()
+        bw = QVBoxLayout(self.be_tp_wrap)
+        bw.setContentsMargins(0, 0, 0, 0)
+        self._row(bw, "A quale TP", "Al TP1 sei protetto prima; al TP2 lasci più spazio al prezzo.", self.cb_be_tp)
+        l4.addWidget(self.be_tp_wrap)
+        self.be_tp_wrap.setVisible(self.sw_be.isChecked())
+        self.sw_be.toggled.connect(self.be_tp_wrap.setVisible)
         self.sw_follow_be = Switch(s["follow_breakeven"])
         self._row(l4, "Segui il pareggio del canale", "Quando il canale scrive «SL a pareggio» (o «breakeven», «BE»), "
                   "lo Stop Loss va a pareggio.", self.sw_follow_be)
@@ -1733,6 +1744,28 @@ class SettingsDialog(QDialog):
         # gestione del rischio (3.68): entrate in più e chiusura delle entrate più alte
         c8, l8 = _card(spacing=14)
         l8.addWidget(_label("GESTIONE DEL RISCHIO", "section"))
+        self.sw_zadd = Switch(s.get("zone_add", False))
+        self._row(l8, "Una piccola entrata in più nella parte bassa della zona", "Se il prezzo scende in fondo alla zona "
+                  "prima del TP1 (SELL: se sale in cima) entra un'altra volta, con lo stesso SL. Una sola per segnale. Se non "
+                  "viene presa si cancella al TP1.", self.sw_zadd)
+        self.sp_zadd_lot = QSpinBox()
+        self.sp_zadd_lot.setRange(10, 100)
+        self.sp_zadd_lot.setSuffix(" %")
+        self.sp_zadd_lot.setValue(int(s.get("zone_add_lot_pct", 50)))
+        _clean_spin(self.sp_zadd_lot)
+        self.cb_zadd_tp = QComboBox()
+        for v, t in ((1, "TP1"), (2, "TP2")):
+            self.cb_zadd_tp.addItem(t, v)
+        self.cb_zadd_tp.setCurrentIndex(max(0, self.cb_zadd_tp.findData(int(s.get("zone_add_tp") or 1))))
+        self.zadd_wrap = QWidget()
+        zw = QVBoxLayout(self.zadd_wrap)
+        zw.setContentsMargins(0, 0, 0, 0)
+        zw.setSpacing(14)
+        self._row(zw, "Il suo lotto", "In % del lotto della prima entrata: 50 = metà. Minimo 0,01.", self.sp_zadd_lot)
+        self._row(zw, "Il suo TP", "Una posizione sola, con questo TP del canale.", self.cb_zadd_tp)
+        l8.addWidget(self.zadd_wrap)
+        self.zadd_wrap.setVisible(self.sw_zadd.isChecked())
+        self.sw_zadd.toggled.connect(self.zadd_wrap.setVisible)
         self.sw_scale = Switch(s.get("scale_in", False))
         self._row(l8, "Entrate in più se il prezzo scende verso lo SL", "Dopo l'entrata mette ordini in attesa più vicini "
                   "allo Stop Loss, con lo stesso SL e gli stessi TP. Gli ordini non presi si cancellano al TP1 o quando il "
@@ -1764,6 +1797,9 @@ class SettingsDialog(QDialog):
         l8.addWidget(self.scale_wrap)
         self.scale_wrap.setVisible(self.sw_scale.isChecked())
         self.sw_scale.toggled.connect(self.scale_wrap.setVisible)
+        # una o l'altra: insieme il rischio sullo stesso segnale si sommerebbe
+        self.sw_zadd.toggled.connect(lambda on: on and self.sw_scale.setChecked(False))
+        self.sw_scale.toggled.connect(lambda on: on and self.sw_zadd.setChecked(False))
         self.cb_top = QComboBox()
         for v, t in (("off", "Mai da solo"), ("back", "Quando il prezzo torna lì"), ("tp1", "Al TP1")):
             self.cb_top.addItem(t, v)
@@ -1792,7 +1828,9 @@ class SettingsDialog(QDialog):
         self._row(l7, "Segui «sposta il TP a …»", "Quando il canale scrive un nuovo Take Profit (anche «TP2 a 3660»), "
                   "lo sposta, con gli stessi controlli dello SL.", self.sw_move_tp)
         self.sw_add_entry = Switch(s["follow_add_entry"])
-        self._row(l7, "Segui «aggiungi un'entrata a …»", "Apre una posizione in più sul segnale ancora aperto, allo "
+        self._row(l7, "Segui «aggiungi un'entrata»", "Se il canale scrive che sta aggiungendo entrate senza ripetere SL e TP, "
+                  "entra subito con quelli del segnale: piccola, una sola, e solo se il prezzo è conveniente nella zona. Se "
+                  "scrive un prezzo («a 3633») apre una posizione in più sul segnale ancora aperto, allo "
                   "stesso SL e TP, al prezzo indicato (subito se il prezzo è lì, altrimenti con un ordine che resta valido "
                   "solo finché il segnale è aperto). Mai oltre lo Stop Loss, mai nella direzione opposta.", self.sw_add_entry)
         self.sp_add_max = QSpinBox()
@@ -1900,6 +1938,7 @@ class SettingsDialog(QDialog):
             "no_sl_mode": self.cb_nosl.currentData(),
             "default_sl_points": self.sp_slpts.value(),
             "be_on_tp1": self.sw_be.isChecked(),
+            "be_tp_n": self.cb_be_tp.currentData(),
             "follow_breakeven": self.sw_follow_be.isChecked(),
             "be_price": self.cb_be_price.currentData(),
             "skip_past_tp1": self.sw_late.isChecked(),
@@ -1929,6 +1968,9 @@ class SettingsDialog(QDialog):
             "trailing_points": self.sp_trail.value(),
             "claude_mode": self.cb_claude.currentData(),
             "claude_timeout": self.sp_claude.value(),
+            "zone_add": self.sw_zadd.isChecked(),
+            "zone_add_lot_pct": self.sp_zadd_lot.value(),
+            "zone_add_tp": self.cb_zadd_tp.currentData(),
             "scale_in": self.sw_scale.isChecked(),
             "scale_in_count": self.sp_scale_n.value(),
             "scale_in_sl_points": self.sp_scale_pts.value(),

@@ -53,7 +53,11 @@ Actions:
 - "close_worst": close only the worst/top/first entries, or reduce risk that way.
 - "close_all": close everything now, or the channel says it is completely out of the trade.
 - "cancel": cancel pending orders.
-- "add_entry": add one more entry at the price in "entry" to the trade already open.
+- "add_entry": the owner tells to add, or is adding / has just added, entries to the trade already open: "add positions
+  now", "place entries at the bottom of the zone", "placed my last entries here", "filled the zone a bit more now".
+  "entry" only if the message orders to enter at an exact price ("add entry at 4416"), otherwise null (= now).
+  Not when they say NOT to add, to wait, or not much was placed; nor when the price has already left the entries
+  ("filled the zone and now above all entries"), or it tells how a finished trade went.
 - "tp_hit": only reports that a target was reached.
 - "none": everything else.
 "be": true when the message ALSO says to go to breakeven together with close_part or close_worst.
@@ -289,9 +293,9 @@ def to_reading(ans: dict, text: str, mine: dict) -> tuple[dict | None, str]:
         if a == "move_tp" and n and n == int(n) and n <= 10:
             r["tp_n"] = int(n)
     elif a == "add_entry":
-        if entry is None or bad(entry):
+        if bad(entry):
             return None, "prezzo che nel messaggio non c'è"
-        r.update(entry=entry, side=side)
+        r.update(entry=entry, side=side)                   # senza prezzo = adesso, con SL e TP del segnale
     elif a == "close_part":
         p = _num(ans.get("percent"))
         r["percent"] = mine.get("percent") or (p if p and 1 <= p < 100 else None)

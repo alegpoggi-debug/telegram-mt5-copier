@@ -118,6 +118,7 @@ DEFAULTS = {
     "symbol_aliases": DEFAULT_ALIASES,
     # Gestione automatica
     "be_on_tp1": True,
+    "be_tp_n": 1,                    # pareggio dopo il TP1 o il TP2 del canale
     "be_offset_points": 10,
     "be_after_points": 0,
     "trailing_points": 0,
@@ -127,6 +128,9 @@ DEFAULTS = {
     "scale_in_count": 2,             # quante entrate in più al massimo per segnale
     "scale_in_sl_points": 300,       # l'ultima entrata in più a questi punti dallo SL
     "scale_in_lot_pct": 100,         # lotto di ogni entrata in più, in % di quello della prima
+    "zone_add": False,               # una piccola entrata in più nella parte bassa della zona (3.72)
+    "zone_add_lot_pct": 50,          # il suo lotto, in % della prima (minimo 0,01)
+    "zone_add_tp": 1,                # il suo TP: 1 o 2
     "close_top_mode": "off",         # chiudi le entrate più alte: off / back (prezzo tornato lì) / tp1 (al TP1)
     "follow_close_worst": False,     # «close worst/top entries» del canale: chiude le entrate più alte
     # Messaggi del canale
@@ -210,13 +214,20 @@ SCHEMA = {
         ("symbol_aliases", "Nomi alternativi (uno per riga: NOME_CANALE=NOME_BROKER)", "text", None, "Il suffisso del broker (es. .m, .pro) viene trovato da solo."),
     ],
     "Gestione automatica": [
-        ("be_on_tp1", "Quando una posizione chiude al TP, sposta le altre dello stesso segnale a pareggio", "bool", None, None),
+        ("be_on_tp1", "Pareggio da solo quando il prezzo arriva al TP", "bool", None,
+         "Le posizioni ancora aperte del segnale vanno a pareggio."),
+        ("be_tp_n", "A quale TP", "choice", [(1, "Al TP1"), (2, "Al TP2")], None),
         ("be_offset_points", "Pareggio + (punti)", "int", (-10000, 10000), "Lo SL va al prezzo di entrata più questi punti, per coprire commissioni."),
         ("be_after_points", "Sposta a pareggio dopo X punti di profitto (0 = no)", "int", (0, 1000000), None),
         ("trailing_points", "Trailing stop a X punti (0 = no)", "int", (0, 1000000), None),
         ("trailing_step_points", "Passo del trailing (punti)", "int", (1, 100000), None),
     ],
     "Gestione del rischio": [
+        ("zone_add", "Una piccola entrata in più nella parte bassa della zona", "bool", None,
+         "Se il prezzo scende in fondo alla zona del segnale prima del TP1 (SELL: se sale in cima), entra un'altra volta con "
+         "un lotto piccolo e lo stesso SL. Una sola per segnale; se non viene presa si cancella al TP1."),
+        ("zone_add_lot_pct", "Il suo lotto (% della prima)", "int", (10, 100), "Minimo 0,01."),
+        ("zone_add_tp", "Il suo TP", "choice", [(1, "TP1"), (2, "TP2")], None),
         ("scale_in", "Entrate in più se il prezzo scende verso lo SL", "bool", None,
          "Dopo l'entrata del segnale mette degli ordini in attesa più vicini allo Stop Loss, con lo stesso SL e gli stessi "
          "TP: se il prezzo scende un po' prima di ripartire entri anche lì, a un prezzo migliore. Gli ordini non presi si "

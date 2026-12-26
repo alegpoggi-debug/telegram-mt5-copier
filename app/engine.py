@@ -73,7 +73,7 @@ class SignalDB:
             "channel": channel, "chat_id": chat_id, "msg_id": msg_id, "text": text[:1500],
             "time": dt.datetime.now().isoformat(timespec="seconds"), "tickets": [],
             "side": parsed.get("side"), "symbol": parsed.get("symbol"), "sl": parsed.get("sl"), "tps": parsed.get("tps"),
-            "entry": parsed.get("entry"),
+            "entry": parsed.get("entry"), "entry2": parsed.get("entry2"),
         }
         # tengo solo gli ultimi 500 segnali
         if len(self.data["signals"]) > 500:
@@ -634,7 +634,7 @@ class Engine:
                         "nel messaggio dopo (se non arrivano non apro niente)"]
             key = self.db.new(channel, cid, msg_id, text, r)
             out = await self.open_signal(r, s, key)
-            return out + await self._place_scale_ins(key, s)
+            return out + await self._place_scale_ins(key, s) + await self._zone_add(key, s)
         if kind in ("none", "ignore"):
             return []
         w = self.waiting.get(cid)
@@ -647,7 +647,7 @@ class Engine:
                     return [f"livelli per il segnale senza SL non validi ({why}): non apro niente"]
                 key = self.db.new(channel, cid, w["msg_id"], w["text"] + "\n" + text, r2)
                 out = ["segnale completato con SL e TP del messaggio dopo"] + await self.open_signal(r2, s, key)
-                return out + await self._place_scale_ins(key, s)
+                return out + await self._place_scale_ins(key, s) + await self._zone_add(key, s)
             if kind == "levels" and age <= 1800:
                 return ["livelli arrivati troppo tardi per il segnale senza SL: non apro e non tocco altre operazioni"]
         if kind == "levels":
@@ -842,6 +842,103 @@ class Engine:
             self.db.save()
         return out
 
+    async def _zone_add(self, key, s, now: bool = False) -> list[str]:
+        """«Una piccola entrata in più nella parte bassa della zona» (3.72): UNA posizione in più per segnale, con lo
+        stesso SL, il TP scelto (1 o 2) e un lotto più piccolo.
+        - da sola (now=False): ordine in attesa nell'ultimo quarto della zona dalla parte dello SL (BUY: in basso,
+          SELL: in alto), mai più vicino allo SL di «min_sl_distance_pips»;
+        - now=True: il canale scrive che sta aggiungendo entrate («placed my last entries here»), senza prezzo, SL e TP:
+          entra subito, ma solo se il prezzo è dentro la zona e più conveniente della prima entrata."""
+        if (not now and not s.get("zone_add")) or s["reverse"]:
+            return []
+        name = "entrata in più nella zona"
+        sig = self.db.get(key) or {}
+        if sig.get("zone_added"):
+            return [f"{name}: per questo segnale c'è già, non ne aggiungo altre"] if now else []
+        if not sig.get("tickets"):
+            return []
+        own = [t for t in sig["tickets"] if t not in (sig.get("add_tickets") or [])]
+        mine = []
+        for _i in range(8):                       # le posizioni appena aperte compaiono nello stato tra un attimo
+            mine = [p for p in self.my_positions() if p["ticket"] in own]
+            if mine or self.bridge is None or any(o["ticket"] in own for o in self.my_orders()):
+                break
+            await asyncio.sleep(0.4)
+            self.state = self.bridge.read_state()
+        if not mine:
+            if not now and any(o["ticket"] in own for o in self.my_orders()):
+                sig["zone_later"] = True          # la prima entrata è ancora in attesa: ci si riprova quando entra
+                self.db.save()
+            return [f"{name}: la prima entrata non è ancora aperta"] if now else []
+        sig.pop("zone_later", None)
+        e1, e2 = sig.get("entry"), sig.get("entry2")
+        if not e1 or not e2 or e1 == e2:
+            return [f"{name}: il segnale non ha una zona, non la metto"]
+        side, sym = mine[0]["side"], mine[0]["symbol"]
+        sgn = 1 if side == "buy" else -1
+        pt = self._point(sym) or 0.01
+        near, far = (max(e1, e2), min(e1, e2)) if side == "buy" else (min(e1, e2), max(e1, e2))
+        height = abs(near - far)
+        best = min((p["price_open"] for p in mine), key=lambda x: sgn * x)
+        sl = next((p["sl"] for p in mine if p.get("sl")), None) or sig.get("sl")      # quello di adesso
+        if not sl:
+            return [f"{name}: il segnale non ha uno Stop Loss, non la metto"]
+        floor = sl + sgn * (max(0, int(s.get("min_sl_distance_pips") or 0)) + 1) * 10 * pt
+        level = far + sgn * height * 0.25
+        if sgn * (floor - level) > 0:
+            level = floor
+        if now:
+            q = await self._quote(sym) if self.bridge is not None else None
+            info = ((self.state or {}).get("symbols") or {}).get(sym) or {}
+            price = (q[1] if side == "buy" else q[0]) if q else \
+                (info.get("ask" if side == "buy" else "bid") or mine[0].get("price_current"))
+            if not price:
+                return [f"{name}: prezzo attuale non disponibile, non la metto"]
+            if sgn * (floor - price) > 0:
+                return [f"{name}: prezzo {price:g} troppo vicino allo Stop Loss {sl:g}, non la metto"]
+            if sgn * (far - price) > height * 0.1:
+                return [f"{name}: prezzo {price:g} già fuori dalla zona, non la metto"]
+            level = price
+        if sgn * (best - level) < height * 0.25 - pt / 2:
+            return [f"{name}: a {level:g} non sarebbe più conveniente della prima ({best:g}), non la metto"]
+        tps = sorted({float(x) for x in (sig.get("tps") or []) if isinstance(x, (int, float)) and x}, reverse=side == "sell")
+        if not tps:
+            return [f"{name}: il segnale non ha un TP, non la metto"]
+        n = min(len(tps), max(1, int(s.get("zone_add_tp") or 1)))
+        pct = max(10, min(100, int(s.get("zone_add_lot_pct") or 50)))
+        lot = max(0.01, int(max(p["volume"] for p in mine) * pct + 1e-6) / 100)
+        s2 = dict(s, order_type_mode="as_signal", pending_expiry_min=0, multi_tp_mode="split", tp_pick=[], max_tps=0,
+                  lot_split="", lot_mode="fixed", fixed_lot=lot, sl_adjust_points=0,
+                  max_trades_per_symbol=max(s["max_trades_per_symbol"], s["max_open_trades"]))
+        level = round(level, 2 if pt >= 0.01 - 1e-9 else 5)
+        r2 = {"kind": "signal", "side": side, "symbol": sig.get("symbol") or sym, "order_type": "market" if now else "limit",
+              "entry": level, "entry2": None, "sl": sl, "tps": [tps[n - 1]], "percent": None, "new_sl": None,
+              "info": "entrata in più"}
+        before = set(sig.get("tickets") or [])
+        # le posizioni appena aperte forse non sono ancora tutte nello stato: contano lo stesso nei limiti
+        seen = {x["ticket"] for x in self.my_positions() + self.my_orders()}
+        unseen = [t for t in own if t not in seen] if time.time() - self._zone_t(sig) < 20 else []
+        s2["max_open_trades"] = max(0, s2["max_open_trades"] - len(unseen))
+        out = [f"{name}: {lot:g} lotti {'subito' if now else 'in attesa'} a {level:g}, SL {sl:g}, TP{n} {tps[n - 1]:g}"]
+        out += await self.open_signal(r2, s2, key)
+        sig = self.db.get(key) or sig
+        new_t = [t for t in (sig.get("tickets") or []) if t not in before]
+        if new_t:
+            sig["zone_added"] = True
+            sig["add_tickets"] = list(sig.get("add_tickets") or []) + new_t
+            sig["scale_tickets"] = list(sig.get("scale_tickets") or []) + new_t       # al TP1 si cancella se non presa
+            sig["scale_own"] = [p["ticket"] for p in mine]
+            sig["add_entries"] = dict(sig.get("add_entries") or {}, **{str(t): level for t in new_t})
+            self.db.save()
+        return out
+
+    @staticmethod
+    def _zone_t(sig) -> float:
+        try:
+            return dt.datetime.fromisoformat(str(sig.get("time"))).timestamp()
+        except ValueError:
+            return 0.0
+
     def _level_groups(self, items) -> list[list]:
         """Posizioni dello stesso segnale divise per livello di entrata, dalla peggiore alla migliore (BUY: dalla
         più alta). Livelli «diversi» = distanti almeno il 15% della distanza entrata-SL (e 2 volte lo spread)."""
@@ -939,7 +1036,19 @@ class Engine:
             tps = [float(x) for x in (sig.get("tps") or []) if isinstance(x, (int, float)) and x]
             tp1 = (min(tps) if buy else max(tps)) if tps else None
             at_tp1 = tp1 is not None and ((buy and px >= tp1) or (not buy and px <= tp1))
+            if sig.get("zone_later") and not at_tp1:
+                for x in await self._zone_add(key, s):
+                    self.ui.on_log(f"  → {x}", "trade")
+            await self._be_at_tp(key, sig, items, tps, s)
             waiting = [o for o in orders if o["ticket"] in (sig.get("scale_tickets") or [])]
+            # SL già oltre l'ordine (pareggio): prima si chiuderebbe tutto, poi si aprirebbe quella da sola → via
+            if waiting and sig.get("zone_added") and all(p.get("sl") for p in items):
+                past = [o for o in waiting if all((p["sl"] >= o["price"]) if buy else (p["sl"] <= o["price"]) for p in items)]
+                if past:
+                    self.ui.on_log(f"Segnale #{key} già protetto: cancello l'entrata in più non presa", "ok")
+                    for x in await self.cancel([o["ticket"] for o in past]):
+                        self.ui.on_log(f"  → {x}", "trade")
+                    waiting = [o for o in waiting if o not in past]
             # al TP1, oppure una delle prime posizioni si è già chiusa (TP toccato solo per un attimo, o chiusa da te)
             still = {p["ticket"] for p in items}
             gone = any(t not in still for t in (sig.get("scale_own") or []))
@@ -963,6 +1072,33 @@ class Engine:
                 for x in await self._close_top([("pos", p) for p in items], s, why):
                     self.ui.on_log(f"  → {x}", "trade")
 
+    async def _be_at_tp(self, key, sig, items, tps, s):
+        """«Pareggio dopo il TP1 / TP2»: quando il prezzo tocca quel TP del canale, anche se nessuna tua posizione ha
+        proprio quel TP. Una volta per segnale; mai per posizioni aperte quando il prezzo era già oltre."""
+        if not s.get("be_on_tp1") or sig.get("be_touched") or not tps:
+            return
+        buy = items[0]["side"] == "buy"
+        lv = self._be_tp_level(tps, buy, s)
+        px = items[0]["price_current"]
+        if (px < lv) if buy else (px > lv):
+            return
+        if any((p["price_open"] >= lv) if buy else (p["price_open"] <= lv) for p in items):
+            return
+        rest = [p["ticket"] for p in items if not p.get("tp") or ((p["tp"] > px) if buy else (p["tp"] < px))]
+        if not rest:
+            return
+        sig["be_touched"] = True
+        self.db.save()
+        n = min(len(tps), max(1, int(s.get("be_tp_n") or 1)))
+        self.ui.on_log(f"Segnale #{key}: prezzo al TP{n} ({lv:g}), sposto a pareggio le posizioni aperte", "ok")
+        for x in await self.breakeven(rest, channel=True):
+            self.ui.on_log(f"  → {x}", "trade")
+
+    @staticmethod
+    def _be_tp_level(tps, buy: bool, s) -> float:
+        lv = sorted({float(x) for x in tps}, reverse=not buy)
+        return lv[min(len(lv), max(1, int(s.get("be_tp_n") or 1))) - 1]
+
     async def _add_entry(self, r, s, targets) -> list[str]:
         """«Aggiungi un'entrata a 3633»: una posizione in più sullo stesso segnale (stesso SL e stessi TP, se il
         messaggio non ne dà altri), al prezzo indicato: subito se il prezzo è già lì, altrimenti con un ordine
@@ -975,6 +1111,10 @@ class Engine:
             return ["nessun segnale aperto a cui aggiungere l'entrata"]
         key = max(keys)
         sig = self.db.get(key) or {}
+        if r.get("entry") is None:            # «placed my last entries here»: niente prezzo, SL e TP → quelli del segnale
+            if r.get("side") and sig.get("side") and r["side"] != sig["side"]:
+                return [f"il messaggio dice {r['side'].upper()} ma il segnale è {sig['side'].upper()}: entrata non aggiunta"]
+            return await self._zone_add(key, s, now=True)
         done = int(sig.get("adds", 0))
         if done >= max(1, int(s["add_entry_max"])):
             return [f"entrate aggiunte già al massimo ({done}) per questo segnale"]
@@ -1778,6 +1918,17 @@ class Engine:
                 k = self.db.key_for(t, old["comment"])
                 if not k:
                     continue
+                sig = self.db.get(k) or {}
+                if sig.get("be_touched"):
+                    continue                          # pareggio già messo quando il prezzo ha toccato il TP
+                ps = self.pos_settings(old)
+                lvs = [float(x) for x in (sig.get("tps") or []) if isinstance(x, (int, float)) and x]
+                if int(ps.get("be_tp_n") or 1) > 1 and lvs:       # «dopo il TP2»: il TP1 non basta
+                    buy = old["side"] == "buy"
+                    lv = self._be_tp_level(lvs, buy, ps)
+                    tol = (abs(float(ps.get("tp_adjust_points") or 0)) + 1) * (self._point(old["symbol"]) or 0.01)
+                    if (tp < lv - tol) if buy else (tp > lv + tol):
+                        continue
                 others = [p["ticket"] for p in positions.values() if self.db.key_for(p["ticket"], p["comment"]) == k]
                 if others:
                     self.ui.on_log(f"TP preso su #{t}: sposto a pareggio le altre posizioni del segnale #{k}", "ok")

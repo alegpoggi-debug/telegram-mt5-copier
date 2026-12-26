@@ -332,6 +332,129 @@ async def engine_tests():
     await send("CLOSING ALL NOWWW")
     check(not pos() and not ea.orders, "«closing all»: chiuse le posizioni e cancellate le entrate in più")
 
+    # ---- una piccola entrata in più nella parte bassa della zona (zona 2000-1997, SL 1994 → ultimo quarto: 1997.75)
+    Z = dict(tp_pick=[1, 2], fixed_lot=0.04, min_sl_distance_pips=30, max_total_lots=5)
+
+    async def tick(price=None):
+        if price is not None:
+            await at(price)
+        await eng._auto_manage()
+        await refresh()
+    await reset(**Z)
+    await at(2000.0)
+    await send(FULL)
+    check(not ea.orders, "zona: di base spenta")
+    await reset(zone_add=True, **Z)
+    await at(2000.0)
+    await send(FULL)
+    o = list(ea.orders.values())
+    check(len(o) == 1 and (round(o[0]["price"], 2), o[0]["sl"], o[0]["tp"], o[0]["volume"]) == (1997.75, 1994, 2003, 0.02),
+          "zona: un ordine in basso, stesso SL, TP1, metà lotto", o)
+    fill(list(ea.orders)[0])
+    await tick(1997.7)
+    check(len(pos()) == 3, "zona: presa")
+    await tick(2003.1)                                  # al TP1: pareggio, ognuna alla sua entrata
+    by = {round(p["price_open"], 2): p["sl"] for p in pos() if p["tp"] == 2005}
+    check(by == {2000.0: 2000.0}, "al TP1: pareggio sulle posizioni ancora aperte", pos())
+    check(all(p["sl"] == 1994 for p in pos() if p["tp"] == 2003), "quelle che stanno chiudendo al TP1 non si toccano", pos())
+    # TP2 e lotto minimo; al TP1 l'ordine non preso si cancella
+    await reset(zone_add=True, zone_add_tp=2, **dict(Z, fixed_lot=0.01))
+    await at(2000.0)
+    await send(FULL)
+    o = list(ea.orders.values())
+    check(len(o) == 1 and (o[0]["tp"], o[0]["volume"]) == (2005, 0.01), "zona: TP2, minimo 0,01", o)
+    await tick(2003.1)
+    check(not ea.orders, "zona: non presa, al TP1 si cancella")
+    # troppo vicino allo SL: rispetta la distanza minima scelta (40 pips = 4 $)
+    await reset(zone_add=True, **dict(Z, min_sl_distance_pips=40))
+    await at(2000.0)
+    await send(FULL)
+    check([round(x["price"], 2) for x in ea.orders.values()] == [1998.1], "zona: mai più vicino allo SL del minimo", ea.orders)
+    # pareggio del canale prima che venga presa: l'ordine non serve più
+    await at(2002.0)
+    await send("SET BREAKEVEN NOW")
+    await tick()
+    check(not ea.orders and len(pos()) == 2, "zona: con lo SL a pareggio l'ordine si cancella", ea.orders)
+    # entrato già in basso: niente
+    await reset(zone_add=True, **Z)
+    await at(1997.9)
+    await send(FULL)
+    check(len(pos()) == 2 and not ea.orders, "zona: già entrato in basso, non raddoppia", ea.orders)
+    # prima entrata ancora in attesa: quella in più arriva solo quando la prima è presa
+    await reset(zone_add=True, order_type_mode="limit", **dict(Z, tp_pick=[1]))
+    await at(2002.0)
+    await send(FULL)
+    check([round(x["price"], 2) for x in ea.orders.values()] == [2000.0], "prima in attesa: ancora niente in più", ea.orders)
+    fill(list(ea.orders)[0])
+    await tick(1999.9)
+    check([round(x["price"], 2) for x in ea.orders.values()] == [1997.75], "presa la prima: mette quella in più", ea.orders)
+    await tick()
+    check(len(ea.orders) == 1, "una volta sola", ea.orders)
+    # SELL: la parte che conta è quella in alto
+    await reset(zone_add=True, **Z)
+    await at(2000.0)
+    await send("Gold sell now 2000 - 2003\n\nSL: 2006\n\nTP: 1997\nTP: 1995")
+    o = list(ea.orders.values())
+    check(len(o) == 1 and (round(o[0]["price"], 2), o[0]["sl"], o[0]["tp"]) == (2002.25, 2006, 1997), "zona SELL: in alto", o)
+
+    # il canale scrive che aggiunge, senza ripetere SL e TP (letto da Claude: entrata senza prezzo)
+    async def add_now(**kw):
+        k = max(eng.db.key_for(p["ticket"], p["comment"]) for p in pos())
+        out = await eng._add_entry({"kind": "add_entry", "entry": None, "side": None, "sl": None, "tps": [], **kw},
+                                   eng.settings_for(cid), [("pos", p) for p in pos()])
+        await refresh()
+        return k, out
+    await reset(follow_add_entry=True, **Z)
+    await at(2000.0)
+    await send(FULL)
+    _k, out = await add_now()
+    check(len(pos()) == 2 and "conveniente" in out[0], "aggiunge in alto alla zona: no", out)
+    await at(1998.0)
+    _k, out = await add_now(side="sell")
+    check(len(pos()) == 2, "direzione opposta: no", out)
+    _k, out = await add_now()
+    x = [p for p in pos() if round(p["price_open"], 2) == 1998.0]
+    check(len(x) == 1 and (x[0]["sl"], x[0]["tp"], x[0]["volume"]) == (1994, 2003, 0.02), "aggiunge con SL e TP del segnale", out)
+    _k, out = await add_now()
+    check(len(pos()) == 3 and "c'è già" in out[0], "una sola per segnale", out)
+    await reset(follow_add_entry=True, **Z)
+    await at(2000.0)
+    await send(FULL)
+    await at(1996.0)
+    _k, out = await add_now()
+    check(len(pos()) == 2, "sotto la zona / vicino allo SL: no", out)
+    await reset(**Z)
+    await at(2000.0)
+    await send(FULL)
+    await at(1998.0)
+    _k, out = await add_now()
+    check(len(pos()) == 2 and "disattivato" in out[0], "«aggiungi un'entrata» spento: no", out)
+
+    # pareggio al TP2: al TP1 non si muove niente
+    await reset(be_tp_n=2, **dict(Z, tp_pick=[1, 2, 3]))
+    await at(2000.0)
+    await send(FULL)
+    await tick()
+    ea.price["XAUUSD.m"] = 2003.1
+    for t in [t for t, p in ea.positions.items() if p["tp"] == 2003]:
+        del ea.positions[t]
+    await refresh()
+    await tick()
+    check([p["sl"] for p in pos()] == [1994, 1994], "pareggio al TP2: preso il TP1, SL fermo", pos())
+    await tick(2005.1)
+    check([p["sl"] for p in pos() if p["tp"] == 2007] == [2000.0], "pareggio al TP2: al TP2 va a pareggio", pos())
+    # spento: niente; al TP1 anche se non hai una posizione con il TP1
+    await reset(be_on_tp1=False, **Z)
+    await at(2000.0)
+    await send(FULL)
+    await tick(2003.1)
+    check(all(p["sl"] == 1994 for p in pos()), "pareggio al TP spento: niente")
+    await reset(**dict(Z, tp_pick=[2, 3]))
+    await at(2000.0)
+    await send(FULL)
+    await tick(2003.1)
+    check([p["sl"] for p in pos()] == [2000.0, 2000.0], "solo TP2 e TP3: al TP1 pareggio lo stesso", pos())
+
     # «prendete profitto» con entrate a prezzi diversi: via le peggiori, solo se sono in guadagno
     await reset(tp_pick=[1, 2], scale_in=True, scale_in_count=1, scale_in_sl_points=300)
     await at(2000.0)

@@ -278,7 +278,7 @@ def main():
     ea.start()
     ui = UI()
     eng = Engine(ui)
-    eng.settings.update({"claude_mode": "off", "mt5_dir": str(TMP / "Common/Files"), "dry_run": False, "magic": M,
+    eng.settings.update({"claude_mode": "off", "days": list(range(7)), "mt5_dir": str(TMP / "Common/Files"), "dry_run": False, "magic": M,
                          "notify_enabled": True, "notify_bot_token": TOKEN, "notify_chat_id": str(CHAT)})
     eng.db.data = {"next_key": 9, "signals": {
         "7": {"channel": "Canale Oro VIP", "text": "BUY GOLD 2001", "tickets": [5001], "chat_id": -1},
