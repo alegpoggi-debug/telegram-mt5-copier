@@ -1,12 +1,10 @@
-3.76
-Demo o Reale con un pulsante.
-- Nella Home, nel riquadro «Conto», scegli «Demo» o «Reale»: il programma apre operazioni SOLO su quello. Se in MetaTrader è
-  collegato l'altro conto non apre niente e te lo dice. Per passare al Reale chiede conferma.
-- Se il conto l'ha già visto, chiude MetaTrader e prova a riaprirlo lì da solo. Se non ci riesce, fai doppio clic sul conto in
-  MetaTrader (Navigatore → Conti). Le password restano solo in MetaTrader.
-- Con operazioni del programma aperte non cambia conto: prima vanno chiuse.
-- Se non scegli niente, tutto resta come prima.
-- Corretto: cambiando conto durante il giorno, il guadagno di «oggi» si calcolava sul saldo dell'altro conto.
+3.77
+Tolti i pulsanti Demo / Reale.
+- Il cambio di conto dal programma non funzionava bene: l'ho tolto. Per cambiare conto fai doppio clic sul conto in MetaTrader
+  (Navigatore → Conti): il programma opera su quello collegato, come prima.
+- ATTENZIONE: se avevi scelto «Demo», per sicurezza «Consenti conto reale» adesso è spento (Impostazioni → Trading →
+  Modalità). Riaccendilo solo quando vuoi operare sul reale.
+- Resta la correzione del guadagno di «oggi»: ogni conto ha il suo, anche se cambi durante il giorno.
 
 Nella 3.75 (due ordini nello stesso messaggio):
 - «Set breakeven now and take some more profits»: se hai acceso tutti e due li fa tutti e due, se ne hai acceso uno fa solo

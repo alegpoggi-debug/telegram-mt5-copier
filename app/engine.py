@@ -119,8 +119,6 @@ class Engine:
         from .assistant import Assistant
         self.assistant = Assistant(self)    # il bot risponde quando gli scrivi
         from .mt5_app import Keeper
-        from .accounts import Accounts
-        self.accounts = Accounts(self, DATA_DIR / "accounts.json")      # Demo / Reale
         self.keeper = Keeper(self)          # apre MetaTrader all'avvio e lo riapre se si chiude o si blocca
         from .streak import Watcher
         self.streak = Watcher(self)         # avviso con il motivo dopo 3 Stop Loss di fila sullo stesso canale
@@ -142,6 +140,7 @@ class Engine:
         self.lock: asyncio.Lock | None = None
         self.state: dict | None = None
         self.day = None
+        self._login = None                  # conto collegato (solo per accorgersi quando cambia)
         self._prev_positions: dict[int, dict] = {}
         self._last_modify: dict[int, float] = {}
         self._seen: dict = {}   # impronte dei messaggi recenti (protezione dai doppi)
@@ -178,6 +177,10 @@ class Engine:
 
     async def _main(self):
         self.setup_bridge()
+        if self.settings.real_locked:
+            self.ui.on_log("I pulsanti Demo / Reale non ci sono più. Avevi scelto Demo, quindi per sicurezza ho spento "
+                           "«Consenti conto reale»: sul reale non apro niente finché non lo riaccendi (Impostazioni → "
+                           "Trading → Modalità).", "warn")
         if self.settings.merged_from:
             self.ui.on_log(f"Le impostazioni che avevi messo solo per «{self.settings.merged_from}» adesso sono quelle "
                            "generali (Impostazioni → Trading): il programma si comporta come prima.", "ok")
@@ -269,9 +272,7 @@ class Engine:
             try:
                 self.state = self.bridge.read_state() if self.bridge else None
                 if self.mt5_connected():
-                    if self.accounts.observe((self.state or {}).get("account")):
-                        self._prev_positions = {}         # conto cambiato: quelle di prima non si sono «chiuse»
-                        self.notifier._prev = None
+                    self._account_changed()
                     self._track_day()
                     if (self.state or {}).get("ea_version", 210) < 210 and not getattr(self, "_old_ea_told", False):
                         self._old_ea_told = True          # una volta sola: il ponte funziona, mancano solo le novità
@@ -292,6 +293,18 @@ class Engine:
             except Exception:
                 log.exception("controllo di MetaTrader")
             await asyncio.sleep(1)
+
+    def _account_changed(self) -> bool:
+        """In MetaTrader è stato collegato un altro conto: le operazioni di quello di prima non si sono «chiuse»."""
+        login = str(((self.state or {}).get("account") or {}).get("login") or "")
+        if login in ("", "0"):
+            return False
+        old, self._login = self._login, login
+        if old is None or old == login:
+            return False
+        self._prev_positions = {}
+        self.notifier._prev = None
+        return True
 
     def _track_day(self):
         acc = (self.state or {}).get("account")
@@ -343,7 +356,6 @@ class Engine:
             "claude": self.claude.status(s),
             "dry_run": s["dry_run"], "paused": s["paused"], "allow_real": s["allow_real"],
             "account": acc, "today_pl": today_pl,
-            "account_pick": self.accounts.pick, "account_busy": self.accounts.busy,
             "positions": self.my_positions(), "orders": self.my_orders(),
         }
 
@@ -1378,9 +1390,6 @@ class Engine:
         if not self.mt5_connected():
             return "MetaTrader non collegato (EA TelegramBridge non attivo o Algo Trading spento)"
         acc = (self.state or {}).get("account") or {}
-        why = self.accounts.block(acc) if opening else None
-        if why:
-            return why
         if opening and acc.get("trade_mode") == 2 and not s["allow_real"]:
             return "conto REALE: aperture bloccate (Impostazioni → Volume e rischio → Permetti conto reale)"
         return None
@@ -1546,12 +1555,6 @@ class Engine:
             if s["dry_run"]:
                 out.append(f"[PROVA - non inviato] {desc}")
                 continue
-            if self.accounts.pick or self.accounts.busy:         # il conto può essere cambiato mentre aspettavo
-                self.state = self.bridge.read_state() or self.state
-                why = self._ready(self.settings.get(), opening=True)
-                if why:
-                    out.append(f"NON eseguito {desc}: {why}")
-                    break
             try:
                 res = await self.bridge.send(o)
             except BridgeError as e:

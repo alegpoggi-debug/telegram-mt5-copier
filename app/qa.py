@@ -779,9 +779,8 @@ FEATURES = [  # (domanda, risposta); {…} = valori del momento
      "accendi «Consenti conto reale» (Impostazioni → Trading → Modalità). Prima prova sul demo; parti con un lotto "
      "piccolo."),
     (r"\b(piu conti|due conti|altro conto|un secondo conto|piu metatrader|due metatrader)\b",
-     "👥 <b>Più conti</b>\nUn conto alla volta. Nella Home, nel riquadro «Conto», scegli «Demo» o «Reale»: il programma apre "
-     "operazioni solo su quello e prova a far passare MetaTrader a quel conto. Se non ci riesce, in MetaTrader fai doppio "
-     "clic sul conto (Navigatore → Conti)."),
+     "👥 <b>Più conti</b>\nIl programma lavora con il MetaTrader collegato (un conto alla volta). Per cambiare conto basta "
+     "accedere all'altro conto in MetaTrader: il programma usa quello."),
     (r"\b(lingu\w*|inglese|arabo|spagnolo|russo|hindi)\b",
      "🌍 <b>Lingue</b>\nCapisce i segnali e i messaggi dei canali in italiano, inglese e nelle lingue più usate dai canali "
      "di segnali (spagnolo, portoghese, francese, tedesco, arabo…)."),

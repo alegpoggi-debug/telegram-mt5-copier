@@ -44,7 +44,6 @@ DEFAULTS = {
     "tg_channels": [],  # lista di {"id": int, "name": str}
     # MetaTrader
     "mt5_dir": "",
-    "account_pick": "",            # "demo" / "real": apre solo su quel tipo di conto; "" = quello collegato
     "mt5_app": "",                 # l'app di MetaTrader in cui gira il ponte (la trova e la ricorda il programma)
     "mt5_auto_open": True,         # apre MetaTrader all'avvio del programma, se non è già aperto
     "mt5_self_repair": True,       # riapre MetaTrader se si chiude o si blocca
@@ -383,6 +382,7 @@ class SettingsStore:
         self._lock = threading.Lock()
         self.data = copy.deepcopy(DEFAULTS)
         self.merged_from = None
+        self.real_locked = False
         backup = path.with_name(path.stem + ".bak.json")
         saved = None
         if path.exists():
@@ -407,6 +407,9 @@ class SettingsStore:
                 if saved.get(k) == old_default:
                     saved[k] = DEFAULTS[k]
             self.data.update({k: v for k, v in saved.items() if k in DEFAULTS})
+            if saved.get("account_pick") == "demo" and self.data["allow_real"]:
+                self.data["allow_real"] = False          # 3.76: aveva scelto «Demo». Tolto il pulsante, il reale resta fermo
+                self.real_locked = True
             self.merged_from = merge_channel_overrides(self.data)
             if not self.data.get("be_before_one"):           # le scelte di prima restano scritte qui
                 self.data["be_before_one"] = {k: self.data.get(k) for k in ("be_on_tp1", "be_after_points",

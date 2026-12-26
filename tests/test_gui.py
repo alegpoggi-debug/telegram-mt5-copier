@@ -535,22 +535,6 @@ def main():
     check("1 canale" in win.lbl_tg.text() and "MetaTrader" in win.lbl_mt5.text(), "stato in alto")
     check("Demo 999" in win.lbl_acc.text(), "conto in alto", win.lbl_acc.text())
     check(win.setup_box.isHidden(), "riquadro configurazione nascosto quando tutto è collegato")
-    # Demo / Reale
-    snap = dict(eng.status_snapshot())
-    b = win.acc_btns
-    check(b["demo"].isChecked() and not b["real"].isChecked(), "nessuna scelta: acceso il conto collegato")
-    real0 = eng.settings["allow_real"]
-    ANSWER["q"] = QMessageBox.No
-    b["real"].click()
-    check(eng.settings["account_pick"] == "" and eng.settings["allow_real"] == real0 and b["demo"].isChecked()
-          and not b["real"].isChecked(), "Reale senza conferma: non cambia niente")
-    ANSWER["q"] = QMessageBox.Yes
-    win.update_status(dict(snap, account_pick="real"))
-    check(b["real"].isChecked() and "non apro" in win.lbl_acc.text(), "conto diverso da quello scelto: si vede", win.lbl_acc.text())
-    win.update_status(dict(snap, account_pick="real", account_busy="real"))
-    check(not b["demo"].isEnabled() and "passo" in win.lbl_acc.text(), "durante il cambio: pulsanti fermi")
-    win.update_status(snap)
-    check(b["demo"].isEnabled() and "Demo 999" in win.lbl_acc.text(), "finito: come prima")
     win.toggle_pause()
     check(eng.settings["paused"] and "pausa" in win.lbl_mode.text().lower(), "pausa")
     win.toggle_pause()

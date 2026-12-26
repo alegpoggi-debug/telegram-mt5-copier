@@ -108,10 +108,6 @@ QPushButton#small {{ background: {SURFACE2}; border: 1px solid {BORDER}; border-
 QPushButton#small:hover {{ border-color: {TEXT}; }}
 QPushButton#smallDanger {{ background: {SURFACE}; border: 1px solid #ebc4bb; border-radius: 11px; padding: 4px 12px;
   font-size: 12px; font-weight: 600; color: {RED}; }}
-QPushButton#seg {{ background: {SURFACE2}; border: 1px solid {BORDER}; border-radius: 11px; padding: 4px 14px;
-  font-size: 12px; font-weight: 600; color: {MUTED}; }}
-QPushButton#seg:hover {{ border-color: {TEXT}; }}
-QPushButton#seg:checked {{ background: {INK}; border-color: {INK}; color: #fbf7ef; }}
 QTableWidget {{ background: transparent; border: none; gridline-color: transparent; selection-background-color: {SURFACE2};
   selection-color: {TEXT}; alternate-background-color: {BG}; }}
 QFrame#tile {{ background: {SURFACE}; border: 1px solid {BORDER}; border-radius: 20px; }}
@@ -642,18 +638,6 @@ class MainWindow(QMainWindow):
             tiles.addWidget(f, 1)
             return val, sub
         self.lbl_equity, self.lbl_acc = tile("CONTO")
-        # Demo / Reale: dove si aprono le operazioni
-        self.acc_btns = {}
-        ar = QHBoxLayout()
-        ar.setContentsMargins(0, 6, 0, 0)
-        ar.setSpacing(6)
-        for k, t in (("demo", "Demo"), ("real", "Reale")):
-            b = _btn(t, lambda _c=False, k=k: self.pick_account(k), "seg")
-            b.setCheckable(True)
-            ar.addWidget(b)
-            self.acc_btns[k] = b
-        ar.addStretch(1)
-        self.lbl_acc.parentWidget().layout().addLayout(ar)
         self.lbl_pl, self.lbl_pl_sub = tile("OGGI")
         self.lbl_npos, self.lbl_npos_sub = tile("OPERAZIONI APERTE")
         self.lbl_float, self.lbl_float_sub = tile("PROFITTO IN CORSO")
@@ -794,16 +778,6 @@ class MainWindow(QMainWindow):
         else:
             self.lbl_equity.setText("—")
             self.lbl_acc.setText("MetaTrader non collegato")
-        from .accounts import NAMES, kind_of
-        busy, pick, kind = st.get("account_busy"), st.get("account_pick"), kind_of(acc) if mt_ok else None
-        for k, b in self.acc_btns.items():
-            b.setChecked(k == (busy or pick or kind))
-            b.setEnabled(not busy)
-        if busy:
-            self.lbl_acc.setText(f"passo al conto {NAMES[busy]}…")
-        elif pick and kind and kind != pick:
-            self.lbl_acc.setText(f"⚠ collegato {NAMES[kind]}, scelto {NAMES[pick]}: non apro")
-        self.lbl_acc.setStyleSheet(f"color: {RED};" if pick and kind and kind != pick and not busy else "")
         pl = st.get("today_pl")
         if pl is None:
             self.lbl_pl.setText("—")
@@ -926,23 +900,6 @@ class MainWindow(QMainWindow):
         QMessageBox.information(self, "Aggiornamento", f"Aggiornato alla versione {version}. L'app ora si riavvia.")
         updater.restart()
         QApplication.quit()
-
-    def pick_account(self, kind):
-        """Demo / Reale: da adesso le operazioni si aprono solo lì (e MetaTrader passa a quel conto)."""
-        st = self.last_status
-        ok = True
-        if kind == "real" and not (st.get("account_pick") == "real" and st.get("allow_real")):
-            ok = QMessageBox.question(
-                self, "Conto reale", "Passare al conto REALE? I prossimi segnali del canale apriranno operazioni con soldi "
-                "veri.\n(Si accende anche «Consenti conto reale».)") == QMessageBox.Yes
-        if ok:
-            try:
-                done, msg = _busy(lambda: self.engine.call(self.engine.accounts.switch(kind)))
-            except Exception as e:      # noqa: BLE001
-                done, msg = False, f"errore: {e}"
-            self.add_log(msg, "ok" if done else "warn")
-            QMessageBox.information(self, "Conto", msg)
-        self.update_status(self.engine.status_snapshot())
 
     def toggle_pause(self):
         new = not self.engine.settings["paused"]
