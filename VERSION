@@ -1,5 +1,13 @@
-3.73
-Entrata in più solo quando lo dice Mo, e un pareggio solo.
+3.74
+Claude capisce il contesto, non solo il singolo messaggio.
+- Insieme a ogni messaggio riceve gli ultimi 8 del canale (con quanto tempo fa e se il programma ha fatto qualcosa), da quanto è
+  aperto il segnale, quali TP sono già stati toccati e se ha già preso profitto. Mai conto, nome, saldo o password.
+- «Take profits» detto per festeggiare i TP presi («TP2 and TP3 SMASHH», «all entries in profitsss») non chiude niente. Se
+  Mo sta dicendo di incassare adesso, lo segue. Nel dubbio non prende profitto.
+- «Take profits» ripetuto entro 10 minuti sullo stesso segnale non chiude un altro pezzo (vale anche senza Claude).
+- «Close all», pareggio e nuovi SL li segue come prima.
+
+Nella 3.73 (entrata in più solo quando lo dice Mo, e un pareggio solo):
 - Tolta l'entrata automatica nella parte bassa della zona: il programma non aggiunge mai da solo.
 - Impostazioni → Trading → Gestione del rischio → «Aggiungi un'entrata quando lo dice il canale» (SPENTA finché non la
   accendi). Quando Mo scrive che sta aggiungendo («placed my last entries here») entra con lo SL del segnale, anche se lui

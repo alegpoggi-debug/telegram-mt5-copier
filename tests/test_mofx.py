@@ -242,6 +242,18 @@ async def engine_tests():
         await at(2001.0)
         await send("Keep taking profitsss")
         check([round(x["volume"], 2) for x in pos()] == [round(lot - closed, 2)] * 2, f"{lot} in guadagno: chiude {closed}", pos())
+    # ripetuto subito: non chiude un altro pezzo; dopo 10 minuti sì
+    await reset(tp_pick=[1, 2], fixed_lot=0.1, max_total_lots=5)
+    await at(2000.0)
+    await send(FULL)
+    await at(2001.0)
+    await send("Keep taking profitsss")
+    sent = await send("Take some profits now")
+    check(not sent and [round(x["volume"], 2) for x in pos()] == [0.07, 0.07], "«take profits» ripetuto: niente", sent)
+    sig = eng.db.get(eng.db.key_for(pos()[0]["ticket"], pos()[0]["comment"]))
+    sig["profit_taken"] -= 700
+    await send("Milk some profits now")
+    check([round(x["volume"], 2) for x in pos()] == [0.05, 0.05], "dopo 10 minuti: di nuovo", pos())
     # il canale dice quanto: quello
     await reset(tp_pick=[1, 2], fixed_lot=0.1, max_total_lots=5)
     await at(2000.0)

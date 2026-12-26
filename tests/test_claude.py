@@ -169,6 +169,9 @@ async def engine():
     q = [x["q"] for x in log() if "q" in x][-1]
     check("BUY XAUUSD, entry 2000" in q and "open positions 2" in q, "a Claude arrivano le operazioni aperte", q)
     check(not any(w in q for w in ("123456", "10000", "Demo-Server")), "mai conto, saldo o server", q)
+    check("EARLIER MESSAGES OF THE CHANNEL" in q and "0 min ago: \"Gold buy now 2000 - 1997" in q and "signal, done" in q
+          and "targets touched so far: 0" in q and "minutes ago" in q, "a Claude arrivano i messaggi di prima e il momento", q)
+    check("TG#" not in q and "ticket" not in q, "niente numeri interni", q)
     e = eng.diary.entries[-1]
     check(e["text"] == txt and "pareggio" in e["read"] and e["did"] and "BUY 0.01 da 2000" in e["trades"][0] and e["key"],
           "il diario ha messaggio, lettura, operazioni e cosa ha fatto", e)

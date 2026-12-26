@@ -27,6 +27,7 @@ NO_SLIPPAGE_LIMIT = 100000
 # segnale arrivato con più di 15 minuti di ritardo (Mac in stop, connessione caduta): il prezzo è già andato,
 # non si apre più. Messaggio vecchio modificato dal canale dopo 30 minuti: non si esegue come nuovo
 LATE_SIGNAL = 15 * 60
+PROFIT_AGAIN = 10 * 60      # «take profits» ripetuto entro questo tempo sullo stesso segnale: non chiude un altro pezzo
 CLAUDE_OLD = 10 * 60        # messaggi recuperati in ritardo (Mac in stop): li legge subito il programma
 OLD_EDIT = 30 * 60
 
@@ -529,7 +530,19 @@ class Engine:
                        if self.db.key_for(p["ticket"], p.get("comment", "")) == k), None)
             each = [{"lots": p["volume"], "open": p["price_open"], "tp": p.get("tp"), "gain": p.get("profit", 0.0)}
                     for p in self.my_positions() if self.db.key_for(p["ticket"], p.get("comment", "")) == k]
-            ctx["trades"].append(dict(t, price=px, each=each))
+            sig = self.db.get(k) or {}
+            try:
+                age = int((dt.datetime.now() - dt.datetime.fromisoformat(sig["time"])).total_seconds() / 60)
+            except (KeyError, TypeError, ValueError):
+                age = None
+            took = sig.get("profit_taken")
+            ctx["trades"].append(dict(t, price=px, each=each, age=age, tp_seen=int(sig.get("tp_seen") or 0),
+                                      took=int((time.time() - took) / 60) if took else None))
+        # gli ultimi messaggi del canale: senza, «take profits» è solo una frase
+        now = time.time()
+        ctx["recent"] = [{"ago": int((now - j["t"]) / 60), "text": j["text"], "kind": j.get("kind"),
+                          "done": any(str(x).startswith(("OK", "APERTO")) for x in j.get("results") or [])}
+                         for j in list(self.journal) if j.get("cid") == cid and now - j["t"] < 3 * 3600][-8:]
         w = self.waiting.get(cid)
         if w and time.time() - w["t"] <= LEVELS_WAIT:
             ctx["waiting"] = {"text": w["text"], "ago": int(time.time() - w["t"])}
@@ -956,31 +969,42 @@ class Engine:
             return (p["price_current"] - p["price_open"]) * (1 if p["side"] == "buy" else -1) > 0
         out = []
         for key, items in by_key.items():
-            groups = self._level_groups(items)
-            if len(groups) > 1:
-                bad = [p for p in groups[0] if wins(p)]
-                if not bad:
-                    out.append(f"segnale #{key}: le entrate al prezzo peggiore non sono in guadagno, non chiudo niente")
-                    continue
-                out.append(f"segnale #{key}: prendo profitto dalle entrate al prezzo peggiore ({bad[0]['price_open']:g}) e "
-                           "tengo le altre")
-                out += await self.close([p["ticket"] for p in bad], 100)
+            sig = self.db.get(key) or {}
+            ago = time.time() - float(sig.get("profit_taken") or 0)
+            if ago < PROFIT_AGAIN:
+                out.append(f"segnale #{key}: profitto già preso {max(1, int(ago / 60))} minuti fa, non chiudo un altro pezzo")
                 continue
-            good = [p for p in items if wins(p)]
-            if not good:
-                out.append(f"segnale #{key}: nessuna posizione in guadagno, non chiudo niente")
-                continue
-            for p in good:
-                cents = int(round(p["volume"] * 100))              # lotti in centesimi: 0,03 → 3
-                part = 0 if cents < 2 else 1 if cents < 4 else int(cents * 0.3 + 1e-9)
-                if not part:
-                    out.append(f"#{p['ticket']}: {p['volume']:g} lotti non si dividono, lascio che la chiuda il suo TP")
-                    continue
-                out.append(await self._send({"action": "CLOSE", "ticket": p["ticket"], "volume": part / 100,
-                                             "deviation": NO_SLIPPAGE_LIMIT},
-                                            f"presa di profitto {p['symbol']} #{p['ticket']}: chiudo {part / 100:g} lotti su "
-                                            f"{p['volume']:g}"))
+            n0 = len(out)
+            out += await self._take_profits_of(key, items, wins)
+            if any(x.startswith("OK") for x in out[n0:]):
+                sig["profit_taken"] = time.time()
+                self.db.save()
         return out or ["nessuna posizione aperta"]
+
+    async def _take_profits_of(self, key, items, wins) -> list[str]:
+        """La presa di profitto su un segnale (le regole sono in _take_profits)."""
+        groups = self._level_groups(items)
+        if len(groups) > 1:
+            bad = [p for p in groups[0] if wins(p)]
+            if not bad:
+                return [f"segnale #{key}: le entrate al prezzo peggiore non sono in guadagno, non chiudo niente"]
+            return [f"segnale #{key}: prendo profitto dalle entrate al prezzo peggiore ({bad[0]['price_open']:g}) e tengo le "
+                    "altre"] + await self.close([p["ticket"] for p in bad], 100)
+        good = [p for p in items if wins(p)]
+        if not good:
+            return [f"segnale #{key}: nessuna posizione in guadagno, non chiudo niente"]
+        out = []
+        for p in good:
+            cents = int(round(p["volume"] * 100))              # lotti in centesimi: 0,03 → 3
+            part = 0 if cents < 2 else 1 if cents < 4 else int(cents * 0.3 + 1e-9)
+            if not part:
+                out.append(f"#{p['ticket']}: {p['volume']:g} lotti non si dividono, lascio che la chiuda il suo TP")
+                continue
+            out.append(await self._send({"action": "CLOSE", "ticket": p["ticket"], "volume": part / 100,
+                                         "deviation": NO_SLIPPAGE_LIMIT},
+                                        f"presa di profitto {p['symbol']} #{p['ticket']}: chiudo {part / 100:g} lotti su "
+                                        f"{p['volume']:g}"))
+        return out
 
     async def _manage_levels(self):
         """Gestione del rischio automatica: al TP1 si cancellano le entrate in più non prese; con «chiudi le entrate
@@ -1002,6 +1026,10 @@ class Engine:
             tps = [float(x) for x in (sig.get("tps") or []) if isinstance(x, (int, float)) and x]
             tp1 = (min(tps) if buy else max(tps)) if tps else None
             at_tp1 = tp1 is not None and ((buy and px >= tp1) or (not buy and px <= tp1))
+            seen = sum(1 for x in tps if ((px >= x) if buy else (px <= x)))
+            if seen > int(sig.get("tp_seen") or 0):         # TP già toccati: serve a Claude per capire il momento
+                sig["tp_seen"] = seen
+                self.db.save()
             await self._be_at_tp(key, sig, items, tps, s)
             waiting = [o for o in orders if o["ticket"] in (sig.get("scale_tickets") or [])]
             # al TP1, oppure una delle prime posizioni si è già chiusa (TP toccato solo per un attimo, o chiusa da te)
