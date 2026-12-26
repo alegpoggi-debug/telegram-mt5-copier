@@ -400,9 +400,10 @@ def _parse(text: str, s: dict, broker_symbols: list[str] | None = None) -> dict:
     else:
         anchor = re.search(r"SIDE", rest) or (re.search(buy_p if side == "buy" else sell_p, rest) if side else None)
         if anchor:
-            after = rest[anchor.end():]
+            # spazi in fila (al posto di SL e TP) ridotti a uno: con tanti TP e senza entrata la ricerca durava secondi
+            after = re.sub(r"[ \t]+", " ", rest[anchor.end():])
             line_start = rest.rfind("\n", 0, anchor.start()) + 1
-            before = rest[line_start:anchor.start()]
+            before = re.sub(r"[ \t]+", " ", rest[line_start:anchor.start()])
             m = re.search(rf"^[^\n]*?{rng}", after)               # stessa riga, dopo la direzione
             if m:
                 take(m)
@@ -418,7 +419,7 @@ def _parse(text: str, s: dict, broker_symbols: list[str] | None = None) -> dict:
         res["entry"] = None  # era un numero dentro il nome del simbolo
         res["entry2"] = None
 
-    pct = re.search(r"(\d{1,3})\s*%", t)
+    pct = _percent(t)
     frac = re.search(r"(?<![\d/.])([1-3])\s*/\s*([2-4])(?![\d/.])", t)     # «Close 1/2», «chiudete 1/3»
     if frac and int(frac.group(1)) >= int(frac.group(2)):
         frac = None
@@ -489,7 +490,7 @@ def _parse(text: str, s: dict, broker_symbols: list[str] | None = None) -> dict:
             r"\bTAK(?:E|ING)\s+(?:THE\s+)?PROFITS\b(?!\s*(?:NOW\b|\d|:))", t)) or ((pct or frac or half) and (_kw_cmd(t, _kw(s, "kw_close_all")) or
                                                                          re.search(_PARTIAL_VERB, t))):
         res["kind"] = "partial"
-        res["percent"] = float(pct.group(1)) if pct else (
+        res["percent"] = pct if pct else (
             round(100 * int(frac.group(1)) / int(frac.group(2))) if frac else None)
         if "METÀ" in t or "META" in t or "HALF" in t:
             res["percent"] = res["percent"] or 50.0
@@ -533,6 +534,8 @@ def _parse(text: str, s: dict, broker_symbols: list[str] | None = None) -> dict:
             res["tp_n"] = int(n.group(1))
     elif _has(t, _kw(s, "kw_tp_hit")) or _TP_HIT.search(t):
         res["kind"] = "tp_hit"
+        hit = re.search(r"\b(?:TP|T/P|TARGET|TAKE\s*PROFIT)\s*(\d)(?![\d.])", t)
+        res["hit_n"] = int(hit.group(1)) if hit else None         # «TP2 hit» dopo «TP1 hit» non è un doppione
     elif _kw_cmd(t, _kw(s, "kw_close_all")):
         res["kind"] = "close"
         at = re.search(r"(?:\bAT\b|@|\bA\b|\bAL\b|\bAROUND\b)\s*(\d+(?:\.\d+)?)(?![\d%])", t)
@@ -781,6 +784,24 @@ _CANCEL_NOT = re.compile(r"\b(?:DELETE\s+IT|DELETED\s+HERE|LINKS?|LIONK|MESSAGES
 
 # parole chiave troppo comuni per valere da sole (es. «I'll BE glad», «nothing comes CLOSE»): valgono solo
 # usate come comando
+_PCT_VERB = (r"(?:TAK(?:E|ING)|TOOK|SECUR(?:E|ED|ING)|BOOK(?:ING)?|CLOS(?:E|ED|ING)|EXIT|LOCK|MILK|PARTIALS?|PREND\w*|"
+             r"INCASS\w*|CHIUD\w*|PARZIAL\w*)")
+# la parte da chiudere: «take 80% profits», «close 50%», «take profits 50%». NON «take profits now, 90% win rate»
+_PCT_RE = re.compile(rf"\b{_PCT_VERB}\s+(?:(?!PROF)[A-Z']+\s+){{0,3}}?(\d{{1,3}})\s*%"
+                     rf"|\bPROF\w*\s+(?:AT\s+|OF\s+|AL\s+)?(\d{{1,3}})\s*%\s*(?=$|[\n.!,;&]|NOW\b|AND\b)"
+                     r"|(?<![\d+])(\d{1,3})\s*%\s*(?:OF\s+|DI\s+|DEL\w*\s+|YOUR\s+|THE\s+)*"
+                     r"(?:PROF\w*(?!\s+(?:TODAY|THIS|IN|LAST))|PARTIAL\w*|POSI\w*|LOTS?\b|LOTTI|VOLUME)")
+
+
+def _percent(t: str) -> float | None:
+    """La percentuale da chiudere scritta dal canale (1-100), non un numero qualsiasi («+150% this week»)."""
+    for m in _PCT_RE.finditer(t):
+        v = float(next(g for g in m.groups() if g))
+        if 1 <= v <= 100 and not re.match(r"\s*(?:WIN|RISK|SURE|SAFE|FREE|IN\s+CONTROL)", t[m.end():]):
+            return v
+    return None
+
+
 _PARTIAL_VERB = r"\b(?:TAKE|SECURE|BOOK|PRENDETE|PRENDI|INCASSATE|INCASSA|CHIUDI|CHIUDETE|CLOSE|CLOSING|EXIT)\b"
 _WEAK = {"BE", "CLOSE", "CHIUDI", "STOP", "EXIT"}
 _BE_CTX = re.compile(r"(?:\b(?:SL|STOP(?:\s*LOSS)?|STOPLOSS|S/L)(?:\s+(?:TO|A|IN|ON|AT|AL|SU|@))?"
@@ -1004,7 +1025,7 @@ def fingerprint(r: dict, cid=None, reply_id=None):
         return ("levels", cid, reply_id, rd(r.get("sl")), tuple(rd(t) for t in r.get("tps") or []))
     if k in ("breakeven", "move_sl", "close", "partial", "cancel", "tp_hit"):
         return (k, cid, reply_id, rd(r.get("percent")), rd(r.get("new_sl")), (r.get("symbol") or "").upper(),
-                bool(r.get("also_breakeven")))
+                bool(r.get("also_breakeven")), r.get("hit_n"))
     return None
 
 

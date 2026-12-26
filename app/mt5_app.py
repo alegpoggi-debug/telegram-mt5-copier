@@ -48,6 +48,8 @@ def find_apps() -> list[Path]:
             continue
         for app in sorted(list(base.glob("*.app")) + list(base.glob("*/*.app"))):
             name = app.name.lower()
+            if "copier" in name:
+                continue                            # questo programma: ha «MT5» nel nome ma non è MetaTrader
             if "metatrader" in name or "mt5" in name or "meta trader" in name:
                 out.append(app)
     return out
@@ -108,7 +110,7 @@ def quit_app(app: Path) -> None:
         if pids and len(find_apps()) <= 1:
             subprocess.run(["kill", "-9", *pids], timeout=5)
         elif bid:
-            subprocess.run(["pkill", "-9", "-f", app.name], timeout=5)
+            subprocess.run(["pkill", "-9", "-f", str(app) + "/"], timeout=5)
     except (OSError, subprocess.TimeoutExpired):
         pass
 
@@ -136,7 +138,7 @@ class Keeper:
     def app(self) -> Path | None:
         s = self.engine.settings.get()
         saved = s.get("mt5_app") or ""
-        if saved and Path(saved).exists():
+        if saved and "copier" not in Path(saved).name.lower() and Path(saved).exists():
             return Path(saved)
         b = self.engine.bridge
         if b is not None:

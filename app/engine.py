@@ -145,6 +145,12 @@ class Engine:
         self._login = None                  # conto collegato (solo per accorgersi quando cambia)
         self._prev_positions: dict[int, dict] = {}
         self._last_modify: dict[int, float] = {}
+        self._gates: dict[int, dict] = {}   # segnali che aspettano il prezzo: un «chiudete», una modifica o la pausa li ferma
+        self._closed_here: dict[int, float] = {}   # posizioni chiuse dal programma (non è un TP preso)
+        self._be_again: dict[int, dict] = {}       # pareggi automatici rifiutati da MetaTrader: si riprovano
+        self._settle = 0.0                  # MetaTrader appena rientrato nel conto: le posizioni non si guardano ancora
+        self._tasks: set = set()            # compiti in sottofondo (Python li perde se nessuno li tiene)
+        self._ntask = None
         self._seen: dict = {}   # impronte dei messaggi recenti (protezione dai doppi)
         self.journal: collections.deque = collections.deque(maxlen=80)   # ultimi messaggi e cosa ne è stato
         # segnali arrivati senza Stop Loss («GOLD BUY NOW»): aspettano SL e TP nel messaggio dopo del canale
@@ -186,9 +192,7 @@ class Engine:
         if self.settings.merged_from:
             self.ui.on_log(f"Le impostazioni che avevi messo solo per «{self.settings.merged_from}» adesso sono quelle "
                            "generali (Impostazioni → Trading): il programma si comporta come prima.", "ok")
-        asyncio.create_task(self._state_loop())
-        asyncio.create_task(self._claude_loop())
-        asyncio.create_task(self.assistant.run())
+        self._tasks = {asyncio.create_task(c) for c in (self._state_loop(), self._claude_loop(), self.assistant.run())}
         try:
             await self.start_telegram()
         except Exception as e:
@@ -218,6 +222,7 @@ class Engine:
             new = Bridge(p)
             if new.is_connected():
                 self.bridge = new
+                self.keeper.ever_connected = False       # ricorda questo MetaTrader: se si chiude riapre questo
                 self.ui.on_log(f"MetaTrader: trovato il ponte attivo in un'altra installazione ({p})", "ok")
 
     def mt5_connected(self) -> bool:
@@ -282,11 +287,11 @@ class Engine:
                                        "su Telegram il nome del conto, la leva e gli screenshot di MetaTrader "
                                        "reinstallalo (Impostazioni → MetaTrader → «Installa il ponte», poi «Compila» "
                                        "in MetaEditor).", "info")
-                    await self._auto_manage()
-                    try:
-                        await self.notifier.tick()       # notifiche: chiusure e riepilogo serale
-                    except Exception:
-                        log.exception("notifiche")
+                    if time.monotonic() >= self._settle:
+                        await self._auto_manage()
+                        # notifiche in sottofondo: se Telegram è lento il pareggio automatico non deve aspettare
+                        if self._ntask is None or self._ntask.done():
+                            self._ntask = asyncio.create_task(self._notify_tick())
                 self.ui.on_status(self.status_snapshot())
             except Exception:
                 log.exception("errore ciclo stato")
@@ -296,10 +301,18 @@ class Engine:
                 log.exception("controllo di MetaTrader")
             await asyncio.sleep(1)
 
+    async def _notify_tick(self):
+        try:
+            await self.notifier.tick()       # chiusure e riepilogo serale
+        except Exception:
+            log.exception("notifiche")
+
     def _account_changed(self) -> bool:
         """In MetaTrader è stato collegato un altro conto: le operazioni di quello di prima non si sono «chiuse»."""
         login = str(((self.state or {}).get("account") or {}).get("login") or "")
         if login in ("", "0"):
+            # MetaTrader riavviato, non ancora entrato nel conto: le posizioni non si vedono, ma non si sono chiuse
+            self._settle = time.monotonic() + 5
             return False
         old, self._login = self._login, login
         if old is None or old == login:
@@ -443,6 +456,11 @@ class Engine:
                 out.append({"id": d.id, "name": d.name or str(d.id)})
         return out
 
+    async def tg_close(self):
+        """Scollega Telegram (alla chiusura del programma): va fatto nel ciclo del motore, non dalla finestra."""
+        if self.tg is not None:
+            await self.tg.disconnect()
+
     async def tg_logout(self):
         if self.tg:
             await self.tg.log_out()
@@ -526,6 +544,7 @@ class Engine:
             except Exception as e:
                 log.exception("errore elaborazione")
                 results = [f"errore: {e}"]
+            self._forget_failed(r, cid, getattr(m, "reply_to_msg_id", None), results)
             if r["kind"] not in ("none", "ignore"):
                 self.done_msgs[(cid, m.id)] = r["kind"]
                 while len(self.done_msgs) > 2000:
@@ -660,6 +679,11 @@ class Engine:
         kind = r["kind"]
         if kind == "signal":
             key, existing = self.db.by_message(cid, msg_id)
+            if existing and edited and key in self._gates:
+                self._gates[key].update(stop="il canale ha corretto il segnale", r=r)
+                existing.update({k: r.get(k) for k in ("side", "symbol", "sl", "tps", "entry", "entry2")})
+                self.db.save()
+                return ["il segnale sta aspettando il prezzo: uso i valori corretti dal canale"]
             if existing and edited:
                 return await self._update_from_edit(r, existing)
             if existing:
@@ -676,6 +700,8 @@ class Engine:
                 return [f"segnale senza Stop Loss: aspetto {LEVELS_WAIT // 60} minuti che il canale mandi SL e TP "
                         "nel messaggio dopo (se non arrivano non apro niente)"]
             key = self.db.new(channel, cid, msg_id, text, r)
+            # da qui «CLOSE ALL», «SET BREAKEVEN»… parlano del segnale nuovo: non sono il doppione di quelli di prima
+            self._seen = {k: t for k, t in self._seen.items() if k[0] == "signal" or k[1] != cid}
             out = await self.open_signal(r, s, key)
             return out + await self._place_scale_ins(key, s)
         if kind in ("none", "ignore"):
@@ -707,6 +733,14 @@ class Engine:
         targets = self._targets(cid, reply_id, r.get("symbol"), s, before=r.get("_t"), keys=r.get("_ai_keys"))
         pos = [t for t in targets if t[0] == "pos"]
         ords = [t for t in targets if t[0] == "ord"]
+        halted = []
+        if kind in ("close", "cancel") and s["follow_close" if kind == "close" else "follow_cancel"]:
+            for k, g in self._gates.items():             # segnali non ancora aperti, che aspettano il prezzo
+                if g["cid"] == cid and not g["stop"] and reply_id in (None, g["msg_id"]):
+                    g["stop"] = "il canale ha scritto di " + ("chiudere" if kind == "close" else "cancellare")
+                    halted.append(f"segnale #{k}, che aspettava il prezzo: non lo apro più")
+        if halted and not targets:
+            return halted
         if kind == "close_worst":
             out = await self._close_top(pos, s, why="il canale scrive di chiudere le entrate peggiori") \
                 if s.get("follow_close_worst") else ["«chiudete le entrate peggiori» del canale: spento nelle "
@@ -723,7 +757,8 @@ class Engine:
         if kind == "cancel":
             if not s["follow_cancel"]:
                 return ["'cancella' del canale disattivato nelle impostazioni"]
-            return await self.cancel([o[1]["ticket"] for o in ords]) if ords else ["nessun ordine pendente da cancellare"]
+            return halted + (await self.cancel([o[1]["ticket"] for o in ords]) if ords else
+                             ["nessun ordine pendente da cancellare"])
         if not targets:
             return ["nessuna operazione aperta a cui applicare il messaggio"]
         if kind == "breakeven":
@@ -781,7 +816,7 @@ class Engine:
         if kind == "close":
             if not s["follow_close"]:
                 return ["'chiudete' del canale disattivato nelle impostazioni"]
-            out = await self.close([p[1]["ticket"] for p in pos], 100)
+            out = halted + await self.close([p[1]["ticket"] for p in pos], 100)
             if ords:
                 out += await self.cancel([o[1]["ticket"] for o in ords])
             return out
@@ -1043,6 +1078,21 @@ class Engine:
                                         f"{p['volume']:g}"))
         return out
 
+    async def _auto_be(self, key, tickets):
+        """Pareggio automatico (dopo un TP). Se MetaTrader rifiuta o non risponde si riprova ogni 5 secondi per 2
+        minuti: prima bastava un rifiuto e le posizioni restavano con lo SL vecchio."""
+        again = self._be_again.pop(key, None)
+        out = await self.breakeven(tickets, channel=True)
+        for x in out:
+            if again is None or x.startswith("OK"):
+                self.ui.on_log(f"  → {x}", "trade")
+        if any(x.startswith(("RIFIUTATO", "ERRORE", "NON eseguito")) or "pareggio non messo" in x for x in out):
+            n = (again or {}).get("n", 0) + 1
+            if n <= 24:
+                self._be_again[key] = {"t": time.monotonic(), "n": n, "tickets": list(tickets)}
+            else:
+                self.ui.on_log(f"⚠ Segnale #{key}: non sono riuscito a mettere il pareggio, controllalo tu", "warn")
+
     async def _manage_levels(self):
         """Gestione del rischio automatica: al TP1 si cancellano le entrate in più non prese; con «chiudi le entrate
         più alte» si chiudono quando il prezzo torna lì («back») o al TP1 («tp1»), una volta per segnale."""
@@ -1067,6 +1117,11 @@ class Engine:
             if seen > int(sig.get("tp_seen") or 0):         # TP già toccati: serve a Claude per capire il momento
                 sig["tp_seen"] = seen
                 self.db.save()
+            again = self._be_again.get(key)
+            if again and not s.get("be_on_tp1"):
+                self._be_again.pop(key)
+            elif again and time.monotonic() - again["t"] >= 5:
+                await self._auto_be(key, again["tickets"])
             await self._be_at_tp(key, sig, items, tps, s)
             waiting = [o for o in orders if o["ticket"] in (sig.get("scale_tickets") or [])]
             # al TP1, oppure una delle prime posizioni si è già chiusa (TP toccato solo per un attimo, o chiusa da te)
@@ -1111,8 +1166,7 @@ class Engine:
         self.db.save()
         n = min(len(tps), max(1, int(s.get("be_tp_n") or 1)))
         self.ui.on_log(f"Segnale #{key}: prezzo al TP{n} ({lv:g}), sposto a pareggio le posizioni aperte", "ok")
-        for x in await self.breakeven(rest, channel=True):
-            self.ui.on_log(f"  → {x}", "trade")
+        await self._auto_be(key, rest)
 
     @staticmethod
     def _be_tp_level(tps, buy: bool, s) -> float:
@@ -1144,7 +1198,11 @@ class Engine:
         if r.get("side") and r["side"] != side:
             return [f"il messaggio dice {r['side'].upper()} ma il segnale è {side.upper()}: entrata non aggiunta"]
         price = r["entry"]
-        sl = r["sl"] if r.get("sl") is not None else sig.get("sl")
+        sgn = 1 if side == "buy" else -1
+        # lo SL di adesso (il canale può averlo spostato); se è già oltre l'entrata nuova (pareggio) quello del segnale
+        now_sl = next((it["sl"] for _k, it in targets if it.get("sl") and sgn * (price - it["sl"]) > 0
+                       and self.db.key_for(it["ticket"], it["comment"]) == key), None)
+        sl = r["sl"] if r.get("sl") is not None else (now_sl or sig.get("sl"))
         tps = list(r.get("tps") or sig.get("tps") or [])
         if sl is not None and ((side == "buy" and price <= sl) or (side == "sell" and price >= sl)):
             return [f"entrata {price:g} oltre lo Stop Loss {sl:g}: non aggiunta"]
@@ -1171,7 +1229,8 @@ class Engine:
                 otype = "limit" if price > ref + tol else ("stop" if price < ref - tol else "market")
         r2 = {"kind": "signal", "side": side, "symbol": sig["symbol"], "order_type": otype, "entry": price,
               "entry2": None, "sl": sl, "tps": tps, "percent": None, "new_sl": None, "info": "entrata in più"}
-        s2 = dict(s, order_type_mode="as_signal", pending_expiry_min=s["pending_expiry_min"] or 240)
+        s2 = dict(s, order_type_mode="as_signal", pending_expiry_min=s["pending_expiry_min"] or 240,
+                  max_trades_per_symbol=max(s["max_trades_per_symbol"], s["max_open_trades"]))
         own = [it for _k, it in targets if self.db.key_for(it["ticket"], it["comment"]) == key]
         nums = sorted({float(x) for x in tps if isinstance(x, (int, float)) and x}, reverse=side == "sell")
         if nums and own and not s["reverse"]:         # piccola e con un TP solo, come quella senza prezzo (_add_now)
@@ -1186,6 +1245,8 @@ class Engine:
         sig = self.db.get(key) or sig
         # ordini delle entrate in più: si cancellano da soli quando il segnale di partenza si chiude
         new_t = [t for t in (sig.get("tickets") or []) if t not in before]
+        if not new_t and not any(x.startswith("ERRORE") for x in out):
+            sig["adds"] = done                       # rifiutata: se il canale la ripete si può riprovare
         sig["add_tickets"] = list(sig.get("add_tickets") or []) + new_t
         sig["add_entries"] = dict(sig.get("add_entries") or {}, **{str(t): price for t in new_t})   # per il pareggio
         self.db.save()
@@ -1205,6 +1266,25 @@ class Engine:
             return f"{what} doppio ignorato (uguale a quello delle {when})"
         self._seen[fp] = now
         return None
+
+    def _forget_failed(self, r, cid, reply_id, results):
+        """Il messaggio non è riuscito (MetaTrader ha rifiutato, pareggio impossibile in quel momento…): se il canale lo
+        ripete non è un doppione, si riprova. Mai se MetaTrader non ha risposto a un'apertura o a una chiusura a metà:
+        potrebbe averla eseguita."""
+        if any("doppio ignorato" in x for x in results):
+            return
+        kind = r["kind"]
+        done = any(x.startswith(("OK", "APERTO", "[PROVA")) for x in results)
+        refused = any(x.startswith(("RIFIUTATO", "NON eseguito")) or "pareggio non messo" in x for x in results)
+        lost = any(x.startswith("ERRORE") for x in results)
+        if kind in ("close", "breakeven", "move_sl", "levels", "cancel"):
+            again = refused or lost or not done
+        elif kind == "signal":
+            again = refused and not done and not lost
+        else:
+            again = not done and not lost
+        if again:
+            self._seen.pop(fingerprint(r) if kind == "signal" else fingerprint(r, cid, reply_id), None)
 
     def _targets(self, cid, reply_id, symbol, s, before=None, keys=None):
         """Posizioni/ordini a cui si applica un messaggio di gestione.
@@ -1321,13 +1401,17 @@ class Engine:
         if not tickets:
             return ["messaggio modificato: nessuna operazione aperta collegata"]
         out = []
-        new_tps = r["tps"]
-        own = [t for t in tickets if t not in (sig.get("add_tickets") or [])]      # le entrate in più tengono il loro TP
+        s = self.settings_for(sig.get("chat_id"))
+        old_tps, new_tps = chosen_tps(s, list(sig.get("tps") or [])), chosen_tps(s, list(r["tps"]))
+        # tutte le posizioni del segnale, anche quelle già chiuse: ognuna tiene il SUO TP (le entrate in più il loro)
+        own = [t for t in sig["tickets"] if t not in (sig.get("add_tickets") or [])]
+        new_sl = r["sl"] if r["sl"] is not None and r["sl"] != sig.get("sl") else None
         for t in tickets:
-            tp = new_tps[own.index(t)] if t in own and len(new_tps) == len(own) else None
-            if r["sl"] != sig.get("sl") or tp is not None:
-                out += await self.modify([t], sl=r["sl"] if r["sl"] != sig.get("sl") else None, tp=tp)
-        sig["sl"], sig["tps"] = r["sl"], r["tps"]
+            i = own.index(t) if t in own and len(new_tps) == len(own) else None
+            tp = new_tps[i] if i is not None and (i >= len(old_tps) or new_tps[i] != old_tps[i]) else None
+            if new_sl is not None or tp is not None:
+                out += await self.modify([t], sl=new_sl, tp=tp)
+        sig["sl"], sig["tps"] = r["sl"] if r["sl"] is not None else sig.get("sl"), r["tps"] or sig.get("tps")
         self.db.save()
         return out or ["messaggio modificato: SL/TP invariati"]
 
@@ -1430,17 +1514,7 @@ class Engine:
         if not tps_in and (s["no_tp_mode"] == "default" or s["reverse"]):
             tp_points = s["default_tp_points"]
 
-        mode = s["multi_tp_mode"]
-        if tps_in:                                    # «TP da copiare»: tutti, solo i primi 3, solo il TP2…
-            tps_in = [tps_in[i - 1] for i in picked_tps(s, len(tps_in))]
-        if tps_in:
-            if mode == "first":
-                tps_in = tps_in[:1]
-            elif mode == "last":
-                tps_in = tps_in[-1:]
-            elif mode == "index":
-                i = max(1, s["tp_index"]) - 1
-                tps_in = [tps_in[min(i, len(tps_in) - 1)]]
+        tps_in = chosen_tps(s, tps_in)                # «TP da copiare»: tutti, solo i primi 3, solo il TP2…
         tps = tps_in or [0.0]
         n = len(tps)
 
@@ -1466,8 +1540,11 @@ class Engine:
                 tps, n = tps[:free], free
             used = sum(p["volume"] for p in mine)
             room = s["max_total_lots"] - used
-            if room <= 0:
+            if room < 0.01 - 1e-9:                  # meno di 0,01 lotti: MetaTrader non apre niente
                 return [], "raggiunto il limite totale di lotti aperti"
+            if n > int(room * 100 + 1e-6):          # restano 0,03 lotti e 5 TP: 3 posizioni da 0,01, non 5 rifiutate
+                n = int(room * 100 + 1e-6)
+                tps = tps[:n]
         else:
             room = s["max_total_lots"]
 
@@ -1527,9 +1604,26 @@ class Engine:
             note = await self._pending_passed(orders, s)
             if note:
                 out.append(note)
-        why = await self._entry_gate(r, orders[0], s)
-        if why:
-            return out + [f"NON eseguito: {why}"]
+        sig = (self.db.get(key) if key else None) or {}
+        gate = {"cid": sig.get("chat_id"), "msg_id": sig.get("msg_id"), "stop": None, "r": None, "waited": False}
+        if key:
+            self._gates[key] = gate
+        try:
+            why = await self._entry_gate(r, orders[0], s, gate)
+        finally:
+            self._gates.pop(key, None)
+        if gate["r"] is not None:                    # il canale l'ha corretto mentre aspettava: si riparte da quello
+            return out + [gate["stop"]] + await self.open_signal(gate["r"], s, key)
+        if why or gate["stop"]:
+            return out + [f"NON eseguito: {gate['stop'] or why}"]
+        if gate["waited"]:                           # nel frattempo può essere cambiato qualcosa: pausa, conto, limiti
+            cur = self.settings.get()
+            s = dict(s, paused=cur["paused"], dry_run=cur["dry_run"], allow_real=cur["allow_real"])
+            still, why = self.plan_signal(r, s)
+            why = why or self._ready(s, opening=True)
+            if why:
+                return out + [f"NON eseguito: {why}"]
+            orders = orders[:len(still)]
         # prezzo un attimo prima dell'invio: serve solo per avvisare se l'esecuzione è peggiore (non annulla nulla)
         expected = None
         if not s["dry_run"] and orders and orders[0]["otype"] == "MARKET":
@@ -1631,7 +1725,7 @@ class Engine:
             return None
         return float(res.get("price") or 0), float(m.group(1)), float(m.group(2))
 
-    async def _entry_gate(self, r, order, s) -> str | None:
+    async def _entry_gate(self, r, order, s, gate=None) -> str | None:
         """Prezzo del segnale, Stop Loss e spread. None = si può entrare, altrimenti il motivo per non entrare.
 
         - «Aspetta il prezzo del segnale»: dalla parte in cui si guadagna di meno il prezzo deve essere entro il
@@ -1657,11 +1751,12 @@ class Engine:
         buy = order["side"] == "BUY"
         wait = max(0, int(s["zone_wait_seconds"]))
         deadline = time.monotonic() + wait
-        turn = {"released": False}         # di questo segnale: se ha lasciato passare gli altri messaggi
+        turn = {"released": False, "gate": gate if gate is not None else {}}         # di questo segnale: se ha lasciato passare gli altri messaggi
         try:
             return await self._gate_loop(r, order, s, zone, sl, spread_limit, two, buy, wait, deadline, turn)
         finally:
             if turn["released"]:
+                turn["gate"]["waited"] = True
                 await self.lock.acquire()      # riprendo il turno prima di inviare l'ordine
 
     async def _gate_loop(self, r, order, s, zone, sl, spread_limit, two, buy, wait, deadline, turn):
@@ -1670,6 +1765,8 @@ class Engine:
         tp1 = first_tp(buy, tps, r.get("sl"), r.get("entry"), r.get("entry2")) if s.get("skip_past_tp1", True) else None
         last_problem = "prezzo non disponibile"
         while True:
+            if turn["gate"].get("stop"):
+                return turn["gate"]["stop"]
             q = await self._quote(order["symbol"])
             if not q and not (zone or spread_limit):
                 # solo il controllo dello SL e il prezzo non si legge: entra come prima, non perdo il segnale
@@ -1854,6 +1951,7 @@ class Engine:
             if kind != "pos":
                 out.append(f"posizione {t} non trovata")
                 continue
+            self._closed_here[int(t)] = time.time()
             vol = 0 if percent >= 100 else round(p["volume"] * percent / 100, 4)
             out.append(await self._send({"action": "CLOSE", "ticket": t, "volume": vol,
                                          "deviation": NO_SLIPPAGE_LIMIT},
@@ -1938,8 +2036,12 @@ class Engine:
             for t, old in self._prev_positions.items():
                 if t in positions or not old["tp"] or not self.pos_settings(old)["be_on_tp1"]:
                     continue
+                if t in self._closed_here:
+                    continue                          # l'ha chiusa il programma («prendete profitto»…): non è un TP
                 pc, tp, sl = old["price_current"], old["tp"], old["sl"]
+                # vicino al TP più che allo SL e all'entrata (chiusa da te a metà strada: non è un TP)
                 hit_tp = abs(pc - tp) < abs(pc - sl) if sl else True
+                hit_tp = hit_tp and abs(pc - tp) < abs(pc - old["price_open"])
                 if not hit_tp:
                     continue
                 k = self.db.key_for(t, old["comment"])
@@ -1959,8 +2061,7 @@ class Engine:
                 others = [p["ticket"] for p in positions.values() if self.db.key_for(p["ticket"], p["comment"]) == k]
                 if others:
                     self.ui.on_log(f"TP preso su #{t}: sposto a pareggio le altre posizioni del segnale #{k}", "ok")
-                    for x in await self.breakeven(others, channel=True):
-                        self.ui.on_log(f"  → {x}", "trade")
+                    await self._auto_be(k, others)
         self._prev_positions = positions
         # 2) pareggio dopo X punti e trailing stop
         for t, p in positions.items():
@@ -1996,7 +2097,7 @@ class Engine:
         sel = tickets if tickets else allp
         if action == "close":
             out = await self.close(sel, percent)
-            if not tickets:
+            if not tickets and percent >= 100:      # «Chiudi 50%» non cancella gli ordini in attesa
                 out += await self.cancel([o["ticket"] for o in self.my_orders()]) if self.my_orders() else []
             return out
         if action == "breakeven":
@@ -2037,6 +2138,20 @@ class Engine:
             for o in orders:
                 lines.append("Verrebbe inviato: " + _desc(o))
         return "\n".join(lines)
+
+
+def chosen_tps(s, tps: list) -> list:
+    """I TP del segnale da copiare, con le scelte dell'utente («TP da copiare», solo il primo, solo l'ultimo…)."""
+    if tps:
+        tps = [tps[i - 1] for i in picked_tps(s, len(tps))]
+    mode = s["multi_tp_mode"]
+    if mode == "first":
+        return tps[:1]
+    if mode == "last":
+        return tps[-1:]
+    if mode == "index" and tps:
+        return [tps[min(max(1, s["tp_index"]) - 1, len(tps) - 1)]]
+    return tps
 
 
 def channel_be_level(side: str, fill: float, written: float | None, sl: float | None, s: dict):

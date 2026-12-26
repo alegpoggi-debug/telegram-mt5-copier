@@ -74,7 +74,7 @@ def main():
     engine.claude.close()
     try:
         if engine.tg is not None:
-            engine.call(engine.tg.disconnect(), timeout=3)
+            engine.call(engine.tg_close(), timeout=3)
     except Exception:
         pass
     return rc

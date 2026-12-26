@@ -207,7 +207,7 @@ def _num(x) -> float | None:
         return None
     try:
         v = float(x)
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
         return None
     return v if 0 < v < 1e7 else None
 
@@ -284,6 +284,8 @@ def to_reading(ans: dict, text: str, mine: dict) -> tuple[dict | None, str]:
             return None, "SL dalla parte sbagliata"
         if ref and any((t <= min(ref)) if buy else (t >= max(ref)) for t in tps):
             return None, "TP dalla parte sbagliata"
+        if any(abs(x - sl) / x > 0.03 for x in ref):          # «Sell 4388, SL 4598»: errore di battitura del canale
+            return None, f"SL {sl:g} troppo lontano dall'entrata"
         if any(abs(x - sl) / sl > 0.1 for x in ref + tps):
             return None, "prezzi troppo lontani tra loro"
         r.update(sl=sl, tps=sorted(tps, reverse=not buy))
@@ -303,13 +305,18 @@ def to_reading(ans: dict, text: str, mine: dict) -> tuple[dict | None, str]:
         n = _num(ans.get("tp_n"))
         if a == "move_tp" and n and n == int(n) and n <= 10:
             r["tp_n"] = int(n)
+        elif a == "move_tp" and mine["kind"] == "move_tp" and mine.get("new_tp") == level:
+            r["tp_n"] = mine.get("tp_n")                       # «Move TP2 to…»: il numero l'ha letto il programma
     elif a == "add_entry":
         if bad(entry):
             return None, "prezzo che nel messaggio non c'è"
         r.update(entry=entry, side=side)                   # senza prezzo = adesso, con SL e TP del segnale
     elif a == "close_part":
         p = _num(ans.get("percent"))
-        r["percent"] = mine.get("percent") or (p if p and 1 <= p < 100 else None)
+        said = re.search(rf"(?<!\d){p:g}\s*%|\b(?:half|met[àa]|third|quarter|terzo|quarto)\b|\d\s*/\s*\d", text, re.I) \
+            if p else None                                     # una quantità che nel messaggio non c'è: inventata
+        r["percent"] = mine.get("percent") if mine["kind"] == "partial" and mine.get("percent") else (
+            p if said and 1 <= p < 100 else None)
     if a == "move_sl" and ans.get("add") is True:
         r["also_add"] = True
     if a in ("close_part", "close_worst") and ans.get("be") is True:
@@ -385,11 +392,18 @@ class ClaudeReader:
         if not self.stale():
             return self.session
         self._drop()
+        if self.closed:
+            raise RuntimeError("il programma si sta chiudendo")
         exe = self.find()
         if not exe:
             raise RuntimeError("Claude Code non trovato su questo Mac")
-        self.session = self.make(exe, MODEL, SYSTEM + self.rules())
-        return self.session
+        ses = self.make(exe, MODEL, SYSTEM + self.rules())
+        self.session = ses
+        if self.closed:                        # chiuso proprio mentre si avviava: non deve restare acceso
+            self.session = None
+            ses.close()
+            raise RuntimeError("il programma si sta chiudendo")
+        return ses
 
     def warm(self):
         """Avvia Claude prima che serva: il primo messaggio del canale trova tutto già pronto."""
@@ -478,11 +492,12 @@ class ClaudeReader:
             return mine, f"{self.problem}: ha letto il programma"
         limit = max(3.0, float(s.get("claude_timeout") or 15))
         t0 = time.monotonic()
-        with self.lock:
+        # Claude si sta avviando (fino a 45 secondi): si aspetta al massimo il tempo scelto, e senza buttarlo via
+        if not self.lock.acquire(timeout=limit - 1):
+            return mine, "Claude si sta ancora avviando: ha letto il programma"
+        try:
             left = limit - (time.monotonic() - t0)
             try:
-                if left <= 0.5:
-                    raise TimeoutError
                 raw = self._ready().ask(self.prompt(text, ctx), left)
             except Exception as e:      # noqa: BLE001 - Claude non deve mai fermare la copia
                 self._failed(e)
@@ -490,6 +505,8 @@ class ClaudeReader:
                     threading.Thread(target=self.warm, daemon=True).start()
                 return mine, f"{self.problem}: ha letto il programma"
             self._fine()
+        finally:
+            self.lock.release()
         took = time.monotonic() - t0
         self.last_ms = int(took * 1000)
         self.times.append(took)

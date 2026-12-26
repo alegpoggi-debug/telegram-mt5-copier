@@ -700,7 +700,7 @@ class Assistant:
         first = understand(text)
         # «sì» / «no» scritti invece di premere il pulsante
         if first in ("yes", "no"):
-            live = [k for k, v in self.pending.items() if time.time() - v["t"] < CONFIRM_TTL]
+            live = [k for k, v in self.pending.items() if time.time() - v["t"] < CONFIRM_TTL and not v.get("old")]
             if live:
                 job = self.pending.pop(live[-1])
                 self._drop_group(job)
@@ -709,6 +709,8 @@ class Assistant:
                 else:
                     await self.execute(job, None)
                 return
+        for v in self.pending.values():      # hai scritto altro: un «sì» dopo non risponde più a quella domanda
+            v["old"] = bool(v.get("asked"))    # (il pulsante sotto la domanda funziona ancora)
         if first == "negated":
             await self.do_negated(text)
             return
@@ -2570,9 +2572,10 @@ class Assistant:
     async def ask(self, action: str, tickets, question: str, percent: float = 50, data: dict | None = None):
         nonce = uuid.uuid4().hex[:10]
         now = time.time()
-        self.pending = {k: v for k, v in self.pending.items() if now - v["t"] < CONFIRM_TTL}
+        # una domanda nuova annulla quella di prima: un secondo «sì» non deve eseguire anche la vecchia
+        self.pending = {k: v for k, v in self.pending.items() if now - v["t"] < CONFIRM_TTL and not v.get("asked")}
         self.pending[nonce] = {"action": action, "tickets": tickets, "t": now, "what": question, "percent": percent,
-                               "data": data or {}}
+                               "data": data or {}, "asked": True}
         yes = {"close": "✅ Sì, chiudi", "half": "✅ Sì, chiudi", "breakeven": "✅ Sì, a pareggio",
                "pause": "✅ Sì, metti in pausa", "resume": "✅ Sì, riprendi", "notify": "✅ Sì"}[action]
         await self.say(f"❓ {question}\n<i>(puoi anche rispondere «sì» o «no»)</i>",

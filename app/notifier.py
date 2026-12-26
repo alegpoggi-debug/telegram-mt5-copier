@@ -74,6 +74,8 @@ class Notifier:
         self.post = _post               # sostituibile nei test
         self.post_video = _post_video   # sostituibile nei test
         self._warned = False
+        self._offset = 7200.0           # ora del broker - ora del Mac (l'ultima buona, a mercato aperto)
+        self._summary_try = 0.0
         self._prev: dict | None = None  # posizioni del giro precedente (per sapere quali si sono chiuse)
 
     # ------------------------------------------------------------ invio
@@ -241,6 +243,16 @@ class Notifier:
         except Exception:       # noqa: BLE001
             return [], 0
 
+    def _day_start(self, server_now) -> float:
+        """Inizio di oggi (la mezzanotte del Mac) nell'ora del broker. Nel fine settimana l'ora del broker resta ferma
+        all'ultimo prezzo di venerdì: senza questo sabato e domenica il riepilogo ripeteva i trade di venerdì."""
+        if not server_now:
+            return 0
+        off = round((server_now - time.time()) / 900) * 900
+        if -5 * 3600 <= off <= 14 * 3600:
+            self._offset = off
+        return time.mktime(dt.date.today().timetuple()) + self._offset
+
     async def summary(self, force=False) -> bool:
         """Riepilogo della giornata: aperte, chiuse, vinte/perse, guadagno, conto, operazioni ancora aperte."""
         eng = self.engine
@@ -251,7 +263,7 @@ class Notifier:
         all_deals, server_now = await self._deals(2)
         deals = [d for d in all_deals if d["magic"] == magic or d["comment"].startswith("TG#")]
         today = dt.date.today()
-        start = (server_now // 86400 * 86400) if server_now else 0     # mezzanotte del broker
+        start = self._day_start(server_now)
         deals = [d for d in deals if d["time"] >= start or d["entry"] == 0]
         ours = {d["pos"] for d in deals if d["entry"] == 0}
         opened = len({d["pos"] for d in deals if d["entry"] == 0 and d["time"] >= start})
@@ -294,7 +306,7 @@ class Notifier:
         magic = int(s["magic"])
         all_deals, server_now = await self._deals(2)
         deals = [d for d in all_deals if d["magic"] == magic or d["comment"].startswith("TG#")]
-        start = (server_now // 86400 * 86400) if server_now else 0
+        start = self._day_start(server_now)
         deals = [d for d in deals if d["time"] >= start or d["entry"] == 0]
         ours = {d["pos"] for d in deals if d["entry"] == 0}
         by_pos: dict = {}
@@ -396,6 +408,9 @@ class Notifier:
             STATE.write_text(json.dumps(state))
             self._video_task = asyncio.ensure_future(self.video_summary())
             return
+        if time.time() - self._summary_try < 60:          # Telegram non raggiungibile: si riprova ogni minuto
+            return
+        self._summary_try = time.time()
         if await self.summary():
             state["summary_date"] = now.date().isoformat()
             STATE.write_text(json.dumps(state))

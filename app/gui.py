@@ -934,7 +934,7 @@ class MainWindow(QMainWindow):
     def closeEvent(self, e):
         try:
             if self.engine.tg is not None:
-                self.engine.call(self.engine.tg.disconnect(), timeout=3)
+                self.engine.call(self.engine.tg_close(), timeout=3)
         except Exception:
             pass
         super().closeEvent(e)
