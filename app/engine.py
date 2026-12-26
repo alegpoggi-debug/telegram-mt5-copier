@@ -128,6 +128,8 @@ class Engine:
         from .diary import Diary
         self.diary = Diary(DATA_DIR / "diario_claude.json")      # temporaneo: messaggi, voti e regole per Claude
         self.claude.rules = self.diary.rules_text
+        from .replay import Replay
+        self.replay = Replay(self)                                # «Rivedi i messaggi di prima»: solo una prova
         self._claude_lab = None             # un Claude a parte per le prove: non sporca la conversazione vera
         self.db = SignalDB(DATA_DIR / "signals.json")
         self.bridge: Bridge | None = None

@@ -20,6 +20,7 @@ log = logging.getLogger("diario")
 DAYS = 10                    # giorni che si tengono
 MAX_RULES = 40
 MAX_TEXT = 400
+PAST = "past"                # al posto del giorno: i messaggi di prima, riletti per prova
 
 INTRO = """
 
@@ -35,10 +36,12 @@ class Diary:
         self.lock = threading.RLock()
         self.entries: list[dict] = []
         self.rules: list[dict] = []
+        self.past: list[dict] = []              # «Rivedi i messaggi di prima» (replay.py): l'ultima prova
         try:
             d = json.loads(path.read_text(encoding="utf-8"))
             self.entries = [e for e in d.get("entries", []) if isinstance(e, dict) and "id" in e]
             self.rules = [r for r in d.get("rules", []) if isinstance(r, dict) and r.get("text")]
+            self.past = [e for e in d.get("past", []) if isinstance(e, dict) and "id" in e]
         except FileNotFoundError:
             pass
         except (OSError, ValueError, AttributeError):
@@ -50,7 +53,8 @@ class Diary:
     def _save(self):
         try:
             tmp = self.path.with_suffix(".tmp")
-            tmp.write_text(json.dumps({"entries": self.entries, "rules": self.rules}, ensure_ascii=False), encoding="utf-8")
+            tmp.write_text(json.dumps({"entries": self.entries, "rules": self.rules, "past": self.past},
+                                      ensure_ascii=False), encoding="utf-8")
             tmp.replace(self.path)
         except OSError as e:       # il diario non deve mai fermare la copia
             log.warning("diario non salvato: %s", e)
@@ -59,11 +63,28 @@ class Diary:
     def add(self, **e) -> dict:
         with self.lock:
             now = time.time()
-            nid = max([x["id"] for x in self.entries], default=0) + 1
-            e = dict(e, id=nid, t=now, ok=None, note="", text=str(e.get("text") or "")[:1000])
+            e = dict(e, id=self._next_id(), t=now, ok=None, note="", text=str(e.get("text") or "")[:1000])
             self.entries = [x for x in self.entries if x.get("t", 0) > now - DAYS * 86400] + [e]
             self._save()
             return e
+
+    def _next_id(self) -> int:
+        return max([x["id"] for x in self.entries + self.past] + [int(r.get("entry") or 0) for r in self.rules], default=0) + 1
+
+    # ---------------------------------------------------------------- messaggi di prima
+    def past_clear(self):
+        with self.lock:
+            self.past = []
+
+    def past_add(self, **e) -> dict:
+        with self.lock:
+            e = dict(e, id=self._next_id(), ok=None, note="", past=True, text=str(e.get("text") or "")[:1000])
+            self.past = self.past + [e]
+            return e
+
+    def past_save(self):
+        with self.lock:
+            self._save()
 
     def days(self) -> list[str]:
         """Giorni con messaggi, dal più recente («2026-12-26»)."""
@@ -76,6 +97,8 @@ class Diary:
 
     def of_day(self, day: str, orders_only: bool = False) -> list[dict]:
         with self.lock:
+            if day == PAST:
+                return [dict(e) for e in reversed(self.past) if not orders_only or e.get("kind") not in ("none", "ignore", "tp_hit")]
             return [dict(e) for e in reversed(self.entries) if self.day(e) == day
                     and (not orders_only or e.get("kind") not in ("none", "ignore", "tp_hit"))]
 
@@ -83,7 +106,7 @@ class Diary:
         """«Giusto» o «Sbagliato». Con una nota, la correzione diventa (o aggiorna) la sua regola; ritorna la regola."""
         note = " ".join((note or "").split())[:MAX_TEXT]
         with self.lock:
-            e = next((x for x in self.entries if x["id"] == eid), None)
+            e = next((x for x in self.entries + self.past if x["id"] == eid), None)
             if e is None:
                 return None
             e["ok"], e["note"] = bool(ok), "" if ok else note
@@ -127,11 +150,12 @@ class Diary:
     # ---------------------------------------------------------------- «Copia per Claude»
     def export(self, day: str, results: dict | None = None) -> str:
         """La giornata in testo, da incollare nella chat dove si modifica il programma. Mai conto, nome o saldo."""
-        out = [f"DIARIO DEL COPIATORE · {day}"]
+        out = ["MESSAGGI DI PRIMA riletti da Claude (prova: niente è stato eseguito, operazioni ricostruite)" if day == PAST else
+               f"DIARIO DEL COPIATORE · {day}"]
         items = [e for e in reversed(self.of_day(day)) if e.get("ok") is not None
                  or e.get("kind") not in ("none", "ignore", "tp_hit")]
         for e in items:
-            out.append(f"\n[{dt.datetime.fromtimestamp(e['t']):%H:%M}] «{e['text'][:400]}»\n  capito: {e.get('read')}"
+            out.append(f"\n[{dt.datetime.fromtimestamp(e['t']):{'%d/%m %H:%M' if day == PAST else '%H:%M'}}] «{e['text'][:400]}»\n  capito: {e.get('read')}"
                        + (f" ({e['why']})" if e.get("why") else ""))
             if e.get("trades"):
                 out.append("  operazioni: " + " | ".join(e["trades"]))

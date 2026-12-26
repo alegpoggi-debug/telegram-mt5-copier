@@ -1003,7 +1003,9 @@ class DiaryRow(QFrame):
         lay.setSpacing(4)
         quiet = e.get("kind") in ("none", "ignore", "tp_hit")
         top = QHBoxLayout()
-        when = dt.datetime.fromtimestamp(e["t"]).strftime("%H:%M") + (" · modificato" if e.get("edited") else "")
+        past = bool(e.get("past"))
+        when = dt.datetime.fromtimestamp(e["t"]).strftime("%d/%m · %H:%M" if past else "%H:%M") \
+            + (" · modificato" if e.get("edited") else "")
         top.addWidget(_label(when, "muted"))
         top.addStretch(1)
         self.b_ok = _btn("Giusto", lambda: self._vote(True), "small")
@@ -1024,9 +1026,9 @@ class DiaryRow(QFrame):
         if e.get("why"):
             line("Perché", e["why"], MUTED)
         if e.get("trades") and not quiet:
-            line("Operazioni in quel momento", " · ".join(e["trades"]), MUTED)
+            line("Era aperto (ricostruito)" if past else "Operazioni in quel momento", " · ".join(e["trades"]), MUTED)
         if e.get("did"):
-            line("Ha fatto", "\n".join(e["did"]))
+            line("Con le tue impostazioni" if past else "Ha fatto", "\n".join(e["did"]))
         if result and not quiet:
             line("Il segnale", result, RED if result.startswith("-") else GREEN)
         self.note_box = QWidget()
@@ -2166,6 +2168,23 @@ class SettingsDialog(QDialog):
         self.sw_diary = Switch(False)
         self.sw_diary.toggled.connect(lambda _on: self._diary_show(reset=True))
         self._row(cl, "Nascondi commenti e pubblicità", None, self.sw_diary)
+        # messaggi di prima, riletti per prova (replay.py)
+        w = QWidget()
+        h = QHBoxLayout(w)
+        h.setContentsMargins(0, 0, 0, 0)
+        self.cb_past = QComboBox()
+        for n in (20, 50, 100):
+            self.cb_past.addItem(f"Ultimi {n}", n)
+        self.cb_past.setCurrentIndex(1)
+        self.btn_past = _btn("Rivedi", self.past_toggle, "primary")
+        h.addWidget(self.cb_past)
+        h.addWidget(self.btn_past)
+        self._row(cl, "Rivedi i messaggi di prima", "Claude rilegge gli ultimi messaggi del canale come se arrivassero adesso. "
+                  "È solo una prova: non apre e non chiude niente. Usa i limiti del tuo piano Claude.", w)
+        self.lbl_past = _label("", "muted", wrap=True)
+        self.lbl_past.hide()
+        cl.addWidget(self.lbl_past)
+        self._past_on = False
         self.diary_box = QVBoxLayout()
         self.diary_box.setSpacing(8)
         cl.addLayout(self.diary_box)
@@ -2213,7 +2232,10 @@ class SettingsDialog(QDialog):
 
     def _diary_tick(self):
         """Ogni 2 secondi: giorni nuovi e messaggi nuovi (mai mentre stai scrivendo una correzione)."""
-        seen = (len(self.engine.diary.entries), self.engine.diary.entries[-1]["id"] if self.engine.diary.entries else 0)
+        from .diary import PAST
+        self._past_tick()
+        dy = self.engine.diary
+        seen = (len(dy.entries), dy.entries[-1]["id"] if dy.entries else 0, len(dy.past), dy.past[-1]["id"] if dy.past else 0)
         if seen == self._diary_seen or any(r.editing() for r in self.diary_rows):
             return
         self._diary_seen = seen
@@ -2224,9 +2246,42 @@ class SettingsDialog(QDialog):
         for d in days or [today.isoformat()]:
             ago = (today - dt.date.fromisoformat(d)).days
             self.cb_day.addItem({0: "Oggi", 1: "Ieri"}.get(ago, dt.date.fromisoformat(d).strftime("%d/%m")), d)
+        if dy.past or self.engine.replay.running:
+            self.cb_day.addItem("Messaggi di prima", PAST)
         self.cb_day.setCurrentIndex(max(0, self.cb_day.findData(cur)))
         self.cb_day.blockSignals(False)
         self._diary_show()
+
+    def past_toggle(self):
+        rp = self.engine.replay
+        if rp.running:
+            rp.stop()
+            self.lbl_past.setText("Mi fermo dopo questo messaggio…")
+            return
+        why = rp.start(self.cb_past.currentData())
+        if why:
+            self.lbl_past.setText(_pill(AMBER, why))
+            self.lbl_past.show()
+            return
+        self._past_on, self._diary_seen = True, None
+        self._diary_tick()
+        from .diary import PAST
+        self.cb_day.setCurrentIndex(self.cb_day.findData(PAST))
+
+    def _past_tick(self):
+        rp = self.engine.replay
+        self.btn_past.setText("Ferma" if rp.running else "Rivedi")
+        self.cb_past.setEnabled(not rp.running)
+        if rp.running:
+            left = max(1, round((rp.total - rp.done) * 3.5 / 60))
+            self.lbl_past.setText(f"Sto rileggendo: {rp.done} di {rp.total} · circa {left} min")
+            self.lbl_past.show()
+        elif self._past_on:
+            self._past_on = False
+            self.lbl_past.setText(_pill(AMBER, html.escape(rp.error)) if rp.error else
+                                  _pill(GREEN, f"Riletti {rp.done} messaggi. Segna quelli sbagliati e scrivi cosa doveva fare, "
+                                               "poi premi di nuovo «Rivedi» per vedere se ha imparato."))
+            self.lbl_past.show()
 
     def _diary_more(self):
         self._diary_n += 40

@@ -1,5 +1,13 @@
-3.77
-Tolti i pulsanti Demo / Reale.
+3.78
+Rivedi i messaggi di prima con Claude.
+- Impostazioni → Claude → Diario → «Rivedi i messaggi di prima»: scegli gli ultimi 20, 50 o 100 messaggi di Mo e premi «Rivedi».
+  Claude li rilegge in ordine, con il contesto di allora, e vedi cosa ha capito e cosa avrebbe fatto il programma con le tue
+  impostazioni. È solo una prova: non apre e non chiude niente.
+- Come nel Diario segni «Giusto» o «Sbagliato» e scrivi cosa doveva fare: diventa una regola, valida anche dal vivo. Poi
+  premi di nuovo «Rivedi» e controlli se ha imparato.
+- Circa 3 minuti per 50 messaggi. Usa i limiti del tuo piano Claude: meglio farlo quando Mo non sta mandando segnali.
+
+Nella 3.77 (tolti i pulsanti Demo / Reale):
 - Il cambio di conto dal programma non funzionava bene: l'ho tolto. Per cambiare conto fai doppio clic sul conto in MetaTrader
   (Navigatore → Conti): il programma opera su quello collegato, come prima.
 - ATTENZIONE: se avevi scelto «Demo», per sicurezza «Consenti conto reale» adesso è spento (Impostazioni → Trading →

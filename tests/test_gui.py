@@ -4,6 +4,7 @@ import json
 import os
 import sys
 import tempfile
+import time
 import types
 from pathlib import Path
 
@@ -319,6 +320,42 @@ def main():
     d._rule_changed(0, "")
     QTest.qWait(30)
     check(not eng.diary.rules and d.rules_box.count() == 0, "regola tolta dalla lista")
+    # messaggi di prima, riletti per prova
+    rp = eng.replay
+    started = []
+    real_start, rp.start = rp.start, lambda n: started.append(n) or "Prima collega Telegram"
+    d.cb_past.setCurrentIndex(d.cb_past.findData(50))
+    d.btn_past.click()
+    check(started == [50] and "collega Telegram" in d.lbl_past.text() and not d.lbl_past.isHidden(), "non può: dice perché")
+
+    def go(n):
+        rp.running, rp.done, rp.total, rp.error = True, 0, n, ""
+        return ""
+    rp.start = go
+    d.sw_diary.setChecked(False)
+    d.btn_past.click()
+    d._diary_tick()
+    check(d.btn_past.text() == "Ferma" and d.cb_day.currentText() == "Messaggi di prima" and "0 di 50" in d.lbl_past.text(),
+          "mentre rilegge: avanzamento e «Ferma»", (d.btn_past.text(), d.lbl_past.text()))
+    e = eng.diary.past_add(t=time.time() - 90000, text="TP1 checkk take profitsss", kind="partial", read="chiusura parziale",
+                           why="3 s", did=["Avrebbe fatto: chiusa una parte"], trades=["BUY da 2000, SL 1994"])
+    rp.done = 1
+    d._diary_tick()
+    check([r.e["id"] for r in d.diary_rows] == [e["id"]], "i messaggi riletti compaiono man mano")
+    rp.running = False
+    d._diary_tick()
+    check("Riletti 1" in d.lbl_past.text() and d.btn_past.text() == "Rivedi", "finito: lo dice", d.lbl_past.text())
+    d.diary_rows[0].b_no.click()
+    d.diary_rows[0].note.setText("se festeggia non chiudere")
+    d.diary_rows[0]._vote(False)
+    check([r["text"] for r in eng.diary.rules] == ["se festeggia non chiudere"], "si insegna anche da qui")
+    d.diary_copy()
+    check("niente è stato eseguito" in gui.QApplication.clipboard().text(), "copia: dice che è una prova")
+    d.cb_day.setCurrentIndex(0)
+    check(all(not r.e.get("past") for r in d.diary_rows), "i messaggi veri restano separati")
+    d._rule_changed(0, "")
+    QTest.qWait(30)
+    rp.start = real_start
     d.cb_claude.setCurrentIndex(d.cb_claude.findData("off"))
     d.sp_claude.setValue(9)
     ANSWER["q"] = QMessageBox.Yes
