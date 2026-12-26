@@ -46,6 +46,7 @@ class FakeEA:
         self.positions, self.orders = {}, {}
         self.next_ticket = 1000
         self.trade_mode = 0
+        self.login = "123456"
         self.equity = 10000.0
         self.price = {k: v[2] for k, v in SYMS.items()}     # bid
         self.spread = {}            # spread per simbolo, in prezzo (ask = bid + spread); di base nessuno
@@ -57,7 +58,7 @@ class FakeEA:
         return [c for c in self.received[since:] if c["action"] == "OPEN"]
 
     def write_state(self):
-        lines = [f"account|123456|{self.trade_mode}|10000.00|{self.equity:.2f}|EUR|9000.00|Demo-Server", "time|x"]
+        lines = [f"account|{self.login}|{self.trade_mode}|10000.00|{self.equity:.2f}|EUR|9000.00|Demo-Server", "time|x"]
         used = set()
         for t, p in self.positions.items():
             used.add(p["symbol"])

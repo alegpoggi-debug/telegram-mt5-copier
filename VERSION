@@ -1,5 +1,14 @@
-3.75
-Due ordini nello stesso messaggio: ognuno segue la sua impostazione.
+3.76
+Demo o Reale con un pulsante.
+- Nella Home, nel riquadro «Conto», scegli «Demo» o «Reale»: il programma apre operazioni SOLO su quello. Se in MetaTrader è
+  collegato l'altro conto non apre niente e te lo dice. Per passare al Reale chiede conferma.
+- Se il conto l'ha già visto, chiude MetaTrader e prova a riaprirlo lì da solo. Se non ci riesce, fai doppio clic sul conto in
+  MetaTrader (Navigatore → Conti). Le password restano solo in MetaTrader.
+- Con operazioni del programma aperte non cambia conto: prima vanno chiuse.
+- Se non scegli niente, tutto resta come prima.
+- Corretto: cambiando conto durante il giorno, il guadagno di «oggi» si calcolava sul saldo dell'altro conto.
+
+Nella 3.75 (due ordini nello stesso messaggio):
 - «Set breakeven now and take some more profits»: se hai acceso tutti e due li fa tutti e due, se ne hai acceso uno fa solo
   quello. Prima, con «Segui prendete profitto» spento, saltava anche il pareggio o il nuovo SL.
 - Vale anche per «Close half and move SL to …» e «Move SL to … and place last entries now».

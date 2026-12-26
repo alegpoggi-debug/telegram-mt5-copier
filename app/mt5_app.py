@@ -94,6 +94,33 @@ def open_app(app: Path) -> bool:
         return False
 
 
+def close_gently(app: Path, wait: float = 40) -> bool:
+    """Chiede a MetaTrader di chiudersi e aspetta. Mai forzato: salva grafici e impostazioni."""
+    if not is_running(app):
+        return True
+    bid = bundle_id(app)
+    if bid:
+        _osa(f'tell application id "{bid}" to quit', timeout=20)
+    end = time.monotonic() + wait
+    while time.monotonic() < end:
+        time.sleep(1)
+        if not is_running(app):
+            time.sleep(2)
+            return True
+    return False
+
+
+def open_login(app: Path, login: str) -> bool:
+    """Apre MetaTrader su un conto (la password è quella salvata in MetaTrader)."""
+    if not str(login).isdigit():
+        return False
+    try:
+        return subprocess.run(["open", "-g", str(app), "--args", f"/login:{login}"], capture_output=True,
+                              timeout=20).returncode == 0
+    except (OSError, subprocess.TimeoutExpired):
+        return False
+
+
 def quit_app(app: Path) -> None:
     """Chiude MetaTrader bloccato: prima con gentilezza, poi forzato."""
     bid = bundle_id(app)
@@ -130,7 +157,7 @@ class Keeper:
         self.gave_up = False
         self.enabled = DARWIN
         self.ops = {"find_apps": find_apps, "is_running": is_running, "open_app": open_app, "quit_app": quit_app,
-                    "app_for": app_for}
+                    "app_for": app_for, "close_gently": close_gently, "open_login": open_login}
 
     # -------------------------------------------------------------- quale MetaTrader
     def app(self) -> Path | None:
@@ -156,6 +183,9 @@ class Keeper:
     async def tick(self, connected: bool):
         import asyncio
         if not self.enabled:
+            return
+        if getattr(getattr(self.engine, "accounts", None), "busy", ""):
+            self.down_since = None                  # sto cambiando conto: MetaTrader è chiuso apposta
             return
         s = self.engine.settings.get()
         now = self.now()

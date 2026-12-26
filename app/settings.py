@@ -44,6 +44,7 @@ DEFAULTS = {
     "tg_channels": [],  # lista di {"id": int, "name": str}
     # MetaTrader
     "mt5_dir": "",
+    "account_pick": "",            # "demo" / "real": apre solo su quel tipo di conto; "" = quello collegato
     "mt5_app": "",                 # l'app di MetaTrader in cui gira il ponte (la trova e la ricorda il programma)
     "mt5_auto_open": True,         # apre MetaTrader all'avvio del programma, se non è già aperto
     "mt5_self_repair": True,       # riapre MetaTrader se si chiude o si blocca

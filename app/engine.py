@@ -119,6 +119,8 @@ class Engine:
         from .assistant import Assistant
         self.assistant = Assistant(self)    # il bot risponde quando gli scrivi
         from .mt5_app import Keeper
+        from .accounts import Accounts
+        self.accounts = Accounts(self, DATA_DIR / "accounts.json")      # Demo / Reale
         self.keeper = Keeper(self)          # apre MetaTrader all'avvio e lo riapre se si chiude o si blocca
         from .streak import Watcher
         self.streak = Watcher(self)         # avviso con il motivo dopo 3 Stop Loss di fila sullo stesso canale
@@ -267,6 +269,9 @@ class Engine:
             try:
                 self.state = self.bridge.read_state() if self.bridge else None
                 if self.mt5_connected():
+                    if self.accounts.observe((self.state or {}).get("account")):
+                        self._prev_positions = {}         # conto cambiato: quelle di prima non si sono «chiuse»
+                        self.notifier._prev = None
                     self._track_day()
                     if (self.state or {}).get("ea_version", 210) < 210 and not getattr(self, "_old_ea_told", False):
                         self._old_ea_told = True          # una volta sola: il ponte funziona, mancano solo le novità
@@ -300,8 +305,18 @@ class Engine:
                 day = json.loads(p.read_text())
             except ValueError:
                 day = {}
+        login = str(acc.get("login") or "")
+        if login in ("", "0"):
+            return                                        # MetaTrader sta ancora entrando nel conto
         if day.get("date") != today:
-            day = {"date": today, "start_equity": acc["equity"]}
+            day = {"date": today, "start_equity": acc["equity"], "login": login, "all": {login: acc["equity"]}}
+            p.write_text(json.dumps(day))
+        elif day.get("login") != login:                   # ogni conto ha il suo inizio di giornata
+            every = day.get("all") or {}
+            if "login" not in day:                        # file di una versione precedente: era questo conto
+                every[login] = day["start_equity"]
+            every.setdefault(login, acc["equity"])
+            day.update(login=login, all=every, start_equity=every[login])
             p.write_text(json.dumps(day))
         self.day = day
 
@@ -328,6 +343,7 @@ class Engine:
             "claude": self.claude.status(s),
             "dry_run": s["dry_run"], "paused": s["paused"], "allow_real": s["allow_real"],
             "account": acc, "today_pl": today_pl,
+            "account_pick": self.accounts.pick, "account_busy": self.accounts.busy,
             "positions": self.my_positions(), "orders": self.my_orders(),
         }
 
@@ -1362,6 +1378,9 @@ class Engine:
         if not self.mt5_connected():
             return "MetaTrader non collegato (EA TelegramBridge non attivo o Algo Trading spento)"
         acc = (self.state or {}).get("account") or {}
+        why = self.accounts.block(acc) if opening else None
+        if why:
+            return why
         if opening and acc.get("trade_mode") == 2 and not s["allow_real"]:
             return "conto REALE: aperture bloccate (Impostazioni → Volume e rischio → Permetti conto reale)"
         return None
@@ -1527,6 +1546,12 @@ class Engine:
             if s["dry_run"]:
                 out.append(f"[PROVA - non inviato] {desc}")
                 continue
+            if self.accounts.pick or self.accounts.busy:         # il conto può essere cambiato mentre aspettavo
+                self.state = self.bridge.read_state() or self.state
+                why = self._ready(self.settings.get(), opening=True)
+                if why:
+                    out.append(f"NON eseguito {desc}: {why}")
+                    break
             try:
                 res = await self.bridge.send(o)
             except BridgeError as e:
