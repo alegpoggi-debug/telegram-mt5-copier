@@ -141,7 +141,7 @@ DEFAULTS = {
     "follow_cancel": True,
     "follow_move_sl": True,
     "follow_move_tp": True,          # «sposta il TP a …» del canale
-    "claude_risk": "off",            # SPERIMENTALE (risk.py): Claude sceglie TP, lotti e pareggio. off / watch / on
+    "claude_risk": "off",            # SPERIMENTALE (risk.py): Claude sceglie TP e lotti. off / watch / on
     "claude_risk_pct": 2.0,          # … perdendo al massimo questa % del conto in un trade
     "claude_risk_about": "",         # … e tenendo conto di come si descrive chi usa il programma
     "claude_mode": "on",             # Claude legge tutti i messaggi: on (decide lui) / watch (solo a guardare) / off
@@ -242,7 +242,7 @@ SCHEMA = {
          "programma."),
         ("claude_risk", "Claude gestisce il rischio (sperimentale)", "choice",
          [("off", "Spento"), ("watch", "Solo a guardare"), ("on", "Acceso")],
-         "Per ogni segnale sceglie quali TP seguire, con che lotti e quando mettere il pareggio."),
+         "Per ogni segnale sceglie quali TP seguire e con che lotti."),
         ("claude_risk_pct", "Quanto puoi perdere in un trade (% del conto)", "float", (0.1, 20, 1), None),
         ("claude_risk_about", "Come sei tu (per Claude)", "str", None, None),
         ("claude_timeout", "Quanto aspettare Claude al massimo (secondi)", "int", (3, 60), None),

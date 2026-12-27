@@ -1,6 +1,6 @@
 """«Claude gestisce il rischio» (SPERIMENTALE, 3.81). Chi usa il programma dice quanto del conto può perdere al massimo in un
-trade e, se vuole, com'è fatto; Claude decide per ogni segnale quali TP seguire, con che lotti e quando mettere il
-pareggio, e quanto chiudere quando il canale dice solo «prendete profitto».
+trade e, se vuole, com'è fatto; Claude decide per ogni segnale quali TP seguire e con che lotti, e quanto chiudere
+quando il canale dice solo «prendete profitto». Il pareggio no: si mette solo quando lo scrive il canale.
 
 Claude propone, il programma controlla: il tetto lo fanno rispettare i conti qui sotto, non la parola di Claude. Il saldo
 non esce mai dal Mac: a Claude arrivano solo percentuali del conto.
@@ -21,9 +21,9 @@ RULES = """
 
 RISK MANAGER (only when the prompt has a RISK block). You also manage the owner's money, like a careful professional who knows
 him. Amounts are % of his account. Add these keys to the JSON:
-- with "open" and "levels": "plan": {"legs": [{"tp": 1, "lots": 0.02}, ...], "be": 1|2|3|"channel", "why": "max 15 words in Italian"}
+- with "open" and "levels": "plan": {"legs": [{"tp": 1, "lots": 0.02}, ...], "why": "max 15 words in Italian"}
   "legs": one position for each target you follow (tp = its number in the message, 1 = nearest), lots in steps of 0.01.
-  "be": the target at which the program moves all stops to entry by itself, or "channel" = only when the channel says so.
+  Breakeven is not your choice: the program does it only when the channel says so.
 - with "close_part" when the message gives no amount: "take": the % of the open lots you would close now (10-90).
 How to decide:
 - The loss at the stop = sum of lots x distance between entry and stop. It must stay within the limit: that is a ceiling, not a
@@ -49,9 +49,9 @@ def with_plan(s: dict, sig: dict | None) -> dict:
     plan = (sig or {}).get("plan")
     if not plan:
         return s
-    be = plan.get("be")
-    return dict(s, multi_tp_mode="split", tp_pick=[], max_tps=0, _pick=plan["tps"], be_on_tp1=isinstance(be, int),
-                be_tp_n=be if isinstance(be, int) else 1, be_after_points=0, follow_breakeven=be == "channel",
+    return dict(s, multi_tp_mode="split", tp_pick=[], max_tps=0, _pick=plan["tps"],
+                be_on_tp1=False, be_after_points=0, follow_breakeven=True,        # pareggio: solo quando lo scrive il canale
+                tp_hit_action={"breakeven": "nothing", "partial_be": "partial"}.get(s["tp_hit_action"], s["tp_hit_action"]),
                 scale_in=False)
 
 
@@ -63,7 +63,7 @@ def choices(s: dict, sig: dict | None) -> str | None:
     now = owner_choices(with_plan(s, sig)).split("; ", 1)[1] if (sig or {}).get("plan") else \
         owner_choices(s).split("; ", 2)[2]
     return ("for the open trade: " if (sig or {}).get("plan") else "") + now + \
-        "; targets, lots and breakeven of new trades: you decide them with \"plan\""
+        "; targets and lots of new trades: you decide them with \"plan\""
 
 
 class RiskBrain:
@@ -164,16 +164,17 @@ class RiskBrain:
             return "Collega MetaTrader per vedere quanto sono in soldi."
         cur = ((self.eng.state or {}).get("account") or {}).get("currency") or ""
         money = eq * pct / 100
-        out = f"Sul tuo conto sono circa {money:,.2f} {cur}.".replace(",", " ").replace(".", ",", 1) if money >= 0.01 else ""
+        out = (f"Sul tuo conto adesso: se il trade va male perdi al massimo circa {money:,.2f} {cur}.".replace(",", " ")
+               .replace(".", ",", 1))
         unit = unit or 100.0                                   # oro: 1 lotto = 100 once
         n = int(money / (6 * unit / 100) + 1e-6)
-        return out + (f" Con uno SL a 6 dollari ci stanno {n / 100:.2f} lotti in tutto.".replace(".", ",", 1) if n else
+        return out + (f" Con uno SL a 6 dollari vuol dire {n / 100:.2f} lotti in tutto.".replace(".", ",", 1) if n else
                       f" Attenzione: con uno SL a 6 dollari anche 0,01 lotti rischiano di più ({6 * unit / eq:.1f}%), quindi quei "
                       "trade non si aprirebbero.")
 
     # ---------------------------------------------------------------- dal piano agli ordini
-    def _legs(self, plan, n_tps: int, s) -> tuple[list[tuple[int, int]], object, str]:
-        """Il piano di Claude ripulito: [(numero del TP, centesimi di lotto)], pareggio, motivo. Legs vuote = inutilizzabile."""
+    def _legs(self, plan, n_tps: int, s) -> tuple[list[tuple[int, int]], str]:
+        """Il piano di Claude ripulito: [(numero del TP, centesimi di lotto)], motivo. Legs vuote = inutilizzabile."""
         plan = plan if isinstance(plan, dict) else {}
         out: dict[int, int] = {}
         for x in plan.get("legs") if isinstance(plan.get("legs"), list) else []:
@@ -183,10 +184,8 @@ class RiskBrain:
                 continue
             if 1 <= n <= n_tps and c >= 1:
                 out[n] = min(c, int(s["max_lot_per_trade"] * 100 + 1e-6))
-        be = plan.get("be")
-        be = be if be == "channel" or (isinstance(be, int) and not isinstance(be, bool) and 1 <= be <= 3) else 1
         why = " ".join(str(plan.get("why") or "").split())[:140]
-        return sorted((n, c) for n, c in out.items() if c), be, why
+        return sorted((n, c) for n, c in out.items() if c), why
 
     async def apply(self, r: dict, s: dict, key: int) -> tuple[dict, list[str], str | None]:
         """Prima di aprire: (impostazioni con le scelte di Claude, righe per il registro, motivo per NON aprire)."""
@@ -211,20 +210,20 @@ class RiskBrain:
                    f"{s['claude_risk_pct']:g}% che hai scelto")
             return s, ["gestione del rischio di Claude: " + why], None if m == "watch" else why
         n_tps = max(1, len(r.get("tps") or r.get("tp_pips") or []))
-        legs, be, why = self._legs(r.get("plan"), n_tps, s)
+        legs, why = self._legs(r.get("plan"), n_tps, s)
         who = "Claude"
         if not legs:                                                 # nessun piano: uno prudente, metà del tetto, dal TP1
-            who, be, why = "programma", 1, "Claude non ha dato un piano: metà del rischio, dai TP vicini"
+            who, why = "programma", "Claude non ha dato un piano: metà del rischio, dai TP vicini"
             legs = [(i + 1, 1) for i in range(min(n_tps, 3, max(1, fit // 2)))]
         free = s["max_open_trades"] - len(self.eng.my_positions() + self.eng.my_orders())
         legs = self.cut(legs[:free] if free > 0 and not s["dry_run"] else legs, fit)
         tot = sum(c for _n, c in legs)
         text = (f"piano di {who}: " + ", ".join(f"TP{n} {c / 100:g} lotti" for n, c in legs)
-                + f" · rischio {tot * dist * unit / eq:.1f}% del conto (tetto {s['claude_risk_pct']:g}%) · pareggio "
-                + (f"al TP{be}" if isinstance(be, int) else "quando lo dice il canale") + (f" · {why}" if why else ""))
+                + f" · rischio {tot * dist * unit / eq:.1f}% del conto (massimo {s['claude_risk_pct']:g}%)"
+                + (f" · {why}" if why else ""))
         if m == "watch":
             return s, ["Claude, solo a guardare: " + text], None
-        plan = {"tps": [n for n, _c in legs], "be": be, "pct": round(float(s["claude_risk_pct"]), 3), "why": why}
+        plan = {"tps": [n for n, _c in legs], "pct": round(float(s["claude_risk_pct"]), 3), "why": why}
         if sig:
             sig["plan"] = plan
             self.eng.db.save()

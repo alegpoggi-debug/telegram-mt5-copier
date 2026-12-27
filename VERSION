@@ -1,5 +1,9 @@
-3.81
-Claude evita gli errori da solo, e può gestire il rischio (sperimentale).
+3.82
+Gestione del rischio di Claude (sperimentale):
+- Il pareggio si mette solo quando lo scrive Mo: Claude non lo sceglie più.
+- Sotto «Quanto puoi perdere in un trade» leggi subito quanti soldi sono sul tuo conto.
+
+Nella 3.81 (errori e gestione del rischio sperimentale):
 Errori:
 - Prima di rispondere immagina cosa farebbe il programma e si chiede se è quello che faresti tu.
 - Se è chiaramente uno sbaglio non fa niente e scrive perché: vecchio segnale reincollato, prova, numeri che si contraddicono, un altro strumento, un messaggio ritirato.

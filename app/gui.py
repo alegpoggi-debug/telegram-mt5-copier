@@ -2163,8 +2163,8 @@ class SettingsDialog(QDialog):
         for v, t in (("off", "Spenta"), ("watch", "Solo a guardare"), ("on", "Accesa")):
             self.cb_risk.addItem(t, v)
         self.cb_risk.setCurrentIndex(max(0, self.cb_risk.findData(s["claude_risk"])))
-        self._row(l, "Claude gestisce il rischio", "Per ogni segnale sceglie quali TP seguire, con quanti lotti, quando mettere il "
-                  "pareggio e quanto chiudere se Mo non lo dice. «Solo a guardare»: scrive nell'Attività cosa farebbe, ma "
+        self._row(l, "Claude gestisce il rischio", "Per ogni segnale sceglie quali TP seguire, con quanti lotti e quanto "
+                  "chiudere se Mo non lo dice. Il pareggio si mette solo quando lo scrive Mo. «Solo a guardare»: scrive nell'Attività cosa farebbe, ma "
                   "valgono le tue impostazioni.", self.cb_risk)
         self.risk_wrap = QWidget()
         w = QVBoxLayout(self.risk_wrap)
@@ -2177,8 +2177,8 @@ class SettingsDialog(QDialog):
         self.sp_risk.setSuffix(" % del conto")
         self.sp_risk.setValue(float(s["claude_risk_pct"]))
         _clean_spin(self.sp_risk)
-        self._row(w, "Quanto puoi perdere in un trade", "Il massimo se tutte le sue posizioni prendono lo SL del segnale. Lo "
-                  "controlla il programma: Claude può rischiare di meno, mai di più. Se poi Mo allontana lo SL, può salire.", self.sp_risk)
+        self._row(w, "Quanto puoi perdere in un trade", "Quanti soldi perdi, al massimo, se quel trade prende lo SL. Sotto lo vedi "
+                  "in soldi. Claude può rischiare di meno, mai di più. Se poi Mo allontana lo SL, puoi perdere di più.", self.sp_risk)
         self.ed_risk = QLineEdit(s["claude_risk_about"])
         self.ed_risk.setMaxLength(300)
         self.ed_risk.setPlaceholderText("Es. sono prudente, preferisco i TP vicini, dopo due perdite vacci piano")
@@ -2195,7 +2195,7 @@ class SettingsDialog(QDialog):
     def _risk_refresh(self):
         self.risk_wrap.setVisible(self.cb_risk.currentData() != "off")
         self.lbl_risk.setText(self.engine.risk.hint(self.sp_risk.value()) + (
-            " Con «Accesa» lotto per posizione, TP da copiare, pareggio, livelli e percentuale da togliere li decide Claude; il lotto "
+            " Con «Accesa» lotto per posizione, TP da copiare e quanto chiudere li decide Claude; il lotto "
             "massimo e le posizioni aperte al massimo restano i tuoi." if self.cb_risk.currentData() == "on" else ""))
 
     # ---- diario (temporaneo, vedi diary.py)

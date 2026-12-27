@@ -14,7 +14,7 @@ from app.settings import DEFAULTS
 A = "Gold buy now 2000 - 1997\n\nSL: 1994\n\nTP: 2003\nTP: 2005\nTP: 2010"      # 6 dollari: 0,01 lotti = 6 (0,06% di 10000)
 
 
-def plan(*legs, be=1):
+def plan(*legs, be="channel"):
     return {"legs": [{"tp": n, "lots": v} for n, v in legs], "be": be, "why": "prova"}
 
 
@@ -35,7 +35,6 @@ def pure():
         check(b._legs(bad, 3, s)[0] == [], f"piano rotto scartato: {bad}")
     check(b._legs(plan((1, 50)), 3, dict(s, max_lot_per_trade=0.1))[0] == [(1, 10)], "mai oltre il lotto massimo")
     check(b._legs(plan((1, 0.29)), 3, dict(s, max_lot_per_trade=5))[0] == [(1, 29)], "0,29 resta 0,29")
-    check(b._legs(dict(plan((1, 1)), be=True), 3, s)[1] == 1, "pareggio strano: dopo il TP1")
 
 
 async def trades(L):
@@ -62,11 +61,14 @@ async def trades(L):
         return sum((p["price_open"] - p["sl"]) * p["volume"] * 100 for p in L.pos())
     out = await go(plan((1, 0.05), (3, 0.03), be=2))
     check([(p["tp"], p["volume"]) for p in L.pos()] == [(2003, 0.05), (2010, 0.03)], "apre i TP e i lotti scelti da Claude", (L.pos(), out))
-    check("piano di Claude" in out and "pareggio al TP2" in out, "e lo scrive nell'Attività", out)
-    await L.tick(2003.5)
-    check([p["sl"] for p in L.pos()] == [1994, 1994] or len(L.pos()) == 1 and L.pos()[0]["sl"] == 1994, "al TP1 non mette il pareggio", L.pos())
-    await L.tick(2005.5)
-    check(all(p["sl"] >= 2000 for p in L.pos() if p["tp"] == 2010), "al TP2 sì, anche senza posizioni su quel TP", L.pos())
+    check("piano di Claude" in out and "pareggio" not in out, "e lo scrive nell'Attività", out)
+    e.settings.update({"be_on_tp1": True, "be_tp_n": 1, "follow_breakeven": False, "be_after_points": 100})
+    for px in (2003.5, 2005.5):
+        await L.tick(px)
+        check(L.pos() and all(p["sl"] == 1994 for p in L.pos()), f"a {px:g} nessun pareggio da solo", L.pos())
+    ans[0] = {}
+    await L.send("Set breakeven now")
+    check(L.pos() and all(p["sl"] >= 2000 for p in L.pos()), "… si mette quando lo scrive Mo", L.pos())
     await go(plan((1, 0.5), (2, 0.5), (3, 0.5)))
     check(L.pos() and risk() <= 100.01, "piano troppo grande: ridotto al tetto", (risk(), L.lots()))
     check(sum(L.lots()) >= 0.14, "… ma non più del necessario", L.lots())
@@ -86,16 +88,16 @@ async def trades(L):
     out = await go(plan((1, 0.01)), text="Gold buy now 2000\nTP: 2003", no_sl_mode="open")
     check(not L.pos(), "senza Stop Loss non apre", out)
     # pareggio: uno solo
-    await go(plan((1, 0.02), (2, 0.02), be="channel"), be_on_tp1=True, follow_breakeven=False)
+    await go(plan((1, 0.02), (2, 0.02), be=1), be_on_tp1=True, follow_breakeven=False)
     await L.at(2002.0)
     ans[0] = {}
     await L.send("Set breakeven now")
-    check(all(p["sl"] >= 2000 for p in L.pos()), "pareggio del canale, se Claude ha scelto quello", L.pos())
-    await go(plan((1, 0.02), (2, 0.02), be=1), follow_breakeven=True, be_on_tp1=False)
+    check(all(p["sl"] >= 2000 for p in L.pos()), "pareggio di Mo anche se Claude ne propone un altro", L.pos())
+    await go(plan((1, 0.02), (2, 0.02)), tp_hit_action="breakeven")
     await L.at(2002.0)
     ans[0] = {}
-    await L.send("Set breakeven now")
-    check([p["sl"] for p in L.pos()] == [1994, 1994], "… altrimenti solo quello dopo il TP", L.pos())
+    await L.send("TP1 hit ✅")
+    check([p["sl"] for p in L.pos()] == [1994, 1994], "«TP1 preso» non è un ordine di pareggio", L.pos())
     # prendete profitto
     await go(plan((1, 0.1)))
     await L.at(2002.0)
@@ -127,7 +129,7 @@ async def trades(L):
     await L.send(A.replace("2010", "2012"), edit=L.mid)
     check([p["tp"] for p in L.pos()] == [2003, 2012], "messaggio modificato: ogni posizione tiene il suo TP", L.pos())
     # cosa vede Claude
-    check(seen[-1]["owner"] and "TP" in seen[-1]["owner"], "sa quale pareggio vale per il trade aperto", seen[-1]["owner"])
+    check("when the channel says it" in (seen[-1]["owner"] or ""), "sa quale pareggio vale per il trade aperto", seen[-1]["owner"])
     e.settings.update({"claude_risk_about": "sono prudente"})
     e.risk.last = [120.0, -80.5]
     L.ea.equity = 9876.54
