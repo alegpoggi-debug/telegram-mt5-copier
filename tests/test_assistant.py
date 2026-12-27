@@ -615,7 +615,7 @@ def main():
         ("cosa succede se spengo il mac?", ["Se spegni il Mac", "SL e TP sono su MetaTrader"]),
         ("il programma è gratis?", ["gratis", "niente abbonamenti"]),
         ("la notte copia?", ["Copio a qualsiasi ora", "nessun limite"]),
-        ("qual è la perdita massima giornaliera?", ["nessun limite", "Posizioni aperte al massimo"]),
+        ("ho un limite di perdita?", ["nessun limite", "Posizioni aperte al massimo"]),
         ("posso copiare solo i primi 3 tp?", ["<b>TP da copiare</b>: tutti i TP del segnale", "Segnali"]),
         ("come faccio a copiare solo il secondo tp?", ["<b>TP da copiare</b>", "menu a tendina"]),
         ("cosa sono le impostazioni per canale?", ["Impostazioni per canale", "non ci sono più"]),
