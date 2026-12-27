@@ -8,7 +8,7 @@ import time
 from pathlib import Path
 
 from PySide6.QtCore import QEvent, QObject, QPoint, QPointF, QRectF, QSize, Qt, QTime, QTimer, QUrl, Signal
-from PySide6.QtGui import QAction, QColor, QDesktopServices, QFont, QPainter, QPen, QPixmap
+from PySide6.QtGui import QAction, QColor, QDesktopServices, QFont, QImage, QPainter, QPen, QPixmap
 from PySide6.QtWidgets import (
     QAbstractButton, QAbstractItemView, QApplication, QComboBox, QDialog, QDoubleSpinBox, QFileDialog, QFrame,
     QHBoxLayout, QHeaderView, QInputDialog, QLabel, QLineEdit, QListWidget, QListWidgetItem, QMainWindow,
@@ -1066,7 +1066,7 @@ class DiaryRow(QFrame):
 class SettingsDialog(QDialog):
     claude_done = Signal(bool, str)
     diary_done = Signal(dict)
-    PAGES = ["Telegram", "MetaTrader", "Claude", "Trading", "Prova un messaggio", "Notifiche"]
+    PAGES = ["Telegram", "MetaTrader", "Claude", "Trading", "Prova un messaggio", "Notifiche", "iPhone"]
 
     def __init__(self, parent, engine, start_page=None, embedded=False):
         super().__init__(parent)
@@ -1091,7 +1091,7 @@ class SettingsDialog(QDialog):
         for name, page in (("Telegram", self._page_telegram()), ("MetaTrader", self._page_mt5()),
                            ("Claude", self._page_claude()),
                            ("Trading", self._page_trading()), ("Prova un messaggio", self._page_test()),
-                           ("Notifiche", self._page_notify())):
+                           ("Notifiche", self._page_notify()), ("iPhone", self._page_iphone())):
             QListWidgetItem(name, self.nav)
             self.stack.addWidget(self._scroll(page))
         self.nav.currentRowChanged.connect(self._go)
@@ -1973,6 +1973,127 @@ class SettingsDialog(QDialog):
 
     # ------------------------------------------------------------ prova messaggio
     # ------------------------------------------------------------ notifiche su Telegram
+    # ------------------------------------------------------------ app per iPhone
+    IPA = "https://github.com/alegpoggi-debug/telegram-mt5-copier/releases/tag/iphone"
+
+    def _page_iphone(self):
+        w, lay = self._page("iPhone", "Il grafico dell'oro, i messaggi di Mo e Claude in un'app sola. Il lavoro lo fa sempre questo Mac: "
+                                      "deve restare acceso con il programma aperto.")
+        ph = self.engine.iphone
+        c1, l1 = _card(spacing=12)
+        self.sw_iphone = Switch(ph.on)
+        self._row(l1, "Usa l'app per iPhone", "Il Mac risponde solo al telefono che colleghi tu. Tutto quello che passa è cifrato.", self.sw_iphone)
+        self.lbl_iphone = _label("", "muted", wrap=True)
+        l1.addWidget(self.lbl_iphone)
+        lay.addWidget(c1)
+
+        c2, l2 = _card(spacing=10)
+        l2.addWidget(_label("COLLEGA IL TELEFONO", "section"))
+        l2.addWidget(_label("1. Scarica il file dell'app e installalo sull'iPhone (con AltStore o Sideloadly, gratis con il tuo Apple ID)<br>"
+                            "2. Telefono e Mac sullo stesso Wi-Fi<br>"
+                            "3. Premi «Mostra il codice», inquadralo con la <b>Fotocamera</b> dell'iPhone e tocca «Apri in Copier»<br>"
+                            "Se il Mac chiede di accettare i collegamenti in arrivo, premi <b>Consenti</b>.", "muted", wrap=True))
+        row = QHBoxLayout()
+        row.addWidget(_btn("Scarica l'app", lambda: QDesktopServices.openUrl(QUrl(self.IPA)), "ghost"))
+        self.btn_qr = _btn("Mostra il codice", self.iphone_code, "primary")
+        row.addWidget(self.btn_qr)
+        row.addStretch(1)
+        self.btn_unpair = _btn("Scollega i telefoni", self.iphone_unpair, "danger")
+        row.addWidget(self.btn_unpair)
+        l2.addLayout(row)
+        self.lbl_qr = QLabel()
+        self.lbl_qr.setAlignment(Qt.AlignCenter)
+        self.lbl_qr.hide()
+        l2.addWidget(self.lbl_qr)
+        self.lbl_qr_note = _label("Il codice vale come una chiave: chi lo inquadra può vedere e chiudere i tuoi trade. Non mandarlo a nessuno.",
+                                  "muted", wrap=True)
+        self.lbl_qr_note.hide()
+        l2.addWidget(self.lbl_qr_note)
+        lay.addWidget(c2)
+
+        c3, l3 = _card(spacing=8)
+        l3.addWidget(_label("FUORI CASA", "section"))
+        l3.addWidget(_label("Installa <b>Tailscale</b> (gratis) sul Mac e sull'iPhone con lo stesso account: crea una rete privata tra i due. "
+                            "Poi apri l'app una volta in casa: impara da sola la strada nuova.", "muted", wrap=True))
+        lay.addWidget(c3)
+        lay.addStretch(1)
+        self.sw_iphone.toggled.connect(self.iphone_switch)
+        self._iphone_timer = QTimer(self)
+        self._iphone_timer.timeout.connect(self._iphone_refresh)
+        self._iphone_timer.start(2000)
+        self._iphone_refresh()
+        return w
+
+    def _iphone_refresh(self):
+        ph = self.engine.iphone
+        self.btn_qr.setEnabled(ph.on)
+        self.btn_unpair.setEnabled(ph.on)
+        if not ph.on:
+            self.lbl_iphone.setText(f"⚠️ Non parte: {ph.error}" if ph.error else "Spenta.")
+            self.lbl_qr.hide()
+            self.lbl_qr_note.hide()
+            self.btn_qr.setText("Mostra il codice")
+        elif not ph.seen:
+            self.lbl_iphone.setText("Accesa: aspetto il telefono.")
+        elif time.time() - ph.seen < 10:
+            self.lbl_iphone.setText("🟢 Telefono collegato adesso.")
+        else:
+            self.lbl_iphone.setText(f"Accesa. Ultima volta che l'hai aperta: {time.strftime('%d/%m alle %H:%M', time.localtime(ph.seen))}.")
+
+    def iphone_switch(self, on: bool):
+        ph = self.engine.iphone
+        if on:
+            QApplication.setOverrideCursor(Qt.WaitCursor)
+            try:
+                ok = ph.start()
+            finally:
+                QApplication.restoreOverrideCursor()
+            if not ok:
+                self.sw_iphone.blockSignals(True)
+                self.sw_iphone.setChecked(False)
+                self.sw_iphone.blockSignals(False)
+                on = False
+        else:
+            ph.stop()
+        self.engine.settings.update({"iphone": on})
+        self.s["iphone"] = on
+        self._iphone_refresh()
+
+    def iphone_code(self):
+        """Mostra (o nasconde) il QR che collega il telefono."""
+        if not self.lbl_qr.isHidden():
+            self.lbl_qr.hide()
+            self.lbl_qr_note.hide()
+            self.btn_qr.setText("Mostra il codice")
+            return
+        from .qrcodegen import QrCode
+        qr = QrCode.encode_text(self.engine.iphone.link(), QrCode.Ecc.LOW)
+        n, k = qr.get_size() + 8, 10
+        img = QImage(n * k, n * k, QImage.Format_RGB32)
+        img.fill(QColor("#ffffff"))
+        p = QPainter(img)
+        for y in range(qr.get_size()):
+            for x in range(qr.get_size()):
+                if qr.get_module(x, y):
+                    p.fillRect((x + 4) * k, (y + 4) * k, k, k, QColor("#000000"))
+        p.end()
+        pix = QPixmap.fromImage(img.scaled(640, 640, Qt.KeepAspectRatio, Qt.SmoothTransformation))
+        pix.setDevicePixelRatio(2)
+        self.lbl_qr.setPixmap(pix)
+        self.lbl_qr.show()
+        self.lbl_qr_note.show()
+        self.btn_qr.setText("Nascondi il codice")
+
+    def iphone_unpair(self):
+        if QMessageBox.question(self, "Scollega i telefoni", "I telefoni collegati finora non potranno più entrare.\n"
+                                "Per usare di nuovo l'app inquadrerai il codice nuovo. Continuo?") != QMessageBox.Yes:
+            return
+        self.engine.iphone.renew()
+        self.lbl_qr.hide()
+        self.lbl_qr_note.hide()
+        self.btn_qr.setText("Mostra il codice")
+        self._iphone_refresh()
+
     def _page_notify(self):
         s = self.s
         w, lay = self._page("Notifiche", "Ricevi su Telegram un messaggio quando il programma apre o chiude "

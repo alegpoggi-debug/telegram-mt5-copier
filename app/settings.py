@@ -85,6 +85,7 @@ DEFAULTS = {
     "notify_close": True,
     "notify_summary": True,
     "notify_summary_time": "22:00",      # canali tolti dall'elenco con il cestino
+    "iphone": False,                    # app per iPhone: il Mac risponde al telefono collegato (iphone.py)
     "buddy": True,                      # Claude scrive e risponde sul bot come un assistente (buddy.py)
     "notify_chat": True,                # il bot risponde quando gli scrivi (assistente)
     "notify_summary_format": "text",    # riepilogo serale: "text" (scritto) o "video" (video animato)

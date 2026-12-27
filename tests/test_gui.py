@@ -280,7 +280,7 @@ def main():
     d.save()
 
     # 3.68: niente Radar, niente Lettore AI, niente ⚙ per canale
-    check(gui.SettingsDialog.PAGES == ["Telegram", "MetaTrader", "Claude", "Trading", "Prova un messaggio", "Notifiche"]
+    check(gui.SettingsDialog.PAGES == ["Telegram", "MetaTrader", "Claude", "Trading", "Prova un messaggio", "Notifiche", "iPhone"]
           and not hasattr(gui, "ChannelSettingsDialog"), "solo le pagine che servono")
     # pagina Claude: di base sempre, si può spegnere; senza Claude Code lo dice
     d = gui.SettingsDialog(win, eng, "Claude")

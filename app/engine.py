@@ -136,6 +136,8 @@ class Engine:
         from .buddy import Buddy
         self.buddy = Buddy(self)                                  # Claude sul bot: racconta, risponde, tiene gli ordini del capo
         self._btask = None
+        from .iphone import Phone
+        self.iphone = Phone(self)                                 # l'app per iPhone (spenta finché non la accendi)
         from .replay import Replay
         self.replay = Replay(self)                                # «Rivedi i messaggi di prima»: solo una prova
         self._claude_lab = None             # un Claude a parte per le prove: non sporca la conversazione vera
@@ -201,6 +203,8 @@ class Engine:
         if self.settings.merged_from:
             self.ui.on_log(f"Le impostazioni che avevi messo solo per «{self.settings.merged_from}» adesso sono quelle "
                            "generali (Impostazioni → Trading): il programma si comporta come prima.", "ok")
+        if self.settings["iphone"]:
+            await asyncio.to_thread(self.iphone.start)
         self._tasks = {asyncio.create_task(c) for c in (self._state_loop(), self._claude_loop(), self.assistant.run())}
         try:
             await self.start_telegram()
@@ -331,6 +335,13 @@ class Engine:
             getattr(self.buddy, how)(*a, **k)
         except Exception:       # noqa: BLE001
             log.exception("assistente")
+
+    def _show(self, how: str, *a):
+        """Una cosa da far vedere nell'app per iPhone: anche qui, se va male la copia continua."""
+        try:
+            getattr(self.iphone, how)(*a)
+        except Exception:       # noqa: BLE001
+            log.exception("app iPhone")
 
     def _account_changed(self) -> bool:
         """In MetaTrader è stato collegato un altro conto: le operazioni di quello di prima non si sono «chiuse»."""
@@ -531,6 +542,7 @@ class Engine:
             if m.id in ids:
                 return
             ids.append(m.id)
+        self._show("mo", cid, m.id, text, edited)
         # turno del canale: i messaggi dello STESSO canale si eseguono uno alla volta
         # (restano nell'ordine giusto); gli altri canali non aspettano niente
         prev = self._turns.get(cid)
@@ -580,6 +592,7 @@ class Engine:
         if skip:
             results = [skip]
         else:
+            self._show("doing", r, describe(r))
             try:
                 results = await self.process(r, s, cid, channel, m.id, getattr(m, "reply_to_msg_id", None), text,
                                              edited)

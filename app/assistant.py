@@ -309,7 +309,7 @@ class Assistant:
 
     def active(self, s=None) -> bool:
         s = s or self.engine.settings.get()
-        return self.n.ready(s) and bool(s.get("notify_chat", True))
+        return self.n.telegram(s) and bool(s.get("notify_chat", True))
 
     # ------------------------------------------------------------ ascolto dei messaggi
     async def run(self):
@@ -395,6 +395,7 @@ class Assistant:
             await self.say(_pick("Bello! 😄 Però sticker e foto non li capisco: scrivimi o mandami un vocale 🙂",
                                  "Purtroppo sticker e foto non li capisco: scrivimi pure, o mandami un vocale 🎙"))
             return
+        self.engine.iphone.wrote(text)
         await self.hear(text)
 
     # ------------------------------------------------------------ messaggi vocali
@@ -460,12 +461,29 @@ class Assistant:
 
     # ------------------------------------------------------------ invio
     async def _api(self, method: str, data: dict) -> dict:
+        phone = self.engine.iphone
+        here = phone.bot(method, data)               # si sta parlando dall'app per iPhone: resta lì
+        if here is not None:
+            return here
         s = self.engine.settings.get()
         try:
-            return await asyncio.to_thread(self.n.post, s["notify_bot_token"], method, data)
+            res = await asyncio.to_thread(self.n.post, s["notify_bot_token"], method, data)
+            phone.after_bot(method, data, res)
+            return res
         except Exception as e:      # noqa: BLE001
             log.warning("assistente %s: %s", method, e)
             return {}
+
+    @staticmethod
+    def _from() -> str:
+        from .iphone import HERE
+        return "iPhone" if HERE.get() else "Telegram"
+
+    def _photo(self, token, chat_id, png, caption, markup):
+        from .iphone import HERE
+        if HERE.get():
+            return self.engine.iphone.photo(png, caption)
+        return self.post_photo(token, chat_id, png, caption, markup)
 
     async def say(self, text: str, markup: dict | None = None) -> dict:
         if len(text) > 40 and not text.startswith(("❓", "🤔")):
@@ -2311,7 +2329,7 @@ class Assistant:
         markup = {"inline_keyboard": [row]}
         s = eng.settings.get()
         try:
-            res = await asyncio.to_thread(self.post_photo, s["notify_bot_token"], s["notify_chat_id"], png,
+            res = await asyncio.to_thread(self._photo, s["notify_bot_token"], s["notify_chat_id"], png,
                                           "\n".join(lines)[:1000], markup)
             if not res.get("ok"):
                 raise RuntimeError(res.get("description", "errore"))
@@ -2407,7 +2425,7 @@ class Assistant:
         st = eng.settings.get()
         try:
             if message_id is None:
-                res = await asyncio.to_thread(self.post_photo, st["notify_bot_token"], st["notify_chat_id"], png,
+                res = await asyncio.to_thread(self._photo, st["notify_bot_token"], st["notify_chat_id"], png,
                                               caption, markup)
                 if res.get("ok"):
                     self.shot["message_id"] = (res.get("result") or {}).get("message_id")
@@ -2686,13 +2704,13 @@ class Assistant:
         nm = html.escape(str(name))
         if what == "p":
             ST.pause_channel(self.engine, cid_i, "3 SL di fila")
-            self.engine.ui.on_log(f"Da Telegram: copia del canale «{name}» in pausa", "warn")
+            self.engine.ui.on_log(f"Da {self._from()}: copia del canale «{name}» in pausa", "warn")
             await self.say(f"⏸ Fatto: non apro più segnali nuovi di <b>{nm}</b>. Le operazioni già aperte continuano "
                            "a essere gestite (pareggio, chiusure…).",
                            {"inline_keyboard": [[{"text": "▶️ Riprendi a copiarlo", "callback_data": f"q:r:{cid_i}"}]]})
         elif what == "r":
             ST.resume_channel(self.engine, cid_i)
-            self.engine.ui.on_log(f"Da Telegram: copia del canale «{name}» ripresa", "warn")
+            self.engine.ui.on_log(f"Da {self._from()}: copia del canale «{name}» ripresa", "warn")
             await self.say(f"▶️ Fatto: ricomincio a copiare <b>{nm}</b>.")
         else:
             await self.say(f"👌 Ok, continuo a copiare <b>{nm}</b>.")
@@ -2763,7 +2781,7 @@ class Assistant:
         action, tickets = job["action"], job["tickets"]
         if action == "notify":
             eng.settings.update(job.get("data") or {})
-            eng.ui.on_log("Da Telegram: notifiche cambiate", "info")
+            eng.ui.on_log(f"Da {self._from()}: notifiche cambiate", "info")
             s = eng.settings.get()
             state = (f"aperture {'✅' if s.get('notify_open', True) else '❌'} · chiusure "
                      f"{'✅' if s.get('notify_close', True) else '❌'} · riepilogo "
@@ -2777,12 +2795,12 @@ class Assistant:
                 return
             o = eng.buddy.orders.add(o)
             what = eng.buddy.orders.text(o)
-            eng.ui.on_log(f"Da Telegram: ordine «{what}»", "info")
+            eng.ui.on_log(f"Da {self._from()}: ordine «{what}»", "info")
             await self.edit(message_id, f"✅ Ricevuto capo: {html.escape(what)}.\n<i>Per toglierlo scrivimi «cancella l'ordine».</i>")
             return
         if action in ("pause", "resume"):
             eng.settings.update({"paused": action == "pause"})
-            eng.ui.on_log("Da Telegram: " + ("copia in pausa" if action == "pause" else "copia ripresa"), "warn")
+            eng.ui.on_log(f"Da {self._from()}: " + ("copia in pausa" if action == "pause" else "copia ripresa"), "warn")
             eng.ui.on_status(eng.status_snapshot())
             await self.edit(message_id, "⏸ Fatto: copia dei segnali in pausa. Scrivimi «riprendi» per ripartire."
                             if action == "pause" else "▶️ Fatto: la copia dei segnali è di nuovo attiva.")
@@ -2798,7 +2816,7 @@ class Assistant:
         else:
             res = await eng.button("breakeven", tickets)
         name = {"close": "chiusura", "half": "chiusura parziale", "breakeven": "pareggio"}[action]
-        eng.ui.on_log(f"Da Telegram: {name}", "trade")
+        eng.ui.on_log(f"Da {self._from()}: {name}", "trade")
         for r in res:
             eng.ui.on_log(f"→ {r}", "trade")
         lines = []

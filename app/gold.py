@@ -129,13 +129,16 @@ class Gold:
             return None
         return {"price": q[0], "ask": q[1], "bars": self.bars}
 
+    def offset(self, server: float) -> int:
+        """Quanto è avanti l'ora del broker (server = la sua ora adesso) su quella universale, in secondi."""
+        if self.off is None or not closed():      # a mercato chiuso l'ora del broker è ferma all'ultimo prezzo
+            off = round((server - time.time()) / 1800) * 1800
+            self.off = off if not closed() and -5 * 3600 <= off <= 14 * 3600 else usual_offset()
+        return self.off
+
     def _hour(self, t: float) -> str:
         """Ora di una candela, nell'ora del Mac."""
-        if self.off is None or not closed():      # a mercato chiuso l'ora del broker è ferma all'ultimo prezzo
-            off = round((self.server - time.time()) / 1800) * 1800
-            self.off = off if not closed() and -5 * 3600 <= off <= 14 * 3600 else usual_offset()
-        off = self.off
-        return f"{dt.datetime.fromtimestamp(t - off):%H:%M}"
+        return f"{dt.datetime.fromtimestamp(t - self.offset(self.server)):%H:%M}"
 
     def facts(self, d: dict, short: bool = False) -> list[str]:
         px, day, hour, m5 = d["price"], d["bars"]["D1"], d["bars"]["H1"], d["bars"]["M5"]

@@ -81,25 +81,36 @@ class Notifier:
 
     # ------------------------------------------------------------ invio
     def ready(self, s=None) -> bool:
+        """C'è un posto dove scrivere: il bot su Telegram o l'app per iPhone."""
+        return self.telegram(s) or self.engine.iphone.on
+
+    def telegram(self, s=None) -> bool:
         s = s or self.engine.settings.get()
         return bool(s.get("notify_enabled") and s.get("notify_bot_token") and s.get("notify_chat_id"))
 
     async def send(self, text: str, s=None, buttons: list | None = None) -> bool:
         s = s or self.engine.settings.get()
-        if not self.ready(s):
-            return False
+        phone = self.engine.iphone
+        if not self.telegram(s):
+            phone.told(text, buttons)
+            return phone.on
         data = {"chat_id": s["notify_chat_id"], "text": text, "parse_mode": "HTML", "disable_web_page_preview": "true"}
         if buttons and s.get("notify_chat", True):     # pulsanti dell'assistente (grafico, pareggio, chiudi)
             data["reply_markup"] = json.dumps({"inline_keyboard": buttons})
+        told = False
         try:
             res = await asyncio.to_thread(self.post, s["notify_bot_token"], "sendMessage", data)
             ok = bool(res.get("ok"))
+            phone.told(text, buttons, ("tg", (res.get("result") or {}).get("message_id")))
+            told = True
             if not ok:
                 raise RuntimeError(res.get("description", "errore"))
             self._warned = False
             return True
         except Exception as e:      # noqa: BLE001 - una notifica non deve mai fermare il programma
             log.warning("notifica non inviata: %s", e)
+            if not told:
+                phone.told(text, buttons)            # Telegram non risponde: nell'app arriva lo stesso
             if not self._warned:
                 self._warned = True
                 self.engine.ui.on_log(f"Notifica Telegram non inviata: {e}", "warn")
@@ -381,7 +392,7 @@ class Notifier:
 
     async def send_video(self, path, caption: str, s=None) -> bool:
         s = s or self.engine.settings.get()
-        if not self.ready(s):
+        if not self.telegram(s):
             return False
         try:
             res = await asyncio.to_thread(self.post_video, s["notify_bot_token"], s["notify_chat_id"], path, caption)
