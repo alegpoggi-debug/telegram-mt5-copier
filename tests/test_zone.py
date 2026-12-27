@@ -65,6 +65,9 @@ class FakeEA:
                     self.positions[t] = dict(symbol=kv["symbol"], side=kv["side"], volume=float(kv["volume"]),
                                              price=price, magic=int(kv["magic"]), comment=kv["comment"])
                     res = {"ok": 1, "ticket": t, "retcode": 10009, "msg": "done", "price": price, "volume": kv["volume"]}
+                elif kv["action"] == "CLOSE" and float(kv.get("volume") or 0) > 0:          # chiusura di una parte
+                    self.positions[int(kv["ticket"])]["volume"] -= float(kv["volume"])
+                    res = {"ok": 1, "ticket": kv["ticket"], "retcode": 10009, "msg": "done", "price": self.bid, "volume": 0}
                 else:
                     res = {"ok": 0, "msg": "?"}
                 cid = f.name[4:-4]

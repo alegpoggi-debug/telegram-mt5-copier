@@ -132,11 +132,13 @@ class Tape:
             on = s.get("follow_partial" if k == "partial" else "follow_close_worst")
             if not on:
                 out.append("chiudere una parte no: è spento" if k == "partial" else "chiudere le peggiori no: è spento")
-            elif k == "partial" and not r.get("percent") and last["took"] is not None and now - last["took"] < 600:
-                out.append("niente: profitto già preso da meno di 10 minuti")
+            elif k == "partial" and not r.get("percent") and last["took"] is not None and now - last["took"] < 60 * s.get("take_again_min", 10):
+                out.append(f"niente: profitto già preso da meno di {s.get('take_again_min', 10)} minuti")
             else:
                 last["took"], acted = now, True
-                out.append((f"chiuso il {r['percent']:g}%" if r.get("percent") else "chiusa una parte, se era in guadagno")
+                out.append((f"chiuso il {r['percent']:g}%" if r.get("percent") else
+                            f"chiuso il {s.get('take_percent', 30)}% (o {s.get('take_levels', 1)} livelli, se le entrate erano a "
+                            "prezzi diversi)")
                            if k == "partial" else "chiuse le entrate peggiori, se a prezzi diversi")
             if r.get("also_breakeven"):
                 acted = be() or acted

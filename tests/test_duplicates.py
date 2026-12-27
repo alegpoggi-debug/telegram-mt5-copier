@@ -96,6 +96,9 @@ async def main():
 
     # gestione: "chiudete metà" ripetuto non chiude due volte
     await asyncio.sleep(0.2)
+    for p in ea.positions.values():
+        p["volume"] = 0.1                # una posizione da 0,01 non si divide
+    ea.write_state()
     a, _, _ = await msg("chiudete metà", reply=first)
     check(len([c for c in a if c["action"] == "CLOSE"]) == 1, "primo 'chiudete metà': eseguito")
     a, logs, _ = await msg("chiudete metà", reply=first)

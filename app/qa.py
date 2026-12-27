@@ -276,8 +276,20 @@ SETTINGS: list[tuple[str, str, str, list[str], str]] = [
     ("follow_close", "Segui «chiudete»", NOGUI, ["segui chiudete", "chiudete del canale", "quando dice chiudete"],
      "Quando il canale scrive di chiudere, chiude le posizioni di quel segnale."),
     ("follow_partial", "Segui «prendete profitto»", TRADING + " → Gestione del rischio", ["chiudete meta", "chiusura parziale", "parziale",
-     "chiudi meta"], "Se il canale dice quanto («chiudete metà») chiude quella parte. Se scrive solo «prendete profitto»: solo "
-     "dalle posizioni in guadagno, chiude le entrate al prezzo peggiore, o circa il 30% se sono tutte allo stesso prezzo."),
+     "chiudi meta"], "Se il canale dice quanto («chiudete metà») chiude quella parte. Se non dice quanto: i livelli "
+     "peggiori o la percentuale scelti nelle impostazioni. Lo fa sempre, anche in perdita."),
+    ("take_levels", "Prendete profitto: livelli da togliere", TRADING + " → Gestione del rischio",
+     ["livelli da togliere", "livelli da chiudere", "quanti livelli togli", "quanti livelli chiudi"],
+     "Se le entrate sono a livelli diversi e il canale non dice quanto: quanti livelli chiudo ogni volta, dal peggiore."),
+    ("take_percent", "Prendete profitto: percentuale da togliere", TRADING + " → Gestione del rischio",
+     ["percentuale da togliere", "percentuale da chiudere"],
+     "Se le entrate sono tutte allo stesso livello e il canale non dice quanto: quanta parte chiudo ogni volta."),
+    ("take_tp_first", "Prendete profitto: quale TP chiude prima", TRADING + " → Gestione del rischio",
+     ["quale tp chiude prima", "quale tp chiudi prima"],
+     "Le posizioni da 0,01 non si dividono: ne chiudo alcune intere, cominciando da questo TP."),
+    ("take_again_min", "Prendete profitto: può rifarlo dopo", TRADING + " → Gestione del rischio",
+     ["minuti prima di rifare prendete profitto", "dopo quanto puo rifare prendete profitto"],
+     "Minuti prima che un altro «prendete profitto» sullo stesso trade chiuda un altro pezzo."),
     ("follow_cancel", "Segui «cancellate l'ordine»", NOGUI, ["cancellate l ordine", "cancella l ordine",
      "annulla l ordine"], "Cancella gli ordini pendenti del segnale quando il canale lo dice."),
     ("notify_open", "Notifiche di apertura", NOTIFY, ["notifiche di apertura", "avviso quando apre",
@@ -401,6 +413,12 @@ def value_text(key: str, s: dict, ccy: str = "EUR") -> str:
         return {"last_signal": "l'ultimo segnale del canale", "all_channel": "tutte le posizioni del canale"}.get(v, str(v))
     if key == "follow_partial":
         return on(v)
+    if key == "take_tp_first":
+        return {"far": "il più lontano", "near": "il più vicino"}.get(v, str(v))
+    if key == "take_percent":
+        return f"{v}%"
+    if key == "take_again_min":
+        return f"{v} minuti" if v else "ogni volta"
     if key == "follow_add_entry":
         return on(v) + (f": lotto {s.get('zone_add_lot_pct', 50)}% della prima, TP{s.get('zone_add_tp', 1)}" if v else "")
     if key == "zone_wait":
@@ -468,13 +486,14 @@ def _yn(b) -> str:
 
 def _beh_partial(s):
     return ("✂️ <b>Se il canale scrive «chiudete metà» / «chiudete una parte»</b>\n"
-            f"Chiudo la parte che dice delle posizioni di quel segnale {_yn(s.get('follow_partial', True))}. Se scrive solo "
-            "«prendete profitto»: solo dalle posizioni in guadagno, chiudo le entrate al prezzo peggiore; se sono tutte allo "
-            "stesso prezzo circa il 30% (con 0,02 lotti chiudo 0,01). Se nello stesso messaggio dice anche «SL a pareggio», sulla "
+            f"Chiudo la parte che dice delle posizioni di quel segnale {_yn(s.get('follow_partial', True))}. Se non dice "
+            f"quanto: con entrate a livelli diversi chiudo i peggiori (livelli: {s.get('take_levels', 1)}), se sono tutte allo stesso "
+            f"livello il {s.get('take_percent', 30)}%. Lo faccio anche in perdita. Se nello stesso messaggio dice anche «SL a pareggio», sulla "
             f"parte che resta lo SL va all'entrata scritta dal canale {_yn(s.get('follow_breakeven', False))}.\n"
             "Se il messaggio risponde a un segnale vale per quello; altrimenti per "
             + value_text("updates_target", s) + ".\n"
-            "<i>Una posizione da 0,01 lotti non si può dividere: resta aperta e la chiude il suo TP.</i>")
+            "<i>Le posizioni da 0,01 lotti non si possono dividere: ne chiudo alcune intere; se ne resta una sola la lascio "
+            "aperta.</i>")
 
 
 def _beh_close(s):

@@ -45,7 +45,7 @@ def tape_tests():
     say("TakeProfit 1 checkkk 🤑")
     check(t.trades[0]["seen"] == 1 and "TP1 preso" in t.describe()[0], "TP1 preso, detto dal canale")
     out = say("Take some profits and set breakeven now")
-    check("chiusa una parte" in out and "pareggio" in out and t.trades[0]["sl"] == 2000, "due ordini insieme", out)
+    check("chiuso il 30%" in out and "pareggio" in out and t.trades[0]["sl"] == 2000, "due ordini insieme", out)
     check("meno di 10 minuti" in say("Take some profits now"), "ripetuto subito: niente")
     s["follow_partial"] = s["follow_breakeven"] = False
     out = say("Take some profits and set breakeven now")

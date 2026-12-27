@@ -141,6 +141,10 @@ DEFAULTS = {
     "be_price": "channel",            # pareggio: esattamente all'entrata scritta dal canale ("program" = dove è entrato)
     "follow_close": True,
     "follow_partial": True,
+    "take_levels": 1,                # «prendete profitto» senza dire quanto, entrate a livelli diversi: livelli da chiudere
+    "take_percent": 30,              # … e con un livello solo: percentuale da chiudere
+    "take_tp_first": "far",          # posizioni da 0,01 (non si dividono): prima quella col TP più lontano / vicino
+    "take_again_min": 10,            # … e dopo quanti minuti si può rifare sullo stesso segnale
     "partial_percent": 50,           # non più usata dalla 3.70 (resta salvata)
     "follow_cancel": True,
     "follow_move_sl": True,
@@ -271,8 +275,17 @@ SCHEMA = {
          "non diventano mai segnali né istruzioni."),
         ("follow_close", "Esegui 'chiudete' del canale", "bool", None, None),
         ("follow_partial", "Segui «prendete profitto» / «chiudete una parte» del canale", "bool", None,
-         "Se il canale non dice quanto: solo dalle posizioni in guadagno, chiude le entrate al prezzo peggiore; se sono tutte "
-         "allo stesso prezzo circa il 30% (0,02 → 0,01; con 0,01 niente)."),
+         "Lo fa sempre, anche in perdita. Se il canale dice quanto chiude quello, altrimenti quanto scegli qui sotto."),
+        ("take_levels", "Prendete profitto: livelli da chiudere", "int", (1, 10),
+         "Se le entrate sono a livelli diversi: quanti livelli togliere ogni volta, dal peggiore. Se sono tutti quelli "
+         "aperti chiude tutto il segnale."),
+        ("take_percent", "Prendete profitto: percentuale da chiudere", "int", (1, 100),
+         "Se le entrate sono tutte allo stesso livello: quanto togliere ogni volta. 100 = chiude tutto."),
+        ("take_tp_first", "Prendete profitto: quale TP chiudere prima", "choice",
+         [("far", "Il più lontano"), ("near", "Il più vicino")],
+         "Le posizioni da 0,01 non si dividono: ne chiude alcune intere, cominciando da questo TP."),
+        ("take_again_min", "Prendete profitto: si può rifare dopo (minuti)", "int", (0, 240),
+         "Se il canale lo riscrive prima, sullo stesso segnale non chiude altro. 0 = lo fa ogni volta."),
         ("follow_cancel", "Esegui 'cancellate l'ordine' del canale", "bool", None, None),
         ("tp_hit_action", "Quando il canale scrive 'TP raggiunto'", "choice", [("nothing", "Non fare nulla"), ("breakeven", "Sposta SL a pareggio"), ("partial", "Chiudi una parte"), ("partial_be", "Chiudi una parte e SL a pareggio")], None),
         ("tp_hit_partial_percent", "Parte da chiudere al 'TP raggiunto' (%)", "int", (1, 99), None),

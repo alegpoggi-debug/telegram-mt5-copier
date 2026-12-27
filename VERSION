@@ -1,5 +1,26 @@
-3.78
-Rivedi i messaggi di prima con Claude.
+3.79
+Controllo di tutto il codice e «prendete profitto» come lo vuoi tu.
+«Prendete profitto» (Impostazioni → Trading → Gestione del rischio):
+- Se Mo scrive di chiudere una parte, il programma lo fa sempre, anche in perdita. Se dice quanto, chiude quello.
+- Se non lo dice, decidi tu: quanti livelli togliere (se hai entrate a prezzi diversi, dal peggiore), quanta percentuale
+  togliere (se sono tutte allo stesso prezzo), quale TP chiudere prima e dopo quanti minuti può rifarlo.
+- Le posizioni da 0,01 non si dividono: ne chiude alcune intere. Una sola da 0,01 resta aperta.
+- «Risk free»: Claude guarda lo SL. Se non è ancora all'entrata mette anche il pareggio, altrimenti è solo un commento.
+Errori corretti:
+- «Close all» e «set breakeven» non vengono più ignorati come doppioni dopo un segnale nuovo o se MetaTrader li aveva
+  rifiutati. I doppioni veri si ignorano ancora.
+- «Take some profits, 100% risk free» non chiude più tutto.
+- Un segnale che aspetta il prezzo si ferma con «close all», con la pausa e segue le correzioni del canale.
+- Il pareggio automatico al TP ci riprova se MetaTrader lo rifiuta, e non parte se chiudi tu una posizione.
+- Uno SL scritto male dal canale (lontano più del 3%) non apre più il trade.
+- TP corretti dal canale: ogni posizione segue il suo, anche con «TP da copiare».
+- «Aggiungi un'entrata a…» usa lo Stop Loss di adesso, se il canale l'ha spostato.
+- Un segnale senza entrata e con tanti TP si legge subito (prima anche diversi secondi).
+- Bot: un secondo «sì» non esegue più una richiesta vecchia; «Chiudi 50%» lascia gli ordini in attesa.
+- Riavvio di MetaTrader: niente più finti avvisi di trade chiusi. Il riepilogo del fine settimana non ripete il venerdì.
+- MetaTrader bloccato: il programma riconosce quello giusto da riavviare.
+
+Nella 3.78 (rivedi i messaggi di prima con Claude):
 - Impostazioni → Claude → Diario → «Rivedi i messaggi di prima»: scegli gli ultimi 20, 50 o 100 messaggi di Mo e premi «Rivedi».
   Claude li rilegge in ordine, con il contesto di allora, e vedi cosa ha capito e cosa avrebbe fatto il programma con le tue
   impostazioni. È solo una prova: non apre e non chiude niente.

@@ -1811,10 +1811,41 @@ class SettingsDialog(QDialog):
                   self.sw_close_worst)
 
         self.sw_partial = Switch(s["follow_partial"])
-        self._row(l8, "Segui «prendete profitto» del canale", "Solo dalle posizioni in guadagno: chiude le entrate al prezzo "
-                  "peggiore e tiene le altre. Se sono tutte allo stesso prezzo chiude circa il 30% (0,02 → 0,01; con 0,01 "
-                  "niente). Se il canale dice quanto («chiudete metà») chiude quello. Spento: non chiude niente, ma il "
-                  "pareggio o il nuovo SL dello stesso messaggio seguono le loro impostazioni.", self.sw_partial)
+        self._row(l8, "Segui «prendete profitto» del canale", "Lo fa sempre, anche in perdita. Se il canale dice quanto "
+                  "(«chiudete metà») chiude quello, partendo dalle entrate peggiori; se non lo dice, quanto scegli qui sotto. "
+                  "Spento: non chiude niente, ma il pareggio o il nuovo SL dello stesso messaggio seguono le loro "
+                  "impostazioni.", self.sw_partial)
+
+        def spin(lo, hi, value, suffix=""):
+            sp = QSpinBox()
+            sp.setRange(lo, hi)
+            sp.setSuffix(suffix)
+            sp.setValue(int(value))
+            _clean_spin(sp)
+            return sp
+        self.sp_take_lv = spin(1, 10, s["take_levels"])
+        self.sp_take_pct = spin(1, 100, s["take_percent"], " %")
+        self.sp_take_min = spin(0, 240, s["take_again_min"], " minuti")
+        self.cb_take_tp = QComboBox()
+        for v, t in (("far", "Il più lontano"), ("near", "Il più vicino")):
+            self.cb_take_tp.addItem(t, v)
+        self.cb_take_tp.setCurrentIndex(max(0, self.cb_take_tp.findData(s["take_tp_first"])))
+        self.take_wrap = QWidget()
+        tk = QVBoxLayout(self.take_wrap)
+        tk.setContentsMargins(0, 0, 0, 0)
+        tk.setSpacing(14)
+        self._row(tk, "Livelli da togliere", "Se hai entrate a livelli diversi: quanti ne chiude ogni volta, dal peggiore. Se "
+                  "sono tutti quelli aperti chiude tutto il trade. Vale anche per «chiudete le entrate peggiori», che però "
+                  "ne lascia sempre uno.", self.sp_take_lv)
+        self._row(tk, "Percentuale da togliere", "Se sono tutte allo stesso livello: quanto chiude ogni volta. 100 = tutto.",
+                  self.sp_take_pct)
+        self._row(tk, "Quale TP chiude prima", "Le posizioni da 0,01 non si dividono: ne chiude alcune intere, cominciando "
+                  "da questo TP. Una sola da 0,01 resta aperta.", self.cb_take_tp)
+        self._row(tk, "Può rifarlo dopo", "Se il canale lo riscrive prima, sullo stesso trade non chiude altro. 0 = lo fa ogni "
+                  "volta.", self.sp_take_min)
+        l8.addWidget(self.take_wrap)
+        self.take_wrap.setVisible(s["follow_partial"])
+        self.sw_partial.toggled.connect(self.take_wrap.setVisible)
 
         # istruzioni del canale e protezione
         c7, l7 = _card(spacing=14)
@@ -1926,6 +1957,10 @@ class SettingsDialog(QDialog):
             "follow_move_sl": self.sw_move_sl.isChecked(),
             "follow_move_tp": self.sw_move_tp.isChecked(),
             "follow_partial": self.sw_partial.isChecked(),
+            "take_levels": self.sp_take_lv.value(),
+            "take_percent": self.sp_take_pct.value(),
+            "take_tp_first": self.cb_take_tp.currentData(),
+            "take_again_min": self.sp_take_min.value(),
             "follow_add_entry": self.sw_add_entry.isChecked(),
             "protect_chatter": self.sw_protect.isChecked(),
             "be_after_points": self.sp_be_after.value() if self.cb_be.currentData() == "points" else 0,

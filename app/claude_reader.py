@@ -437,6 +437,8 @@ class ClaudeReader:
 
     def _failed(self, e: Exception):
         self._drop()
+        if self.closed:                        # si sta chiudendo il programma: non è un problema da segnalare
+            return
         low = str(e).lower()
         if isinstance(e, TimeoutError):
             why = "Claude non ha risposto in tempo"

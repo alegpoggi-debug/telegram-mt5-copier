@@ -375,6 +375,8 @@ def _parse(text: str, s: dict, broker_symbols: list[str] | None = None) -> dict:
     rest = work
     for a, b in sorted(sl_spans + tp_spans, reverse=True):
         rest = rest[:a] + " " * (b - a) + rest[b:]
+    # spazi e righe vuote in fila (al posto di SL e TP) ridotti: con tanti TP e senza entrata la ricerca durava secondi
+    rest = re.sub(r"(?:[ \t]*\n){3,}", "\n\n\n", re.sub(r"[ \t]+", " ", rest))
     entry_p = _kw_pattern(_kw(s, "kw_entry"), digit_after=True)
     rng = rf"{NUM}(?:\s*(?:-|/|TO|A|&|AND)\s*{NUM}|[ \t]+{NUM})?"
 
@@ -400,10 +402,9 @@ def _parse(text: str, s: dict, broker_symbols: list[str] | None = None) -> dict:
     else:
         anchor = re.search(r"SIDE", rest) or (re.search(buy_p if side == "buy" else sell_p, rest) if side else None)
         if anchor:
-            # spazi in fila (al posto di SL e TP) ridotti a uno: con tanti TP e senza entrata la ricerca durava secondi
-            after = re.sub(r"[ \t]+", " ", rest[anchor.end():])
+            after = rest[anchor.end():]
             line_start = rest.rfind("\n", 0, anchor.start()) + 1
-            before = re.sub(r"[ \t]+", " ", rest[line_start:anchor.start()])
+            before = rest[line_start:anchor.start()]
             m = re.search(rf"^[^\n]*?{rng}", after)               # stessa riga, dopo la direzione
             if m:
                 take(m)

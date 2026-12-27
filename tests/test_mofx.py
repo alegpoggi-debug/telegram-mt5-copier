@@ -232,16 +232,14 @@ async def engine_tests():
     await send(FULL)
     await send("CLOSING ALL NOWWW")
     check(not pos(), "«CLOSING ALL NOWWW»: chiude", pos())
-    # «prendete profitto» senza dire quanto: solo in guadagno; 0,02 → 0,01; 0,03 → 0,01; 0,10 → 0,03; 0,01 niente
-    for lot, closed in ((0.01, 0), (0.02, 0.01), (0.03, 0.01), (0.04, 0.01), (0.07, 0.02), (0.1, 0.03)):
+    # «prendete profitto» senza dire quanto: circa il 30% (scelto nelle impostazioni), anche in perdita
+    for lot, closed in ((0.01, 0.01), (0.02, 0.01), (0.03, 0.02), (0.04, 0.02), (0.07, 0.04), (0.1, 0.06)):
         await reset(tp_pick=[1, 2], fixed_lot=lot, max_total_lots=5)
         await at(2000.0)
         await send(FULL)
+        await at(1999.0)
         await send("Keep taking profitsss")
-        check([x["volume"] for x in pos()] == [lot, lot], f"{lot}: non in guadagno, non chiude niente", pos())
-        await at(2001.0)
-        await send("Keep taking profitsss")
-        check([round(x["volume"], 2) for x in pos()] == [round(lot - closed, 2)] * 2, f"{lot} in guadagno: chiude {closed}", pos())
+        check(round(sum(x["volume"] for x in pos()), 2) == round(2 * lot - closed, 2), f"2 da {lot}: chiude {closed} in tutto", pos())
     # ripetuto subito: non chiude un altro pezzo; dopo 10 minuti sì
     await reset(tp_pick=[1, 2], fixed_lot=0.1, max_total_lots=5)
     await at(2000.0)
@@ -482,21 +480,18 @@ async def engine_tests():
     await tick(2003.1)
     check([p["sl"] for p in pos()] == [2000.0, 2000.0], "solo TP2 e TP3: al TP1 pareggio lo stesso", pos())
 
-    # «prendete profitto» con entrate a prezzi diversi: via le peggiori, solo se sono in guadagno
+    # «prendete profitto» con entrate a prezzi diversi: via il livello peggiore, anche in perdita
     await reset(tp_pick=[1, 2], scale_in=True, scale_in_count=1, scale_in_sl_points=300)
     await at(2000.0)
     await send(FULL)
     for t in list(ea.orders):
         fill(t)
     await at(1998.0)                                   # 1997 in guadagno, 2000 in perdita
-    sent = await send("Keep taking profits")
-    check(not sent and len(pos()) == 4, "le entrate peggiori sono in perdita: non chiude niente", sent)
-    await at(2001.0)
     await send("Keep taking profits")
     left = pos()
-    check(len(left) == 2 and all(round(p["price_open"], 2) == 1997.0 for p in left), "in guadagno: chiuse quelle a 2000", left)
+    check(len(left) == 2 and all(round(p["price_open"], 2) == 1997.0 for p in left), "chiuse quelle a 2000, anche in perdita", left)
     sent = await send("Keep taking profits")
-    check(not sent and len(pos()) == 2, "di nuovo, 0,01 allo stesso prezzo: restano", sent)
+    check(not sent and len(pos()) == 2, "ripetuto subito: niente", sent)
 
     # «Chiudi le entrate più alte: quando il prezzo torna lì»
     await reset(tp_pick=[1, 2], scale_in=True, scale_in_count=1, scale_in_sl_points=300, close_top_mode="back")

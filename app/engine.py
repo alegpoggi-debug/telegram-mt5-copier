@@ -27,7 +27,6 @@ NO_SLIPPAGE_LIMIT = 100000
 # segnale arrivato con più di 15 minuti di ritardo (Mac in stop, connessione caduta): il prezzo è già andato,
 # non si apre più. Messaggio vecchio modificato dal canale dopo 30 minuti: non si esegue come nuovo
 LATE_SIGNAL = 15 * 60
-PROFIT_AGAIN = 10 * 60      # «take profits» ripetuto entro questo tempo sullo stesso segnale: non chiude un altro pezzo
 CLAUDE_OLD = 10 * 60        # messaggi recuperati in ritardo (Mac in stop): li legge subito il programma
 OLD_EDIT = 30 * 60
 
@@ -727,7 +726,9 @@ class Engine:
                 out += await self.process(dict(r, kind="move_tp", new_tp=r["tps"][0], tp_n=None), s, cid, channel,
                                           msg_id, reply_id, text, edited)
             return out
-        dup = self._duplicate(fingerprint(r, cid, reply_id), s, edited)
+        # «prendete profitto» ripetuto: lo ferma _take con i minuti scelti nelle impostazioni
+        again = kind == "partial" and not r.get("percent") and s["follow_partial"]
+        dup = None if again else self._duplicate(fingerprint(r, cid, reply_id), s, edited)
         if dup:
             return [dup]
         targets = self._targets(cid, reply_id, r.get("symbol"), s, before=r.get("_t"), keys=r.get("_ai_keys"))
@@ -742,7 +743,8 @@ class Engine:
         if halted and not targets:
             return halted
         if kind == "close_worst":
-            out = await self._close_top(pos, s, why="il canale scrive di chiudere le entrate peggiori") \
+            out = await self._close_top(pos, s, why="il canale scrive di chiudere le entrate peggiori",
+                                         levels=int(s.get("take_levels", 1))) \
                 if s.get("follow_close_worst") else ["«chiudete le entrate peggiori» del canale: spento nelle "
                                                      "impostazioni (Gestione del rischio), non chiudo niente"]
             if r.get("also_breakeven") and pos:
@@ -824,10 +826,8 @@ class Engine:
             # due ordini nello stesso messaggio: ognuno segue il SUO interruttore
             if not s["follow_partial"]:
                 out = ["'prendete profitto' del canale spento nelle impostazioni: non chiudo niente"]
-            elif r.get("percent"):
-                out = await self.close([p[1]["ticket"] for p in pos], r["percent"])      # il canale dice quanto
             else:
-                out = await self._take_profits(pos)
+                out = await self._take(pos, s, r.get("percent"))      # percent: il canale dice quanto
             if r.get("also_breakeven") and not s["follow_breakeven"]:
                 out.append("'SL a pareggio' del canale disattivato nelle impostazioni")
             if r.get("also_breakeven") and s["follow_breakeven"]:
@@ -1010,7 +1010,7 @@ class Engine:
                 groups.append([p])
         return groups
 
-    async def _close_top(self, pos, s, why: str) -> list[str]:
+    async def _close_top(self, pos, s, why: str, levels: int = 1) -> list[str]:
         """Chiude le entrate più alte (BUY) / più basse (SELL) e tiene le migliori, segnale per segnale. Solo se le
         entrate sono a livelli davvero diversi: con un'entrata sola (anche con più posizioni, una per TP) niente."""
         by_key: dict = {}
@@ -1022,61 +1022,94 @@ class Engine:
             if len(groups) < 2:
                 out.append(f"segnale #{key}: le entrate sono tutte allo stesso livello, non chiudo niente")
                 continue
-            top = groups[0]
+            top = [p for g in groups[:min(max(1, levels), len(groups) - 1)] for p in g]
             out.append(f"segnale #{key}: {why}: chiudo le entrate più {'alte' if top[0]['side'] == 'buy' else 'basse'} ("
                        + ", ".join(f"#{p['ticket']} a {p['price_open']:g}" for p in top) + ") e tengo le altre")
             out += await self.close([p["ticket"] for p in top], 100)
         return out or ["nessuna posizione aperta a cui applicare il messaggio"]
 
-    async def _take_profits(self, pos) -> list[str]:
-        """«Take some profits», «keep taking profits» (il canale non dice quanto). Solo posizioni in guadagno:
-        - entrate a livelli diversi: si chiudono quelle aperte al prezzo peggiore, si tengono le migliori;
-        - tutte allo stesso livello: da 0,03 lotti circa il 30%, con 0,02 se ne chiude 0,01, con 0,01 niente (non si
-          può dividere, e ogni posizione ha già il suo TP)."""
+    async def _take(self, pos, s, percent=None) -> list[str]:
+        """«Prendete profitto», «chiudete metà»: quanto e cosa chiudere, segnale per segnale. Il canale lo ordina e si fa,
+        anche in perdita.
+        - entrate a livelli diversi: dal livello peggiore; quanti livelli lo dicono le impostazioni (take_levels) o, se il
+          canale scrive una percentuale, finché si arriva a quella quantità di lotti;
+        - un livello solo: una parte di ogni posizione (la percentuale del canale o take_percent). Le posizioni da 0,01
+          non si dividono: se ne chiudono alcune intere, cominciando dal TP scelto (take_tp_first)."""
         by_key: dict = {}
         for _k, p in pos:
             by_key.setdefault(self.db.key_for(p["ticket"], p.get("comment", "")), []).append(p)
-
-        def wins(p):
-            return (p["price_current"] - p["price_open"]) * (1 if p["side"] == "buy" else -1) > 0
         out = []
+        wait = max(0, int(s.get("take_again_min", 10)))
         for key, items in by_key.items():
             sig = self.db.get(key) or {}
             ago = time.time() - float(sig.get("profit_taken") or 0)
-            if ago < PROFIT_AGAIN:
-                out.append(f"segnale #{key}: profitto già preso {max(1, int(ago / 60))} minuti fa, non chiudo un altro pezzo")
+            if percent is None and ago < wait * 60:
+                out.append(f"segnale #{key}: profitto già preso {max(1, int(ago / 60))} minuti fa, non chiudo un altro pezzo "
+                           f"(si può ripetere dopo {wait} minuti)")
                 continue
             n0 = len(out)
-            out += await self._take_profits_of(key, items, wins)
+            out += await self._take_one(key, items, s, percent)
             if any(x.startswith("OK") for x in out[n0:]):
                 sig["profit_taken"] = time.time()
                 self.db.save()
         return out or ["nessuna posizione aperta"]
 
-    async def _take_profits_of(self, key, items, wins) -> list[str]:
-        """La presa di profitto su un segnale (le regole sono in _take_profits)."""
+    async def _take_one(self, key, items, s, percent) -> list[str]:
+        """Le chiusure di _take su un segnale."""
         groups = self._level_groups(items)
-        if len(groups) > 1:
-            bad = [p for p in groups[0] if wins(p)]
-            if not bad:
-                return [f"segnale #{key}: le entrate al prezzo peggiore non sono in guadagno, non chiudo niente"]
-            return [f"segnale #{key}: prendo profitto dalle entrate al prezzo peggiore ({bad[0]['price_open']:g}) e tengo le "
-                    "altre"] + await self.close([p["ticket"] for p in bad], 100)
-        good = [p for p in items if wins(p)]
-        if not good:
-            return [f"segnale #{key}: nessuna posizione in guadagno, non chiudo niente"]
-        out = []
-        for p in good:
-            cents = int(round(p["volume"] * 100))              # lotti in centesimi: 0,03 → 3
-            part = 0 if cents < 2 else 1 if cents < 4 else int(cents * 0.3 + 1e-9)
-            if not part:
-                out.append(f"#{p['ticket']}: {p['volume']:g} lotti non si dividono, lascio che la chiuda il suo TP")
-                continue
-            out.append(await self._send({"action": "CLOSE", "ticket": p["ticket"], "volume": part / 100,
+        if len(groups) > 1 and percent is None:
+            n = min(len(groups), max(1, int(s.get("take_levels", 1))))
+            chosen = [p for g in groups[:n] for p in g]
+            return [f"segnale #{key}: chiudo " + ("il livello peggiore" if n == 1 else f"i {n} livelli peggiori")
+                    + f" ({', '.join(format(g[0]['price_open'], 'g') for g in groups[:n])}) su {len(groups)}"] \
+                + await self.close([p["ticket"] for p in chosen], 100)
+        pct = float(percent if percent is not None else s.get("take_percent", 30))
+        total = sum(self._cents(p) for p in items)
+        if pct >= 100:
+            return await self.close([p["ticket"] for p in items], 100)
+        if total < 2:
+            return [f"segnale #{key}: resta una sola posizione da 0,01 lotti e non si può dividere, la lascio al suo TP"]
+        want = min(total - 1, max(1, int(total * pct / 100 + 0.5)))
+        parts, left = [], want
+        for g in groups:                              # dal livello peggiore, finché si arriva alla quantità
+            have = sum(self._cents(p) for p in g)
+            parts += self._share(g, min(left, have), s)
+            left -= min(left, have)
+        out = [f"segnale #{key}: chiudo {want / 100:g} lotti su {total / 100:g} ({pct:g}%)"
+               + (", dal livello peggiore" if len(groups) > 1 else "")]
+        for p, c in parts:
+            whole = c >= self._cents(p)
+            if whole:
+                self._closed_here[p["ticket"]] = time.time()
+            out.append(await self._send({"action": "CLOSE", "ticket": p["ticket"], "volume": 0 if whole else c / 100,
                                          "deviation": NO_SLIPPAGE_LIMIT},
-                                        f"presa di profitto {p['symbol']} #{p['ticket']}: chiudo {part / 100:g} lotti su "
+                                        f"presa di profitto {p['symbol']} #{p['ticket']}: chiudo {c / 100:g} lotti su "
                                         f"{p['volume']:g}"))
         return out
+
+    @staticmethod
+    def _cents(p) -> int:
+        return int(round(p["volume"] * 100))              # lotti in centesimi: 0,03 → 3
+
+    def _share(self, items, want: int, s) -> list[tuple]:
+        """Divide «want» centesimi di lotto tra posizioni dello stesso livello: in proporzione, e quello che avanza uno
+        alla volta cominciando dal TP scelto."""
+        total = sum(self._cents(p) for p in items)
+        if want <= 0 or not total:
+            return []
+        far = s.get("take_tp_first", "far") != "near"
+
+        def dist(p):
+            return abs(p["tp"] - p["price_open"]) if p.get("tp") else float("inf")      # senza TP = il più lontano
+        items = sorted(items, key=dist, reverse=far)
+        part = {p["ticket"]: self._cents(p) * want // total for p in items}
+        left = want - sum(part.values())
+        while left > 0:
+            for p in items:
+                if left > 0 and part[p["ticket"]] < self._cents(p):
+                    part[p["ticket"]] += 1
+                    left -= 1
+        return [(p, part[p["ticket"]]) for p in items if part[p["ticket"]]]
 
     async def _auto_be(self, key, tickets):
         """Pareggio automatico (dopo un TP). Se MetaTrader rifiuta o non risponde si riprova ogni 5 secondi per 2
