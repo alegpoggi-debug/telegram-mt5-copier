@@ -181,6 +181,8 @@ class Phone:
         self._quote: tuple = (None, 0.0)
         self._ask = None                 # un messaggio alla volta
         self._lock = threading.Lock()
+        self._one = threading.Lock()
+        self._bars: dict = {}
 
     # ---------------------------------------------------------------- acceso / spento
     @property
@@ -336,8 +338,23 @@ class Phone:
         sym = eng.resolve_symbol("XAUUSD") if eng.mt5_connected() else None
         if not sym:
             return {"error": "MetaTrader non è collegato"}
-        text, err, now = eng.call(fetch(eng.bridge, {"action": "RATES", "symbol": sym, "tf": tf,
-                                                     "from": int(time.time() - TFS[tf] * 86400), "to": 0}), 45)
+        with self._one:                      # un grafico alla volta: MetaTrader deve restare libero per gli ordini
+            old = self._bars.get(tf)
+            if old and old[0] == sym and time.monotonic() - old[1] < 5:
+                return old[2]
+            out = self._read(sym, tf, fetch, parse_rates)
+            if "error" not in out:
+                self._bars[tf] = (sym, time.monotonic(), out)
+            return out
+
+    def _read(self, sym: str, tf: str, fetch, parse_rates) -> dict:
+        eng = self.eng
+        try:
+            text, err, now = eng.call(fetch(eng.bridge, {"action": "RATES", "symbol": sym, "tf": tf,
+                                                         "from": int(time.time() - TFS[tf] * 86400), "to": 0}), 45)
+        except Exception as e:      # noqa: BLE001
+            log.info("grafico per l'app: %s", e)
+            return {"error": "MetaTrader non risponde: riprovo tra poco"}
         if err:
             return {"error": err}
         off = eng.buddy.gold.offset(now) if tf != "D1" else 0          # le giornaliere restano sul loro giorno

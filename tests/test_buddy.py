@@ -34,7 +34,8 @@ def candles(ea, price, drift=0.0, seed=7):
             o, k = c[i], c[i + 1]
             out.append((t0 - (n - 1 - i) * secs, o, max(o, k) + abs(r.gauss(0, size / 2)), min(o, k) - abs(r.gauss(0, size / 2)), k))
         return out
-    data = {"D1": bars(86400, 16, 30), "H1": bars(3600, 130, 6), "M5": bars(300, 340, 1.6)}
+    data = {"D1": bars(86400, 16, 30), "H1": bars(3600, 130, 6), "M5": bars(300, 340, 1.6), "M1": bars(60, 400, 0.7),
+            "M15": bars(900, 300, 3), "H4": bars(14400, 200, 12)}
 
     def handle(kv):
         if kv["action"] != "RATES":

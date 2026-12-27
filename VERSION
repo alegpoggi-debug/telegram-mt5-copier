@@ -1,5 +1,13 @@
-3.84
-L'assistente adesso vede il grafico dell'oro, capo.
+3.90
+C'è l'app per iPhone: grafico dell'oro, messaggi di Mo e Claude in un posto solo.
+- Il grafico è dal vivo, con entrata, SL e TP disegnati sopra. Se Mo sposta lo SL, la linea si muove.
+- Nella chat vedi i messaggi di Mo, Claude che ti dice cosa sta facendo, e ci scrivi anche tu.
+- Dall'app puoi chiudere, mettere a pareggio e mettere in pausa: prima ti chiede sempre conferma.
+- Si accende da Impostazioni → iPhone: scarichi l'app, la installi e inquadri il codice.
+- Il Mac resta quello che lavora: deve essere acceso con il programma aperto.
+Sicurezza: tutto è cifrato, entra solo il telefono che ha inquadrato il codice, l'app si apre con Face ID. Numero di conto e server non vengono mandati al telefono. Finché non la accendi, non cambia niente.
+
+Nella 3.84 (l'assistente vede il grafico dell'oro):
 - Ogni volta che gli scrivi legge da MetaTrader il prezzo di quel momento e le candele: chi sta spingendo, massimi e minimi, zone dove l'oro si è girato, quanto è agitato, quanto manca a TP e SL.
 - Prova: «come sta l'oro?», «dove sono i livelli importanti?», «Mo ha fatto bene a entrare qui?», «quanto manca al TP?».
 - Risposte più ampie, con il perché. Puoi parlargli anche di altro.

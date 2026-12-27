@@ -117,6 +117,13 @@ async def main():
     zone = time.localtime().tm_gmtoff
     check(abs(k[-1][0] - zone - time.time()) < 3700, "ora delle candele: quella del Mac", k[-1][0] - zone - time.time())
     check("error" in json.loads((await c.get("/api/candles?tf=M7"))[1]), "periodo sconosciuto")
+    n0, t0 = sum(x["action"] == "RATES" for x in L.ea.received), time.time()
+    many = await asyncio.gather(*(c.get(f"/api/candles?tf={x}") for x in ("M1", "M15", "H1", "H4", "D1") * 4))
+    check(all(json.loads(b)["bars"] for _r, b in many) and sum(x["action"] == "RATES" for x in L.ea.received) - n0 <= 5 and time.time() - t0 < 5,
+          "venti grafici insieme: MetaTrader ne legge uno per periodo")
+    q0 = sum(x["action"] == "QUOTE" for x in L.ea.received)
+    await asyncio.gather(*(c.live() for _ in range(12)))
+    check(sum(x["action"] == "QUOTE" for x in L.ea.received) - q0 <= 2, "il prezzo si legge una volta anche con tante richieste")
 
     # un segnale di Mo
     await L.send(SIGNAL)
