@@ -37,20 +37,24 @@ jobs:
       - name: Prova sull'iPhone simulato
         run: |
           python -m pip install -q -r requirements.txt
-          (PHONE_PORT=47815 SIGNAL_AFTER=60 python -m tests.phone_demo 420 > out/mac.log 2>&1 &)
           xcodebuild -project ios/Copier.xcodeproj -scheme Copier -configuration Debug -sdk iphonesimulator -destination 'generic/platform=iOS Simulator' \
             -derivedDataPath build CODE_SIGNING_ALLOWED=NO build 2>&1 | tail -5
-          DEV=$(xcrun simctl list devices available -j | python -c "import json,sys; d=json.load(sys.stdin)['devices']; print([x['udid'] for k in sorted(d) if 'iOS' in k for x in d[k] if x['name'].startswith('iPhone')][-1])")
+          DEV=$(xcrun simctl list devices available -j | python -c "import json,sys; d=json.load(sys.stdin)['devices']; p=[x for k in sorted(d) if 'iOS' in k for x in d[k] if x['name'].startswith('iPhone')]; print(([x['udid'] for x in p if x['name'].endswith(' Pro')] or [x['udid'] for x in p])[-1])")
           xcrun simctl boot "$DEV" && xcrun simctl bootstatus "$DEV" -b
+          APP=com.telegrammt5copier.phone
           xcrun simctl install "$DEV" build/Build/Products/Debug-iphonesimulator/Copier.app
-          xcrun simctl launch "$DEV" com.telegrammt5copier.phone; sleep 12
-          xcrun simctl io "$DEV" screenshot out/1-collega.png
-          xcrun simctl terminate "$DEV" com.telegrammt5copier.phone
+          (PHONE_PORT=47815 SIGNAL_AFTER=75 python -m tests.phone_demo 300 > out/mac.log 2>&1 &)
+          SIMCTL_CHILD_PAIR=no xcrun simctl launch "$DEV" $APP; sleep 15
+          xcrun simctl io "$DEV" screenshot out/1-collega.png; xcrun simctl terminate "$DEV" $APP
           LINK=$(grep -m1 '^LINK ' out/mac.log | cut -d' ' -f2-)
-          SIMCTL_CHILD_PAIR="$LINK" xcrun simctl launch "$DEV" com.telegrammt5copier.phone; sleep 25
-          xcrun simctl io "$DEV" screenshot out/2-app.png
-          sleep 45
+          # un Mac falso: stesso indirizzo e stessa chiave, ma l'impronta del certificato non torna. Non deve entrare
+          FALSO=$(python -c "import sys,json,base64; a,d=sys.argv[1].split('d='); j=json.loads(base64.urlsafe_b64decode(d+'==')); j['f']='0'*64; print(a+'d='+base64.urlsafe_b64encode(json.dumps(j).encode()).decode().rstrip('='))" "$LINK")
+          SIMCTL_CHILD_PAIR="$FALSO" xcrun simctl launch "$DEV" $APP; sleep 15
+          xcrun simctl io "$DEV" screenshot out/2-falso.png; xcrun simctl terminate "$DEV" $APP
+          SIMCTL_CHILD_PAIR="$LINK" xcrun simctl launch "$DEV" $APP; sleep 15
           xcrun simctl io "$DEV" screenshot out/3-app.png
+          sleep 45
+          xcrun simctl io "$DEV" screenshot out/4-app.png
           sed -i '' 's/^LINK .*/LINK (nascosto)/' out/mac.log
       - name: Pubblica
         if: always()

@@ -92,6 +92,9 @@ final class Model: ObservableObject {
 
     func unlock() {
         guard !asking else { return }
+        #if DEBUG
+        if ProcessInfo.processInfo.environment["PAIR"] != nil { locked = false; return }       // prove sull'iPhone simulato
+        #endif
         let c = LAContext()
         guard c.canEvaluatePolicy(.deviceOwnerAuthentication, error: nil) else { locked = false; return }     // telefono senza codice
         asking = true
