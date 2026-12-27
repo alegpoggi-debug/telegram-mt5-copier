@@ -112,18 +112,8 @@ SETTINGS: list[tuple[str, str, str, list[str], str]] = [
      "massimo lotto", "lotti massimi per operazione"], "Nessuna posizione supera questo lotto, qualunque sia il calcolo."),
     ("max_open_trades", "Posizioni aperte al massimo", TRADING, ["operazioni al massimo", "posizioni massime",
      "massimo di operazioni", "quante operazioni al massimo", "massimo posizioni", "limite di operazioni",
-     "quante posizioni puo aprire"], "Oltre questo numero di posizioni aperte, i segnali nuovi non vengono copiati."),
-    ("max_trades_per_symbol", "Posizioni al massimo per strumento", TRADING, ["per strumento", "per simbolo",
-     "stesso strumento", "stesso simbolo"], "Quante posizioni al massimo sullo stesso strumento (per esempio sull'oro)."),
-    ("max_total_lots", "Lotti totali aperti al massimo", TRADING, ["lotti totali", "totale dei lotti",
-     "lotti in tutto"], "La somma dei lotti di tutte le posizioni aperte non supera questo valore."),
-    ("daily_loss_limit", "Perdita massima giornaliera", NOGUI, ["perdita massima giornaliera", "stop giornaliero",
-     "limite di perdita", "perdita giornaliera", "massimo che posso perdere al giorno"],
-     "Se in una giornata perdi questa cifra, il programma non apre segnali nuovi fino al giorno dopo (0 = nessun "
-     "limite). Le operazioni aperte continuano a essere gestite."),
-    ("daily_profit_target", "Obiettivo giornaliero", NOGUI, ["obiettivo giornaliero", "target giornaliero",
-     "obiettivo di profitto", "quando ho guadagnato abbastanza"],
-     "Raggiunto questo guadagno nella giornata, non apre segnali nuovi fino al giorno dopo (0 = nessun obiettivo)."),
+     "quante posizioni puo aprire", "per strumento", "per simbolo", "stesso strumento", "stesso simbolo"],
+     "Quante posizioni possono essere aperte insieme. Oltre questo numero i segnali nuovi non vengono copiati."),
     ("multi_tp_mode", "Segnali con più TP", TRADING + " → Entrata", ["piu tp", "tp multipli",
      "una posizione per ogni tp", "solo il primo tp", "solo l ultimo tp", "tanti tp", "diversi tp", "tp1 tp2",
      "posizione per tp", "ogni tp"],
@@ -198,11 +188,13 @@ SETTINGS: list[tuple[str, str, str, list[str], str]] = [
     ("ignore_duplicates", "Protezione dai messaggi doppi", TRADING + " → Entrata", ["doppi", "doppioni",
      "messaggi doppi", "segnali doppi", "segnale ripetuto", "stesso segnale due volte", "duplicati"],
      "Lo stesso segnale (stessi livelli) mandato più volte entro qualche minuto si copia una volta sola."),
-    ("hours", "Orari di lavoro", TRADING + " → Orari", ["orari", "orario", "fascia oraria", "solo in certi orari",
-     "a che ora copia", "di notte", "ore di lavoro", "la notte", "anche di notte", "copia di notte", "notte copia"], "Se acceso, fuori orario i segnali nuovi vengono ignorati (la "
-     "gestione delle operazioni aperte continua). Ora del Mac."),
-    ("days", "Giorni attivi", NOGUI, ["giorni attivi", "weekend", "sabato", "domenica", "quali giorni",
-     "giorni della settimana"], "Nei giorni non attivi i segnali nuovi vengono ignorati."),
+    ("hours", "Orari, giorni e limiti della giornata", "non si imposta: copia sempre", ["orari", "orario", "fascia oraria",
+     "solo in certi orari", "a che ora copia", "di notte", "ore di lavoro", "la notte", "anche di notte", "copia di notte",
+     "notte copia", "giorni attivi", "weekend", "sabato", "domenica", "quali giorni", "giorni della settimana",
+     "perdita massima giornaliera", "stop giornaliero", "limite di perdita", "perdita giornaliera",
+     "massimo che posso perdere al giorno", "obiettivo giornaliero", "target giornaliero", "obiettivo di profitto",
+     "quando ho guadagnato abbastanza"], "Copio a qualsiasi ora e in qualsiasi giorno, senza un massimo di trade o di "
+     "perdita nella giornata. L'unico limite è «Posizioni aperte al massimo», cioè quante ne tieni aperte insieme."),
     ("symbols", "Simboli ammessi e bloccati", NOGUI, ["simboli ammessi", "simboli bloccati", "solo oro",
      "bloccare un simbolo", "strumenti ammessi", "solo l oro", "solo l argento", "solo alcuni simboli",
      "solo certi simboli", "solo un simbolo", "solo alcuni strumenti", "non copiare l oro", "escludere un simbolo"], "Con una lista di simboli ammessi copia solo quelli; i simboli "
@@ -355,14 +347,6 @@ def find_settings(text: str) -> list[tuple[float, str]]:
     return sorted(out, key=lambda x: -x[0])
 
 
-def _days(v) -> str:
-    names = ["lun", "mar", "mer", "gio", "ven", "sab", "dom"]
-    v = list(v or [])
-    if len(v) == 7:
-        return "tutti i giorni"
-    return ", ".join(names[i] for i in sorted(v) if 0 <= i < 7) or "nessuno"
-
-
 def value_text(key: str, s: dict, ccy: str = "EUR") -> str:
     """Il valore attuale di un'impostazione, in parole."""
     on = lambda b: "acceso ✅" if b else "spento ❌"         # noqa: E731
@@ -443,15 +427,10 @@ def value_text(key: str, s: dict, ccy: str = "EUR") -> str:
                                       and v else "") if v else "spento ❌"
     if key == "pending_expiry_min":
         return f"{v} minuti" if v else "mai"
-    if key in ("daily_loss_limit", "daily_profit_target"):
-        return f"<b>{num(v)} {ccy}</b>" if v else "nessuno"
     if key == "ignore_duplicates":
         return on(v) + (f" (entro {s.get('duplicate_window_min')} minuti)" if v else "")
     if key == "hours":
-        return (f"acceso ✅ dalle {s.get('hours_start')} alle {s.get('hours_end')}" if s.get("hours_enabled")
-                else "spento ❌ (copia a qualsiasi ora)")
-    if key == "days":
-        return _days(v)
+        return "nessun limite"
     if key == "symbols":
         a, b = (s.get("allowed_symbols") or "").strip(), (s.get("blocked_symbols") or "").strip()
         return (f"ammessi: {_esc(a) if a else 'tutti'} · bloccati: {_esc(b) if b else 'nessuno'}")
@@ -463,7 +442,7 @@ def value_text(key: str, s: dict, ccy: str = "EUR") -> str:
         return "video 🎬" if v == "video" else "testo"
     if key == "slippage_points":
         return f"{v} punti"
-    if key in ("max_lot_per_trade", "max_total_lots"):
+    if key == "max_lot_per_trade":
         return f"<b>{num(v)}</b>"
     if isinstance(v, bool):
         return on(v)
@@ -474,8 +453,8 @@ def value_text(key: str, s: dict, ccy: str = "EUR") -> str:
 
 def _setting_keys(key: str) -> list[str]:
     """Le chiavi vere dietro una voce (per le personalizzazioni dei canali)."""
-    return {"lot": ["lot_mode", "fixed_lot", "risk_percent", "risk_money"], "hours": ["hours_enabled", "hours_start",
-            "hours_end"], "symbols": ["allowed_symbols", "blocked_symbols"],
+    return {"lot": ["lot_mode", "fixed_lot", "risk_percent", "risk_money"], "hours": [],
+            "symbols": ["allowed_symbols", "blocked_symbols"],
             "tp_pick": ["tp_pick", "max_tps"]}.get(key, [key])
 
 
@@ -617,7 +596,8 @@ def _beh_limit(s):
 def _beh_dup(s):
     return ("🔁 <b>Se il canale manda lo stesso segnale due volte</b>\n"
             f"Protezione dai doppi: {value_text('ignore_duplicates', s)}: lo stesso segnale (stessi livelli) lo copio una "
-            "volta sola. Se cambia anche solo un TP è un segnale diverso.")
+            "volta sola. Se cambia anche solo un TP è un segnale diverso. Quando legge Claude guarda il contesto: se il canale "
+            "lo ripete apposta («ne apro un altro») lo eseguo, se sta correggendo un numero aggiorno il trade aperto.")
 
 
 def _beh_two_channels(s):
@@ -625,7 +605,7 @@ def _beh_two_channels(s):
             f"Protezione dai doppi: {value_text('ignore_duplicates', s)}. Vale anche tra canali diversi: se il segnale è "
             "identico (stesso strumento, direzione, entrata, SL e TP) lo copio una volta sola, dal canale che arriva prima. "
             "Se anche un solo livello è diverso sono due segnali e li apro tutti e due (occhio al rischio doppio: «Posizioni "
-            "aperte al massimo» e «Posizioni per simbolo» mettono un limite).")
+            "aperte al massimo» mette un limite).")
 
 
 def _beh_market_closed(_s):
@@ -701,7 +681,7 @@ def kind_answer(kind: str, s: dict, r: dict | None = None, text: str = "") -> st
     (per i segnali lo dice già il calcolo degli ordini)."""
     r = r or {}
     unknown = ("non riconosco lo strumento del segnale. Se il tuo broker lo chiama in un altro modo, aggiungilo in "
-               "Impostazioni → Orari e simboli → Nomi alternativi.")
+               "Impostazioni → Simboli → Nomi alternativi.")
     if kind == "signal":
         if not r.get("symbol"):
             return "niente: " + unknown
@@ -1049,13 +1029,6 @@ class QA:
         paused = [n for _c, n in self.a._paused_channels()]
         if paused:
             bad.append("canali in pausa: " + ", ".join(_esc(str(n)) for n in paused))
-        now = dt.datetime.now()
-        if now.weekday() not in s.get("days", list(range(7))):
-            bad.append("oggi non è un giorno attivo")
-        if s.get("hours_enabled"):
-            a, b, hm = s["hours_start"], s["hours_end"], now.strftime("%H:%M")
-            if not ((a <= hm <= b) if a <= b else (hm >= a or hm <= b)):
-                bad.append(f"fuori orario (copio dalle {a} alle {b})")
         if s.get("max_open_trades") and len(st["positions"]) >= s["max_open_trades"]:
             bad.append(f"già {len(st['positions'])} posizioni aperte: è il massimo che hai scelto")
         sig = [j for j in list(getattr(eng, "journal", [])) if j.get("kind") == "signal"]
@@ -1228,8 +1201,8 @@ class QA:
                 lines.append("• Con il rischio per segnale il lotto lo calcola il programma dalla distanza dello SL: SL "
                              "largo = lotto piccolo, SL stretto = lotto grande. Con più TP il rischio è diviso tra le "
                              "posizioni.")
-            lines.append(f"• Lotto massimo per operazione: {num(s.get('max_lot_per_trade', 0))}; lotti aperti in totale al "
-                         f"massimo: {num(s.get('max_total_lots', 0))}: se li superi il lotto viene ridotto.")
+            lines.append(f"• Lotto massimo per operazione: {num(s.get('max_lot_per_trade', 0))}: se lo "
+                         "superi il lotto viene ridotto.")
             lines.append("• Il broker arrotonda al suo passo (di solito 0,01) e non apre sotto il suo lotto minimo.")
             over = (self.eng.settings.get().get("channel_overrides") or {})
             custom = []

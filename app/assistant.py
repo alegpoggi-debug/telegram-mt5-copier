@@ -1104,16 +1104,12 @@ class Assistant:
                  + (" · ⏸ in pausa" if s["paused"] else ""),
                  f"Lotto: {lot}",
                  f"Lotto massimo per operazione: {num(s['max_lot_per_trade'])}",
-                 f"Operazioni aperte al massimo: {s['max_open_trades']} (per strumento: {s['max_trades_per_symbol']})",
+                 f"Operazioni aperte al massimo: {s['max_open_trades']}",
                  f"Segnali con più TP: {tp}",
                  "Aspetta il prezzo del segnale: " + (f"sì, fino a {s['zone_wait_seconds']} secondi"
                                                       if s.get("zone_wait") else "no")]
         if s.get("min_sl_distance_pips"):
             lines.append(f"Distanza minima dallo Stop Loss: {s['min_sl_distance_pips']} pips")
-        if s.get("daily_loss_limit"):
-            lines.append(f"Stop alla perdita giornaliera: {num(s['daily_loss_limit'])} {ccy}")
-        if s.get("daily_profit_target"):
-            lines.append(f"Obiettivo giornaliero: {num(s['daily_profit_target'])} {ccy}")
         if not named:
             lines.append("🔔 Notifiche: aperture " + ("✅" if general.get("notify_open", True) else "❌")
                          + " · chiusure " + ("✅" if general.get("notify_close", True) else "❌")

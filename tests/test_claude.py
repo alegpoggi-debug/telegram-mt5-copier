@@ -124,8 +124,8 @@ async def engine():
     eng.lock = asyncio.Lock()
     base = {k: v for k, v in DEFAULTS.items() if not k.startswith("tg_")}
     base.update(be_on_tp1=False, follow_breakeven=True)       # un pareggio solo: quello del canale
-    base.update({"mt5_dir": str(common), "dry_run": False, "ignore_duplicates": False, "days": list(range(7)),
-                 "max_open_trades": 20, "max_trades_per_symbol": 20, "zone_wait": False, "tp_pick": [1, 2]})
+    base.update({"mt5_dir": str(common), "dry_run": False, "ignore_duplicates": False,
+                 "max_open_trades": 20, "zone_wait": False, "tp_pick": [1, 2]})
     eng.settings.update(base)
     eng.setup_bridge()
     cid = -555
@@ -169,7 +169,7 @@ async def engine():
     q = [x["q"] for x in log() if "q" in x][-1]
     check("BUY XAUUSD, entry 2000" in q and "open positions 2" in q, "a Claude arrivano le operazioni aperte", q)
     check(not any(w in q for w in ("123456", "10000", "Demo-Server")), "mai conto, saldo o server", q)
-    check("EARLIER MESSAGES OF THE CHANNEL" in q and "0 min ago: \"Gold buy now 2000 - 1997" in q and "signal, done" in q
+    check("EARLIER MESSAGES OF THE CHANNEL" in q and "0 min ago: \"Gold buy now 2000 - 1997" in q and "signal, opened" in q
           and "targets touched so far: 0" in q and "minutes ago" in q, "a Claude arrivano i messaggi di prima e il momento", q)
     check("TG#" not in q and "ticket" not in q, "niente numeri interni", q)
     e = eng.diary.entries[-1]

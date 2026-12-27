@@ -77,8 +77,7 @@ class Lab:
         e._seen.clear(), e.waiting.clear(), e._last_modify.clear(), e._closed_here.clear(), e._be_again.clear()
         e._prev_positions = {}
         e.settings.update(dict({k: v for k, v in DEFAULTS.items() if not k.startswith("tg_")}, mt5_dir=str(self.dir),
-                               dry_run=False, days=list(range(7)), max_open_trades=20, max_trades_per_symbol=20,
-                               max_total_lots=10, zone_wait=False, **kw))
+                               dry_run=False, max_open_trades=20, zone_wait=False, **kw))
         await self.refresh()
 
     async def at(self, price):
@@ -303,12 +302,6 @@ async def auto(L):
     await L.eng.button("close", None, 50)
     await L.refresh()
     check(n == 1 and len(L.eng.my_orders()) == 1, "«Chiudi 50%»: gli ordini in attesa restano", n)
-    # pochi lotti rimasti: meno posizioni, non tutte rifiutate
-    await L.reset()
-    L.eng.settings.update({"max_total_lots": 0.02})
-    r = parse_message(F, dict(DEFAULTS), ["XAUUSD"])
-    orders, _why = L.eng.plan_signal(r, L.eng.settings.get())
-    check([o["volume"] for o in orders] == [0.01, 0.01], "restano 0,02 lotti e 3 TP: 2 posizioni da 0,01", orders)
     # MetaTrader riavviato (conto ancora 0): le posizioni non si sono chiuse
     L.eng._login, L.eng._settle = "555", 0.0
     L.eng.state = dict(L.eng.state, account=dict(L.eng.state["account"], login="0"))

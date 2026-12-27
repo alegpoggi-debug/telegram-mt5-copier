@@ -63,8 +63,7 @@ async def main():
     eng.lock = asyncio.Lock()
     base = {k: v for k, v in DEFAULTS.items() if not k.startswith("tg_")}
     base.update(be_on_tp1=False, follow_breakeven=True)       # un pareggio solo: quello del canale
-    base.update({"mt5_dir": str(common), "dry_run": False, "max_trades_per_symbol": 99, "max_open_trades": 99,
-                 "max_total_lots": 99, "ignore_duplicates": False, "days": list(range(7)), "zone_wait": False,
+    base.update({"mt5_dir": str(common), "dry_run": False, "max_open_trades": 99, "ignore_duplicates": False, "zone_wait": False,
                  "min_sl_distance_pips": 0, "fixed_lot": 0.03, "multi_tp_mode": "split"})
     eng.settings.update(base)
     eng.setup_bridge()

@@ -210,10 +210,10 @@ def test_engine_block():
     s = for_channel(store.get(), -7)
     eng = Engine.__new__(Engine)
     eng.state, eng.day = None, None
-    why = Engine._blocked_reason(eng, dict(s, days=list(range(7)), hours_enabled=False), "buy", "XAUUSD", "XAUUSD")
+    why = Engine._blocked_reason(eng, dict(s), "buy", "XAUUSD", "XAUUSD")
     check(why and "in pausa" in why, "segnale nuovo di un canale in pausa: non copiato", why)
     s2 = for_channel(store.get(), -8)
-    check(Engine._blocked_reason(eng, dict(s2, days=list(range(7)), hours_enabled=False), "buy", "XAUUSD",
+    check(Engine._blocked_reason(eng, dict(s2), "buy", "XAUUSD",
                                  "XAUUSD") is None, "gli altri canali sì")
 
 

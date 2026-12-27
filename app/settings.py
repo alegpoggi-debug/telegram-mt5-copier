@@ -59,11 +59,7 @@ DEFAULTS = {
     "risk_percent": 1.0,
     "risk_money": 10.0,
     "max_lot_per_trade": 0.10,
-    "max_total_lots": 0.50,
     "max_open_trades": 6,
-    "max_trades_per_symbol": 3,
-    "daily_loss_limit": 0.0,
-    "daily_profit_target": 0.0,
     # Ingresso
     "multi_tp_mode": "split",
     "tp_index": 1,
@@ -109,10 +105,6 @@ DEFAULTS = {
     "default_symbol": "",
     "direction_filter": "both",
     # Orari e simboli
-    "hours_enabled": False,
-    "hours_start": "08:00",
-    "hours_end": "22:00",
-    "days": [0, 1, 2, 3, 4],
     "allowed_symbols": "",
     "blocked_symbols": "",
     "symbol_aliases": DEFAULT_ALIASES,
@@ -176,11 +168,7 @@ SCHEMA = {
         ("risk_percent", "Rischio % per segnale", "float", (0.01, 20, 2), "Diviso tra le posizioni del segnale. Serve lo SL."),
         ("risk_money", "Importo rischiato per segnale (valuta conto)", "float", (0.1, 100000, 2), "Diviso tra le posizioni del segnale. Serve lo SL."),
         ("max_lot_per_trade", "Lotto massimo per singola posizione", "float", (0.01, 100, 2), None),
-        ("max_total_lots", "Lotti totali massimi aperti", "float", (0.01, 1000, 2), None),
         ("max_open_trades", "Posizioni aperte massime", "int", (1, 500), None),
-        ("max_trades_per_symbol", "Posizioni massime per simbolo", "int", (1, 500), None),
-        ("daily_loss_limit", "Perdita massima giornaliera (0 = nessuna)", "float", (0, 1e9, 2), "Raggiunta, non apre più fino a domani."),
-        ("daily_profit_target", "Obiettivo di profitto giornaliero (0 = nessuno)", "float", (0, 1e9, 2), "Raggiunto, non apre più fino a domani."),
     ],
     "Ingresso": [
         ("multi_tp_mode", "Segnali con più TP", "choice", [("split", "Una posizione per ogni TP"), ("first", "Una posizione, solo primo TP"), ("last", "Una posizione, solo ultimo TP"), ("index", "Una posizione, TP numero…")], None),
@@ -209,11 +197,7 @@ SCHEMA = {
         ("reverse", "Inverti i segnali (BUY ↔ SELL)", "bool", None, None),
         ("direction_filter", "Direzioni ammesse", "choice", [("both", "BUY e SELL"), ("buy", "Solo BUY"), ("sell", "Solo SELL")], None),
     ],
-    "Orari e simboli": [
-        ("hours_enabled", "Opera solo in questi orari", "bool", None, "Ora del Mac. Fuori orario i nuovi segnali vengono ignorati (la gestione continua)."),
-        ("hours_start", "Dalle (HH:MM)", "time", None, None),
-        ("hours_end", "Alle (HH:MM)", "time", None, None),
-        ("days", "Giorni attivi", "days", None, None),
+    "Simboli": [
         ("allowed_symbols", "Simboli ammessi (separati da virgola, vuoto = tutti)", "str", None, None),
         ("blocked_symbols", "Simboli bloccati (separati da virgola)", "str", None, None),
         ("symbol_aliases", "Nomi alternativi (uno per riga: NOME_CANALE=NOME_BROKER)", "text", None, "Il suffisso del broker (es. .m, .pro) viene trovato da solo."),

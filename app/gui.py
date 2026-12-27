@@ -1550,7 +1550,8 @@ class SettingsDialog(QDialog):
         self.sp_maxpos.setRange(1, 100)
         self.sp_maxpos.setValue(s["max_open_trades"])
         _clean_spin(self.sp_maxpos)
-        self._row(l2, "Posizioni aperte al massimo", "Oltre questo numero i nuovi segnali vengono ignorati.", self.sp_maxpos)
+        self._row(l2, "Posizioni aperte al massimo", "Aperte insieme, nello stesso momento. È l'unico limite: oltre questo numero non "
+                  "ne apre altre finché non se ne chiude una.", self.sp_maxpos)
         lay.addWidget(c2)
 
         # segnali
@@ -1573,8 +1574,8 @@ class SettingsDialog(QDialog):
             self.cb_nosl.addItem(t, v)
         self.cb_nosl.setCurrentIndex(max(0, self.cb_nosl.findData(s["no_sl_mode"])))
         self.sw_dup = Switch(s["ignore_duplicates"])
-        self._row(l3, "Ignora i messaggi doppi", "Se lo stesso segnale (o lo stesso messaggio di gestione) arriva "
-                  "più volte, viene eseguito una sola volta.", self.sw_dup)
+        self._row(l3, "Ignora i messaggi doppi", "Se un segnale o un'istruzione arriva due volte per errore, vale una "
+                  "volta sola. Se Mo lo ripete apposta («ne apro un altro») Claude lo capisce e lo esegue.", self.sw_dup)
         self.sp_dup = QSpinBox()
         self.sp_dup.setRange(1, 1440)
         self.sp_dup.setSuffix(" minuti")
@@ -1583,7 +1584,7 @@ class SettingsDialog(QDialog):
         self.dup_wrap = QWidget()
         dw = QVBoxLayout(self.dup_wrap)
         dw.setContentsMargins(0, 0, 0, 0)
-        self._row(dw, "Considera doppi entro", "Un messaggio uguale arrivato dopo questo tempo vale come nuovo.", self.sp_dup)
+        self._row(dw, "Considera doppi entro", "Vale quando Claude non si pronuncia: un messaggio uguale arrivato dopo questo tempo è nuovo.", self.sp_dup)
         l3.addWidget(self.dup_wrap)
         self.sw_dup.toggled.connect(self.dup_wrap.setVisible)
         self.dup_wrap.setVisible(s["ignore_duplicates"])
@@ -1862,29 +1863,6 @@ class SettingsDialog(QDialog):
                   "a 3633 e ho fatto…», «I closed…»), domande, riepiloghi dei risultati e pubblicità non diventano mai "
                   "segnali né istruzioni. Consigliato: acceso.", self.sw_protect)
 
-        # orario
-        c5, l5 = _card(spacing=14)
-        l5.addWidget(_label("ORARIO", "section"))
-        self.sw_hours = Switch(s["hours_enabled"])
-        self._row(l5, "Opera solo in un orario", "Fuori orario i nuovi segnali vengono ignorati.", self.sw_hours)
-        self.tm_start = QTimeEdit(QTime.fromString(s["hours_start"], "HH:mm"))
-        self.tm_end = QTimeEdit(QTime.fromString(s["hours_end"], "HH:mm"))
-        for tm in (self.tm_start, self.tm_end):
-            tm.setDisplayFormat("HH:mm")
-            tm.setFixedWidth(80)
-            tm.setAlignment(Qt.AlignCenter)
-        times = QHBoxLayout()
-        times.addWidget(_label("dalle", "muted"))
-        times.addWidget(self.tm_start)
-        times.addWidget(_label("alle", "muted"))
-        times.addWidget(self.tm_end)
-        self.hours_wrap = QWidget()
-        hw = QVBoxLayout(self.hours_wrap)
-        hw.setContentsMargins(0, 0, 0, 0)
-        self._row(hw, "Orario", "Ora del Mac.", times)
-        l5.addWidget(self.hours_wrap)
-        self.sw_hours.toggled.connect(self.hours_wrap.setVisible)
-        self.hours_wrap.setVisible(s["hours_enabled"])
         # in vista le cose che contano; il resto dietro «Altre impostazioni» (si salvano tutte lo stesso)
         lay.addWidget(c8)
         lay.addWidget(c4)
@@ -1892,7 +1870,7 @@ class SettingsDialog(QDialog):
         ml = QVBoxLayout(self.more_wrap)
         ml.setContentsMargins(0, 0, 0, 0)
         ml.setSpacing(12)
-        for c in (c6, c7, c5):
+        for c in (c6, c7):
             ml.addWidget(c)
         self.btn_more = _btn("Altre impostazioni  ▾", self._toggle_more)
         lay.addWidget(self.btn_more, 0, Qt.AlignLeft)
@@ -1967,9 +1945,6 @@ class SettingsDialog(QDialog):
             "be_offset_points": self.sp_be_off.value(),
             "tp_hit_action": self.cb_tphit.currentData(),
             "tp_hit_partial_percent": self.sp_tphit_pct.value(),
-            "hours_enabled": self.sw_hours.isChecked(),
-            "hours_start": self.tm_start.time().toString("HH:mm"),
-            "hours_end": self.tm_end.time().toString("HH:mm"),
             "ignore_duplicates": self.sw_dup.isChecked(),
             "duplicate_window_min": self.sp_dup.value(),
             "zone_wait": self.sw_zone.isChecked(),
@@ -2431,11 +2406,6 @@ class SettingsDialog(QDialog):
             vals["tg_api_hash"] = self.ed_api_hash.text().strip()
         vals["tg_channels"] = self._checked_channels()
         vals["mt5_dir"] = self.ed_mt5_dir.text().strip()
-        # limiti collegati, così non bloccano mai le scelte qui sopra
-        if (vals["max_lot_per_trade"], vals["max_open_trades"]) != (self.s["max_lot_per_trade"], self.s["max_open_trades"]):
-            vals["max_total_lots"] = max(self.s["max_total_lots"],
-                                         round(vals["max_lot_per_trade"] * vals["max_open_trades"], 2))
-            vals["max_trades_per_symbol"] = max(self.s["max_trades_per_symbol"], vals["max_open_trades"])
         if vals["allow_real"] and not self.s["allow_real"] and not vals["dry_run"]:
             if QMessageBox.question(self, "Conto reale", "Hai attivato le operazioni sul conto REALE. Confermi?") != QMessageBox.Yes:
                 return

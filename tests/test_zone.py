@@ -111,8 +111,7 @@ async def main():
     async def signal(text, **settings):
         base = {k: v for k, v in DEFAULTS.items() if not k.startswith("tg_")}
         base.update(be_on_tp1=False, follow_breakeven=True)       # un pareggio solo: quello del canale
-        base.update({"mt5_dir": str(common), "dry_run": False, "max_trades_per_symbol": 99, "max_open_trades": 99,
-                     "max_total_lots": 99, "ignore_duplicates": False, "days": list(range(7))})
+        base.update({"mt5_dir": str(common), "dry_run": False, "max_open_trades": 99, "ignore_duplicates": False})
         base.update(settings)
         eng.settings.update(base)
         ea.positions.clear()
@@ -315,8 +314,7 @@ async def main():
     #    e non toccano l'operazione che non è ancora aperta
     base = {k: v for k, v in DEFAULTS.items() if not k.startswith("tg_")}
     base.update(be_on_tp1=False, follow_breakeven=True)       # un pareggio solo: quello del canale
-    base.update({"mt5_dir": str(common), "dry_run": False, "max_trades_per_symbol": 99, "max_open_trades": 99,
-                 "max_total_lots": 99, "ignore_duplicates": False, "days": list(range(7)), "zone_wait": True,
+    base.update({"mt5_dir": str(common), "dry_run": False, "max_open_trades": 99, "ignore_duplicates": False, "zone_wait": True,
                  "zone_wait_seconds": 6, "zone_margin_points": 50, "min_sl_distance_pips": 0, "follow_close": True})
     eng.settings.update(base)
     ea.positions.clear()

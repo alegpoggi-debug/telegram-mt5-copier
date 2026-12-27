@@ -170,8 +170,8 @@ async def engine_tests():
         ea.orders.clear()
         base = {k: v for k, v in DEFAULTS.items() if not k.startswith("tg_")}
         base.update(be_on_tp1=False, follow_breakeven=True)       # un pareggio solo: quello del canale
-        base.update({"mt5_dir": str(common), "dry_run": False, "ignore_duplicates": False, "days": list(range(7)),
-                     "max_open_trades": 20, "max_trades_per_symbol": 20, "zone_wait": False})
+        base.update({"mt5_dir": str(common), "dry_run": False, "ignore_duplicates": False,
+                     "max_open_trades": 20, "zone_wait": False})
         base.update(kw)
         eng._seen.clear()
         eng.waiting.clear()
@@ -234,14 +234,14 @@ async def engine_tests():
     check(not pos(), "«CLOSING ALL NOWWW»: chiude", pos())
     # «prendete profitto» senza dire quanto: circa il 30% (scelto nelle impostazioni), anche in perdita
     for lot, closed in ((0.01, 0.01), (0.02, 0.01), (0.03, 0.02), (0.04, 0.02), (0.07, 0.04), (0.1, 0.06)):
-        await reset(tp_pick=[1, 2], fixed_lot=lot, max_total_lots=5)
+        await reset(tp_pick=[1, 2], fixed_lot=lot)
         await at(2000.0)
         await send(FULL)
         await at(1999.0)
         await send("Keep taking profitsss")
         check(round(sum(x["volume"] for x in pos()), 2) == round(2 * lot - closed, 2), f"2 da {lot}: chiude {closed} in tutto", pos())
     # ripetuto subito: non chiude un altro pezzo; dopo 10 minuti sì
-    await reset(tp_pick=[1, 2], fixed_lot=0.1, max_total_lots=5)
+    await reset(tp_pick=[1, 2], fixed_lot=0.1)
     await at(2000.0)
     await send(FULL)
     await at(2001.0)
@@ -253,7 +253,7 @@ async def engine_tests():
     await send("Milk some profits now")
     check([round(x["volume"], 2) for x in pos()] == [0.05, 0.05], "dopo 10 minuti: di nuovo", pos())
     # il canale dice quanto: quello
-    await reset(tp_pick=[1, 2], fixed_lot=0.1, max_total_lots=5)
+    await reset(tp_pick=[1, 2], fixed_lot=0.1)
     await at(2000.0)
     await send(FULL)
     await at(2001.0)
@@ -344,10 +344,10 @@ async def engine_tests():
     check(not ea.orders, "al TP1: cancellate le entrate in più non prese", ea.orders)
 
     # il TP1 toccato solo per un attimo: la sua posizione si è chiusa, il prezzo è già tornato giù → ordini cancellati
-    await reset(tp_pick=[1, 2], scale_in=True, scale_in_count=1, scale_in_sl_points=300, max_trades_per_symbol=3)
+    await reset(tp_pick=[1, 2], scale_in=True, scale_in_count=1, scale_in_sl_points=300)
     await at(2000.0)
     await send(FULL)
-    check(len(ea.orders) == 2, "il limite nascosto per simbolo (3) non taglia le entrate in più", ea.orders)
+    check(len(ea.orders) == 2, "entrate in più: due, una per TP", ea.orders)
     await eng._auto_manage()
     await refresh()
     check(len(ea.orders) == 2, "niente è cambiato: gli ordini restano", ea.orders)
@@ -366,7 +366,7 @@ async def engine_tests():
     check(not pos() and not ea.orders, "«closing all»: chiuse le posizioni e cancellate le entrate in più")
 
     # ---- entrata in più SOLO quando lo dice il canale (zona 2000-1997, SL 1994)
-    Z = dict(tp_pick=[1, 2], fixed_lot=0.04, max_total_lots=5)
+    Z = dict(tp_pick=[1, 2], fixed_lot=0.04)
 
     async def tick(price=None):
         if price is not None:

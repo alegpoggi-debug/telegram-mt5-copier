@@ -95,7 +95,7 @@ def run_tests():
     ea.write_state()
     eng = Engine(UI())
     eng.settings.update({"mt5_dir": str(common), "dry_run": False, "allow_real": True, "follow_breakeven": True,
-                         "follow_partial": True, "days": list(range(7))})
+                         "follow_partial": True})
     eng.setup_bridge()
     eng.loop = asyncio.new_event_loop()
     threading.Thread(target=eng.loop.run_forever, daemon=True).start()

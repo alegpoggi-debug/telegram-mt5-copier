@@ -278,7 +278,7 @@ def main():
     ea.start()
     ui = UI()
     eng = Engine(ui)
-    eng.settings.update({"claude_mode": "off", "days": list(range(7)), "mt5_dir": str(TMP / "Common/Files"), "dry_run": False, "magic": M,
+    eng.settings.update({"claude_mode": "off", "mt5_dir": str(TMP / "Common/Files"), "dry_run": False, "magic": M,
                          "notify_enabled": True, "notify_bot_token": TOKEN, "notify_chat_id": str(CHAT)})
     eng.db.data = {"next_key": 9, "signals": {
         "7": {"channel": "Canale Oro VIP", "text": "BUY GOLD 2001", "tickets": [5001], "chat_id": -1},
@@ -614,7 +614,8 @@ def main():
         ("il programma copia anche le crypto?", ["Quali strumenti copia", "BTCUSD"]),
         ("cosa succede se spengo il mac?", ["Se spegni il Mac", "SL e TP sono su MetaTrader"]),
         ("il programma è gratis?", ["gratis", "niente abbonamenti"]),
-        ("la notte copia?", ["<b>Orari di lavoro</b>"]),
+        ("la notte copia?", ["Copio a qualsiasi ora", "nessun limite"]),
+        ("qual è la perdita massima giornaliera?", ["nessun limite", "Posizioni aperte al massimo"]),
         ("posso copiare solo i primi 3 tp?", ["<b>TP da copiare</b>: tutti i TP del segnale", "Segnali"]),
         ("come faccio a copiare solo il secondo tp?", ["<b>TP da copiare</b>", "menu a tendina"]),
         ("cosa sono le impostazioni per canale?", ["Impostazioni per canale", "non ci sono più"]),

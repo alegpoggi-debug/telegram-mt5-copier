@@ -95,7 +95,6 @@ def main():
     app = QApplication([])
     ui = gui.UiBridge()
     eng = Engine(ui)
-    eng.settings.update({"days": list(range(7))})   # le prove devono funzionare anche nel weekend
     win = gui.MainWindow(ui, eng)
     win.show()
     eng.start()
@@ -104,9 +103,9 @@ def main():
     # ---------------------------------------------------- 1) apri e salva senza toccare niente: tutto identico
     custom = {"lot_mode": "risk_money", "fixed_lot": 0.03, "risk_percent": 1.5, "risk_money": 25.0,
               "multi_tp_mode": "index", "tp_index": 2, "no_sl_mode": "default", "default_sl_points": 450,
-              "tp_hit_action": "partial_be", "hours_enabled": True, "hours_start": "09:15", "hours_end": "21:45",
+              "tp_hit_action": "partial_be",
               "dry_run": False, "allow_real": True, "max_lot_per_trade": 0.2, "max_open_trades": 4,
-              "be_on_tp1": False, "max_total_lots": 0.5, "max_trades_per_symbol": 3, "lot_split": "50,30,20",
+              "be_on_tp1": False, "lot_split": "50,30,20",
               "kw_buy": "BUY, COMPRA", "trailing_points": 120, "symbol_aliases": "GOLD=XAUUSD"}
     eng.settings.update(custom)
     before = eng.settings.get()
@@ -140,7 +139,7 @@ def main():
     d.cb_nosl.setCurrentIndex(d.cb_nosl.findData("ignore"))
     d.cb_be.setCurrentIndex(d.cb_be.findData("tp1"))
     d.cb_tphit.setCurrentIndex(d.cb_tphit.findData("breakeven"))
-    d.sw_hours.setChecked(False)
+    check(not hasattr(d, "sw_hours"), "orario tolto dalle impostazioni")
     check(d.zone_wrap.isHidden(), "opzioni della fascia nascoste se spenta")
     d.sw_zone.setChecked(True)
     check(not d.zone_wrap.isHidden(), "opzioni della fascia visibili se accesa")
@@ -215,11 +214,11 @@ def main():
     s = eng.settings.get()
     exp = {"lot_mode": "fixed", "fixed_lot": 0.07, "risk_percent": 2.0, "risk_money": 25.0, "dry_run": True,
            "allow_real": False, "max_lot_per_trade": 0.5, "max_open_trades": 8, "multi_tp_mode": "first",
-           "no_sl_mode": "ignore", "be_on_tp1": False, "tp_hit_action": "breakeven", "hours_enabled": False}
+           "no_sl_mode": "ignore", "be_on_tp1": False, "tp_hit_action": "breakeven"}
     bad = {k: (v, s[k]) for k, v in exp.items() if s[k] != v}
     check(not bad, "ogni impostazione Trading viene salvata", bad)
-    check(s["max_total_lots"] == 4.0 and s["max_trades_per_symbol"] == 8, "limiti collegati aggiornati",
-          (s["max_total_lots"], s["max_trades_per_symbol"]))
+    check(not {"max_total_lots", "max_trades_per_symbol", "daily_loss_limit", "daily_profit_target", "hours_enabled",
+               "days"} & set(s), "limiti nascosti, di giornata e orario: non ci sono più")
     check(s["lot_split"] == "50,30,20" and s["trailing_points"] == 120 and s["kw_buy"] == "BUY, COMPRA",
           "impostazioni nascoste conservate")
 

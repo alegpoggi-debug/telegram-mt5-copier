@@ -191,7 +191,7 @@ async def main():
         ea.orders.clear()
         base = {k: v for k, v in DEFAULTS.items() if not k.startswith("tg_")}
         base.update(be_on_tp1=False, follow_breakeven=True)       # un pareggio solo: quello del canale
-        base.update({"mt5_dir": str(common), "dry_run": False, "ignore_duplicates": False, "days": list(range(7))})
+        base.update({"mt5_dir": str(common), "dry_run": False, "ignore_duplicates": False})
         base.update(kw)
         eng._seen.clear()
         eng.settings.update(base)
@@ -463,11 +463,11 @@ async def main():
 
     # ---------------------------------------------------------- 5b. solo i primi N TP del segnale
     five = "XAUUSD BUY 2000\nSL 1990\nTP1 2005\nTP2 2010\nTP3 2015\nTP4 2020\nTP5 2030"
-    await reset(max_tps=3, max_open_trades=10, max_trades_per_symbol=10)
+    await reset(max_tps=3, max_open_trades=10)
     await send(3201, five)
     check(sorted(p["tp"] for p in eng.my_positions()) == [2005, 2010, 2015], "solo i primi 3 TP: TP1, TP2, TP3",
           eng.my_positions())
-    await reset(max_tps=0, max_open_trades=10, max_trades_per_symbol=10)
+    await reset(max_tps=0, max_open_trades=10)
     await send(3202, five)
     check(len(eng.my_positions()) == 5, "«tutti» (0): tutti e 5 i TP, come prima", eng.my_positions())
     for i, (mode, exp) in enumerate((("last", 2015), ("first", 2005), ("index", 2015))):
@@ -478,20 +478,20 @@ async def main():
     # «TP da copiare» dal menu: solo il TP2, oppure TP1 e TP3
     for i, (pick, exp) in enumerate((([2], [2010]), ([1, 3], [2005, 2015]), ([2, 3, 4], [2010, 2015, 2020]),
                                      ([1, 2, 3, 4, 5], [2005, 2010, 2015, 2020, 2030]))):
-        await reset(tp_pick=pick, max_open_trades=10, max_trades_per_symbol=10)
+        await reset(tp_pick=pick, max_open_trades=10)
         await send(3211 + i, five)
         check(sorted(p["tp"] for p in eng.my_positions()) == exp, f"TP da copiare {pick}", eng.my_positions())
-    await reset(tp_pick=[2], max_open_trades=10, max_trades_per_symbol=10)
+    await reset(tp_pick=[2], max_open_trades=10)
     await send(3216, "XAUUSD BUY 2000\nSL 1990\nTP 2010")
     check([p["tp"] for p in eng.my_positions()] == [2010], "solo il TP2 ma il segnale ha un TP: usa quello")
-    await reset(max_tps=3, max_open_trades=10, max_trades_per_symbol=10)
+    await reset(max_tps=3, max_open_trades=10)
     await send(3206, "XAUUSD BUY 2000\nSL 1990\nTP 2010")
     check([p["tp"] for p in eng.my_positions()] == [2010], "segnale con un solo TP: come sempre")
 
     # ---------------------------------------------------------- 5c. «TP 2005» del canale: MAI tutte le posizioni al TP1
     def tps_now():
         return sorted(p["tp"] for p in eng.my_positions())
-    await reset(max_open_trades=10, max_trades_per_symbol=10)
+    await reset(max_open_trades=10)
     await send(3301, "XAUUSD BUY 2000\nSL 1990\nTP1 2005\nTP2 2010\nTP3 2015")
     check(tps_now() == [2005, 2010, 2015], "una posizione per ogni TP", tps_now())
     await send(3302, "TP 2005")
@@ -558,37 +558,22 @@ async def main():
     await reset(paused=True)
     await send(54, "BUY GOLD 2000 SL 1990 TP 2010")
     check(not eng.my_positions(), "pausa")
-    import datetime as dt
-    await reset(days=[d for d in range(7) if d != dt.datetime.now().weekday()])
-    await send(55, "BUY GOLD 2000 SL 1990 TP 2010")
-    check(not eng.my_positions(), "giorno non attivo")
-    now = dt.datetime.now()
-    await reset(hours_enabled=True, hours_start=(now + dt.timedelta(hours=1)).strftime("%H:%M"),
-          hours_end=(now + dt.timedelta(hours=2)).strftime("%H:%M"))
-    await send(56, "BUY GOLD 2000 SL 1990 TP 2010")
-    check(not eng.my_positions(), "fuori orario")
-    await reset(hours_enabled=True, hours_start=(now - dt.timedelta(minutes=5)).strftime("%H:%M"),
-          hours_end=(now + dt.timedelta(minutes=5)).strftime("%H:%M"))
-    await send(57, "BUY GOLD 2000 SL 1990 TP 2010")
-    check(len(eng.my_positions()) == 1, "dentro l'orario")
-
     # ---------------------------------------------------------- 11. limiti
     await reset(max_open_trades=3)
     await send(60, "XAUUSD BUY 2000\nSL 1990\nTP1 2005\nTP2 2010\nTP3 2020\nTP4 2030")
     check(len(eng.my_positions()) == 3, "max posizioni aperte (taglia i TP in eccesso)")
-    await reset(max_trades_per_symbol=1)
-    await send(61, "BUY GOLD 2000 SL 1990 TP 2010 TP 2020")
-    await send(62, "BUY EURUSD 1.08 SL 1.07 TP 1.09")
-    check(len(eng.my_positions()) == 2, "max per simbolo")
+    await reset(max_open_trades=6)
+    await send(61, "BUY GOLD 2000 SL 1990 TP 2010 TP 2020 TP 2030")
+    await send(62, "BUY GOLD 1999 SL 1989 TP 2009 TP 2019 TP 2029")
+    check(len(eng.my_positions()) == 6, "limite 6: due segnali da 3 sull'oro insieme", len(eng.my_positions()))
+    await send(67, "BUY GOLD 1998 SL 1988 TP 2008")
+    check(len(eng.my_positions()) == 6, "la settima no")
     await reset(fixed_lot=0.5, max_lot_per_trade=0.2)
     await send(63, "BUY GOLD 2000 SL 1990 TP 2010")
     check(eng.my_positions()[0]["volume"] == 0.2, "lotto massimo per posizione")
-    await reset(fixed_lot=0.2, max_lot_per_trade=1, max_total_lots=0.3)
-    await send(64, "BUY GOLD 2000 SL 1990 TP 2010")
-    await send(65, "BUY EURUSD 1.08 SL 1.07 TP 1.09")
-    await send(66, "BUY GBPUSD 1.27 SL 1.26 TP 1.28")
-    check(sum(p["volume"] for p in eng.my_positions()) <= 0.3 + 1e-9, "lotti totali massimi",
-          [p["volume"] for p in eng.my_positions()])
+    await reset(fixed_lot=0.4, max_lot_per_trade=1)
+    await send(64, "BUY GOLD 2000 SL 1990 TP 2010 TP 2020")
+    check([p["volume"] for p in eng.my_positions()] == [0.4, 0.4], "nessun tetto nascosto sui lotti totali", eng.my_positions())
 
     # ---------------------------------------------------------- 12. rischio
     n0 = len(ea.received)
@@ -601,19 +586,13 @@ async def main():
     await send(71, "BUY GOLD 2000 SL 1990 TP 2010 TP 2020")
     check(sorted(float(c["risk_money"]) for c in ea.opens(n0)) == [9.0, 21.0], "importo fisso con ripartizione")
 
-    # ---------------------------------------------------------- 13. perdita / obiettivo giornaliero
-    await reset(daily_loss_limit=100)
-    ea.equity = 9850
+    # ---------------------------------------------------------- 13. nessun limite di giornata
+    await reset()
+    ea.equity = 9000
     await refresh()
     eng.day = {"date": "x", "start_equity": 10000}
     await send(72, "BUY GOLD 2000 SL 1990 TP 2010")
-    check(not eng.my_positions(), "perdita giornaliera")
-    await reset(daily_profit_target=100)
-    ea.equity = 10150
-    await refresh()
-    eng.day = {"date": "x", "start_equity": 10000}
-    await send(73, "BUY GOLD 2000 SL 1990 TP 2010")
-    check(not eng.my_positions(), "obiettivo giornaliero")
+    check(len(eng.my_positions()) == 1, "nessun blocco per la giornata")
     ea.equity = 10000
     (config.DATA_DIR / "day.json").unlink(missing_ok=True)
     await refresh()

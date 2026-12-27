@@ -13,6 +13,7 @@ import time
 from pathlib import Path
 
 from .bridge import Bridge, BridgeError, find_common_files_dir
+from .claude_reader import RECENT, RECENT_HOURS, outcome
 from .config import DATA_DIR
 from .parser import (LEVELS_WAIT, complete_signal, describe, entry_window, find_duplicate, fingerprint, first_tp,
                      parse_message)
@@ -28,6 +29,7 @@ NO_SLIPPAGE_LIMIT = 100000
 # non si apre più. Messaggio vecchio modificato dal canale dopo 30 minuti: non si esegue come nuovo
 LATE_SIGNAL = 15 * 60
 CLAUDE_OLD = 10 * 60        # messaggi recuperati in ritardo (Mac in stop): li legge subito il programma
+FIX_TIME = 30 * 60              # un segnale rimandato con un numero corretto vale come correzione entro questo tempo
 OLD_EDIT = 30 * 60
 
 
@@ -150,6 +152,7 @@ class Engine:
         self._settle = 0.0                  # MetaTrader appena rientrato nel conto: le posizioni non si guardano ancora
         self._tasks: set = set()            # compiti in sottofondo (Python li perde se nessuno li tiene)
         self._ntask = None
+        self.past: dict[int, list] = {}     # ultimi messaggi del canale prima dell'avvio: solo contesto per Claude
         self._seen: dict = {}   # impronte dei messaggi recenti (protezione dai doppi)
         self.journal: collections.deque = collections.deque(maxlen=80)   # ultimi messaggi e cosa ne è stato
         # segnali arrivati senza Stop Loss («GOLD BUY NOW»): aspettano SL e TP nel messaggio dopo del canale
@@ -419,6 +422,20 @@ class Engine:
             self.ui.on_log("Nessun canale scelto: Impostazioni → Telegram → seleziona i canali.", "warn")
         for name in self.channels.values():
             self.ui.on_log(f"In ascolto sul canale: {name}", "ok")
+        self._past_task = asyncio.ensure_future(self._load_past())
+
+    async def _load_past(self):
+        """Gli ultimi messaggi già scritti nel canale: Claude parte sapendo di cosa si sta parlando. Non si eseguono."""
+        for cid in list(self.channels):
+            try:
+                got = []
+                async for m in self.tg.iter_messages(cid, limit=40):
+                    text, d = (getattr(m, "message", None) or "").strip(), getattr(m, "date", None)
+                    if text and d is not None:
+                        got.append({"id": m.id, "t": d.timestamp(), "text": text[:600]})
+                self.past[cid] = got[::-1]
+            except Exception as e:      # noqa: BLE001 - è solo contesto: senza si copia lo stesso
+                log.warning("messaggi precedenti non letti: %s", e)
 
     async def tg_send_code(self, phone: str):
         await self.start_telegram()
@@ -588,9 +605,33 @@ class Engine:
                                       took=int((time.time() - took) / 60) if took else None))
         # gli ultimi messaggi del canale: senza, «take profits» è solo una frase
         now = time.time()
-        ctx["recent"] = [{"ago": int((now - j["t"]) / 60), "text": j["text"], "kind": j.get("kind"),
-                          "done": any(str(x).startswith(("OK", "APERTO")) for x in j.get("results") or [])}
-                         for j in list(self.journal) if j.get("cid") == cid and now - j["t"] < 3 * 3600][-8:]
+        seen = [j for j in list(self.journal) if j.get("cid") == cid]
+        ids, told = {j.get("msg_id") for j in seen}, {e.get("text"): e for e in list(self.diary.entries)}
+        old = []
+        for p in self.past.get(cid) or []:              # di prima dell'avvio: cosa ne è stato lo dice il diario
+            if p["id"] in ids or p["id"] >= m.id:
+                continue
+            e = told.get(p["text"]) or {}
+            old.append({"t": p["t"], "text": p["text"], "kind": e.get("kind"),
+                        "what": outcome(e["did"]) if e.get("did") else "nothing done"})
+        old += [{"t": j["t"], "text": j["text"], "kind": j.get("kind"), "what": outcome(j.get("results"))} for j in seen]
+        ctx["recent"] = [{"ago": int((now - x["t"]) / 60), "text": x["text"], "kind": x["kind"], "what": x["what"]}
+                         for x in old if now - x["t"] < RECENT_HOURS * 3600][-RECENT:]
+        ctx["gates"], ctx["over"] = [], []
+        open_keys = set(self._channel_signals(cid))
+        for k, sig in sorted(((int(k), v) for k, v in self.db.data["signals"].items()), reverse=True)[:12]:
+            if sig.get("chat_id") != cid or k in open_keys:
+                continue
+            try:
+                age = int((dt.datetime.now() - dt.datetime.fromisoformat(sig["time"])).total_seconds() / 60)
+            except (KeyError, TypeError, ValueError):
+                continue
+            row = {"side": sig.get("side"), "entry": sig.get("entry"), "sl": sig.get("sl"), "tps": sig.get("tps") or [],
+                   "age": age, "tp_seen": int(sig.get("tp_seen") or 0)}
+            if k in self._gates:                        # letto, ma aspetta che il prezzo torni nella zona
+                ctx["gates"].append(row)
+            elif sig.get("tickets") and age < RECENT_HOURS * 60 and len(ctx["over"]) < 3:
+                ctx["over"].append(row)
         w = self.waiting.get(cid)
         if w and time.time() - w["t"] <= LEVELS_WAIT:
             ctx["waiting"] = {"text": w["text"], "ago": int(time.time() - w["t"])}
@@ -688,8 +729,17 @@ class Engine:
             if existing:
                 return ["segnale già eseguito"]
             if not r["symbol"]:
-                return ["simbolo non riconosciuto: aggiungilo in Impostazioni → Orari e simboli → Nomi alternativi"]
-            dup = self._duplicate(fingerprint(r), s, edited)
+                return ["simbolo non riconosciuto: aggiungilo in Impostazioni → Simboli → Nomi alternativi"]
+            same = None if edited else self._same_open(r, cid)
+            if same and s["ignore_duplicates"] and r.get("rep") == "mistake":
+                return [f"doppio ignorato: è lo stesso segnale del trade #{same} ancora aperto, sembra mandato per errore"]
+            if r.get("rep") == "fix" and not edited:
+                old = self._to_fix(r, cid)
+                if old:
+                    self._seen[fingerprint(r)] = time.time()
+                    return [f"il canale ha corretto il segnale #{old}: aggiorno quello, non ne apro un altro"] \
+                        + await self._update_from_edit(r, self.db.get(old))
+            dup = self._duplicate(fingerprint(r), s, edited, r.get("rep"))
             if dup:
                 return [dup]
             self.waiting.pop(cid, None)              # un segnale nuovo prende il posto di quello in attesa
@@ -728,7 +778,7 @@ class Engine:
             return out
         # «prendete profitto» ripetuto: lo ferma _take con i minuti scelti nelle impostazioni
         again = kind == "partial" and not r.get("percent") and s["follow_partial"]
-        dup = None if again else self._duplicate(fingerprint(r, cid, reply_id), s, edited)
+        dup = None if again else self._duplicate(fingerprint(r, cid, reply_id), s, edited, r.get("rep"))
         if dup:
             return [dup]
         targets = self._targets(cid, reply_id, r.get("symbol"), s, before=r.get("_t"), keys=r.get("_ai_keys"))
@@ -902,15 +952,13 @@ class Engine:
         pct = max(10, min(200, int(s.get("scale_in_lot_pct") or 100))) / 100
         s2 = dict(s, order_type_mode="as_signal", pending_expiry_min=0, multi_tp_mode="split", tp_pick=[], max_tps=0,
                   lot_split="", fixed_lot=round(s["fixed_lot"] * pct, 4), risk_money=s["risk_money"] * pct,
-                  risk_percent=s["risk_percent"] * pct,
-                  # vale il limite che si vede nella finestra («Posizioni aperte al massimo»), non quello per simbolo
-                  max_trades_per_symbol=max(s["max_trades_per_symbol"], s["max_open_trades"]))
+                  risk_percent=s["risk_percent"] * pct)
         sig["scale_done"] = True
         sig["scale_own"] = [p["ticket"] for p in mine]
         self.db.save()
         out = [f"entrate in più (gestione del rischio): {n} ordini in attesa a "
                + ", ".join(f"{x:g}" for x in levels) + f", SL {sl:g}, lotto {round(pct * 100)}% della prima"]
-        placed: dict = {}                         # ordini di questo giro: ticket → lotti
+        placed: list = []                         # ordini di questo giro
         for lv in levels:
             r2 = {"kind": "signal", "side": side, "symbol": sig.get("symbol") or sym, "order_type": "limit",
                   "entry": lv, "entry2": None, "sl": sl, "tps": tps, "percent": None, "new_sl": None,
@@ -919,13 +967,11 @@ class Engine:
             # gli ordini appena mandati non sono ancora nello stato di MetaTrader: li conto io nei limiti
             seen = {x["ticket"] for x in self.my_positions() + self.my_orders()}
             unseen = [t for t in placed if t not in seen]
-            lim = dict(s2, max_open_trades=max(0, s2["max_open_trades"] - len(unseen)),
-                       max_total_lots=max(0.0, s2["max_total_lots"] - sum(placed[t] for t in unseen)))
+            lim = dict(s2, max_open_trades=max(0, s2["max_open_trades"] - len(unseen)))
             out += await self.open_signal(r2, lim, key)
             sig = self.db.get(key) or sig
             new_t = [t for t in (sig.get("tickets") or []) if t not in before]
-            for t in new_t:
-                placed[t] = max(p["volume"] for p in mine) * pct
+            placed += new_t
             sig["add_tickets"] = list(sig.get("add_tickets") or []) + new_t
             sig["scale_tickets"] = list(sig.get("scale_tickets") or []) + new_t
             sig["add_entries"] = dict(sig.get("add_entries") or {}, **{str(t): lv for t in new_t})
@@ -973,8 +1019,7 @@ class Engine:
         lot = max(0.01, int(max(p["volume"] for p in mine) * pct + 1e-6) / 100)
         s2 = dict(s, order_type_mode="as_signal", pending_expiry_min=0, multi_tp_mode="split", tp_pick=[], max_tps=0,
                   lot_split="", lot_mode="fixed", fixed_lot=lot, sl_adjust_points=0,
-                  min_sl_distance_pips=min(int(s.get("min_sl_distance_pips") or 0), 9),   # il canale aggiunge vicino allo SL
-                  max_trades_per_symbol=max(s["max_trades_per_symbol"], s["max_open_trades"]))
+                  min_sl_distance_pips=min(int(s.get("min_sl_distance_pips") or 0), 9))   # il canale aggiunge vicino allo SL
         price = round(price, 2 if pt >= 0.01 - 1e-9 else 5)
         r2 = {"kind": "signal", "side": side, "symbol": sig.get("symbol") or sym, "order_type": "market", "entry": price,
               "entry2": None, "sl": sl, "tps": [tps[n - 1]], "percent": None, "new_sl": None, "info": "entrata in più"}
@@ -1262,8 +1307,7 @@ class Engine:
                 otype = "limit" if price > ref + tol else ("stop" if price < ref - tol else "market")
         r2 = {"kind": "signal", "side": side, "symbol": sig["symbol"], "order_type": otype, "entry": price,
               "entry2": None, "sl": sl, "tps": tps, "percent": None, "new_sl": None, "info": "entrata in più"}
-        s2 = dict(s, order_type_mode="as_signal", pending_expiry_min=s["pending_expiry_min"] or 240,
-                  max_trades_per_symbol=max(s["max_trades_per_symbol"], s["max_open_trades"]))
+        s2 = dict(s, order_type_mode="as_signal", pending_expiry_min=s["pending_expiry_min"] or 240)
         own = [it for _k, it in targets if self.db.key_for(it["ticket"], it["comment"]) == key]
         nums = sorted({float(x) for x in tps if isinstance(x, (int, float)) and x}, reverse=side == "sell")
         if nums and own and not s["reverse"]:         # piccola e con un TP solo, come quella senza prezzo (_add_now)
@@ -1285,19 +1329,45 @@ class Engine:
         self.db.save()
         return [f"entrata in più sul segnale #{key} ({otype} a {price:g}, valida finché il segnale è aperto)"] + out
 
-    def _duplicate(self, fp, s, edited) -> str | None:
-        """Se lo stesso messaggio è già arrivato da poco, ritorna il motivo per ignorarlo."""
+    def _same_open(self, r, cid) -> int | None:
+        """Il segnale del canale, ancora aperto, con gli stessi valori di questo."""
+        fp = fingerprint(r)
+        for k in sorted(self._channel_signals(cid), reverse=True):
+            if find_duplicate(fp, [fingerprint(dict(self.db.get(k) or {}, kind="signal"))]) is not None:
+                return k
+        return None
+
+    def _to_fix(self, r, cid) -> int | None:
+        """Il segnale che il canale sta correggendo con un messaggio nuovo: l'ultimo, ancora aperto, stessa direzione,
+        mandato da poco e con la stessa entrata o lo stesso SL. Altrimenti è un segnale diverso."""
+        for k in sorted(self._channel_signals(cid), reverse=True)[:1]:
+            sig = self.db.get(k) or {}
+            try:
+                age = (dt.datetime.now() - dt.datetime.fromisoformat(sig["time"])).total_seconds()
+            except (KeyError, TypeError, ValueError):
+                return None
+            near = any(r.get(x) is not None and r.get(x) == sig.get(x) for x in ("entry", "sl"))
+            if age <= FIX_TIME and near and r.get("sl") is not None and (r.get("side"), r.get("symbol")) == (
+                    sig.get("side"), sig.get("symbol")):
+                return k
+        return None
+
+    def _duplicate(self, fp, s, edited, rep=None) -> str | None:
+        """Se lo stesso messaggio è già arrivato da poco, ritorna il motivo per ignorarlo. rep = cosa ne pensa Claude dal
+        contesto: "wanted" = il canale lo ripete apposta («ne apro un altro»), allora si esegue."""
         if fp is None or edited or not s["ignore_duplicates"]:
             return None
         now = time.time()
         window = max(1, int(s["duplicate_window_min"])) * 60
         self._seen = {k: t for k, t in self._seen.items() if now - t < window}
         same = find_duplicate(fp, self._seen)
-        if same is not None:
+        if same is not None and rep == "wanted":
+            self.ui.on_log("Uguale a uno di prima, ma il canale lo ripete apposta: lo eseguo", "ai")
+        elif same is not None:
             when = dt.datetime.fromtimestamp(self._seen[same]).strftime("%H:%M:%S")
             what = "segnale" if fp[0] == "signal" else "messaggio"
             return f"{what} doppio ignorato (uguale a quello delle {when})"
-        self._seen[fp] = now
+        self._seen[fp if same is None else same] = now
         return None
 
     def _forget_failed(self, r, cid, reply_id, results):
@@ -1477,14 +1547,6 @@ class Engine:
             return "programma IN PAUSA"
         if s.get("channel_paused"):
             return "copia di questo canale in pausa (per riprendere scrivi «riprendi» al bot)"
-        now = dt.datetime.now()
-        if now.weekday() not in s["days"]:
-            return "giorno non attivo"
-        if s["hours_enabled"]:
-            a, b, hm = s["hours_start"], s["hours_end"], now.strftime("%H:%M")
-            inside = (a <= hm <= b) if a <= b else (hm >= a or hm <= b)
-            if not inside:
-                return f"fuori orario ({a}-{b})"
         if s["direction_filter"] != "both" and side != s["direction_filter"]:
             return f"accetto solo {s['direction_filter'].upper()}"
         names = {_base(sym), _base(raw)}
@@ -1494,13 +1556,6 @@ class Engine:
         allowed = [_base(x) for x in split_words(s["allowed_symbols"])]
         if allowed and not any(n.startswith(a) for n in names for a in allowed if a):
             return f"{raw} non è tra i simboli ammessi"
-        acc = (self.state or {}).get("account") or {}
-        if acc and self.day:
-            pl = acc["equity"] - self.day["start_equity"]
-            if s["daily_loss_limit"] and pl <= -s["daily_loss_limit"]:
-                return "perdita massima giornaliera raggiunta"
-            if s["daily_profit_target"] and pl >= s["daily_profit_target"]:
-                return "obiettivo di profitto giornaliero raggiunto"
         return None
 
     def _ready(self, s, opening: bool) -> str | None:
@@ -1561,25 +1616,13 @@ class Engine:
         if s["reverse"] and otype != "market":
             otype = "market"
 
-        # limiti di numero posizioni e lotti
+        # limite scelto nella finestra: posizioni aperte insieme
         if not s["dry_run"]:
-            mine = self.my_positions() + self.my_orders()
-            free = s["max_open_trades"] - len(mine)
-            same = len([p for p in mine if p["symbol"] == sym])
-            free = min(free, s["max_trades_per_symbol"] - same)
+            free = s["max_open_trades"] - len(self.my_positions() + self.my_orders())
             if free <= 0:
-                return [], "raggiunto il numero massimo di posizioni (totale o per simbolo)"
+                return [], "già aperte tutte le posizioni che hai scelto come massimo"
             if n > free:
                 tps, n = tps[:free], free
-            used = sum(p["volume"] for p in mine)
-            room = s["max_total_lots"] - used
-            if room < 0.01 - 1e-9:                  # meno di 0,01 lotti: MetaTrader non apre niente
-                return [], "raggiunto il limite totale di lotti aperti"
-            if n > int(room * 100 + 1e-6):          # restano 0,03 lotti e 5 TP: 3 posizioni da 0,01, non 5 rifiutate
-                n = int(room * 100 + 1e-6)
-                tps = tps[:n]
-        else:
-            room = s["max_total_lots"]
 
         # ripartizione
         weights = [float(x) for x in re.findall(r"\d+(?:\.\d+)?", s["lot_split"] or "")][:n]
@@ -1595,7 +1638,7 @@ class Engine:
             split_mode = False
 
         acc = (self.state or {}).get("account") or {}
-        cap = min(s["max_lot_per_trade"], room / n if not s["dry_run"] else s["max_lot_per_trade"])
+        cap = s["max_lot_per_trade"]
         orders = []
         for tp, w in zip(tps, weights):
             if w <= 0:

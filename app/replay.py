@@ -11,7 +11,8 @@ import re
 import threading
 import time
 
-from .parser import LEVELS_WAIT, complete_signal, describe, parse_message
+from .claude_reader import RECENT, RECENT_HOURS
+from .parser import LEVELS_WAIT, complete_signal, describe, find_duplicate, fingerprint, parse_message
 
 log = logging.getLogger(__name__)
 QUIET = ("none", "ignore", "tp_hit")
@@ -45,7 +46,7 @@ class Tape:
                            "took": None if t["took"] is None else int((now - t["took"]) / 60)}
                           for t in reversed(self.trades[-4:])],
                "recent": [{"ago": int((now - j["t"]) / 60), "text": j["text"], "kind": j["kind"], "done": j["done"]}
-                          for j in self.recent if now - j["t"] < 3 * 3600][-8:]}
+                          for j in self.recent if now - j["t"] < RECENT_HOURS * 3600][-RECENT:]}
         if self.waiting:
             ctx["waiting"] = {"text": self.waiting["text"], "ago": int(now - self.waiting["t"])}
         if reply:
@@ -61,13 +62,14 @@ class Tape:
     def apply(self, r: dict, text: str, now: float) -> str:
         """Aggiorna le operazioni ricostruite e dice cosa avrebbe fatto il programma con le impostazioni di adesso."""
         did, done = self._apply(r, text, now)
-        self.recent = (self.recent + [{"t": now, "text": text, "kind": r["kind"], "done": done}])[-8:]
+        self.recent = (self.recent + [{"t": now, "text": text, "kind": r["kind"], "done": done}])[-RECENT:]
         return did
 
     def _open(self, r, now):
         tps = [x for x in r.get("tps") or [] if isinstance(x, (int, float))]
         self.waiting = None
         self.trades.append({"t": now, "side": r.get("side"), "symbol": r.get("symbol") or "XAUUSD", "entry": r.get("entry"),
+                            "entry2": r.get("entry2"),
                             "sl": r.get("sl"), "tps": tps, "seen": 0, "took": None})
         mine = ", ".join(f"{x:g}" for x in tps_of(r, self.s)) or "nessuno"
         return f"Avrebbe aperto {str(r.get('side')).upper()} con SL {r['sl']:g} e TP {mine}", True
@@ -82,6 +84,13 @@ class Tape:
             if r.get("sl") is None:
                 self.waiting = {"t": now, "text": text, "r": r}
                 return "Avrebbe aspettato SL e TP nel messaggio dopo", False
+            if last and s.get("ignore_duplicates", True) and r.get("rep") == "mistake" and find_duplicate(
+                    fingerprint(r), [fingerprint(dict(t, kind="signal", order_type="market")) for t in self.trades]) is not None:
+                return "Niente: è lo stesso segnale ancora aperto, sembra mandato due volte per errore", False
+            if last and r.get("rep") == "fix" and r.get("side") == last["side"] and (
+                    r["sl"] == last["sl"] or r.get("entry") == last["entry"]):
+                last.update(sl=r["sl"], tps=list(r.get("tps") or last["tps"]))
+                return "Avrebbe corretto SL e TP del trade aperto, senza aprirne un altro", True
             return self._open(r, now)
         if self.waiting and k in ("levels", "move_sl"):
             full, why = complete_signal(self.waiting["r"], r)

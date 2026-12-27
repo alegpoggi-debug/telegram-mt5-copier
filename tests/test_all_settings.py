@@ -158,7 +158,7 @@ def main():
     n_plans = 0
     store = SettingsStore(TMP / "data" / "prova.json")
     for var in variants:
-        s = dict(DEFAULTS, days=list(range(7)))
+        s = dict(DEFAULTS)
         s.update(var)
         try:
             for text in MESSAGES:

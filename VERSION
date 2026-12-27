@@ -1,5 +1,21 @@
-3.79
-Controllo di tutto il codice e «prendete profitto» come lo vuoi tu.
+3.80
+Claude capisce molto di più il contesto, e meno limiti.
+Contesto:
+- Rilegge gli ultimi 20 messaggi di Mo (prima 8), fino a 12 ore fa (prima 3), e per ognuno sa cosa ha fatto il programma.
+- Sa quali trade sono già finiti, quali segnali aspettano ancora il prezzo e le tue impostazioni.
+- Se riavvii il programma, legge gli ultimi messaggi già scritti nel canale (senza eseguirli) e riparte sapendo tutto.
+- Capisce i messaggi corti da quelli prima («Now!», «Do it»), i ripensamenti e gli annunci.
+- Ragiona un po' di più prima di rispondere; il tempo resta di 3-4 secondi.
+Messaggi ripetuti:
+- Stesso segnale mandato per errore: non apre un'altra posizione, anche dopo tanto tempo se il trade è ancora aperto.
+- Ripetuto apposta («ne apro un altro», «rientro», «chiudete un'altra metà»): lo esegue.
+- Segnale rimandato per correggere un numero: aggiorna il trade aperto, non ne apre un secondo.
+- Segnale con numeri diversi: è nuovo e si apre.
+Limiti tolti:
+- Limite nascosto di posizioni sull'oro, lotti totali, perdita e obiettivo della giornata, orario e giorni.
+- Resta solo «Posizioni aperte al massimo», cioè quante ne tieni aperte insieme, e il lotto massimo.
+
+Nella 3.79 («prendete profitto» e controllo del codice):
 «Prendete profitto» (Impostazioni → Trading → Gestione del rischio):
 - Se Mo scrive di chiudere una parte, il programma lo fa sempre, anche in perdita. Se dice quanto, chiude quello.
 - Se non lo dice, decidi tu: quanti livelli togliere (se hai entrate a prezzi diversi, dal peggiore), quanta percentuale
