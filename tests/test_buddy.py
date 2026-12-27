@@ -16,6 +16,37 @@ A = "Gold buy now 2000 - 1997\n\nSL: 1994\n\nTP: 2003\nTP: 2010"
 TOKEN, ME = "123456789:ABCdefGhIJKlmNoPQRstuVWXyz_0123456", 77
 
 
+def candles(ea, price, drift=0.0, seed=7):
+    """Dà al ponte finto le candele dell'oro: un cammino a caso che finisce al prezzo di adesso."""
+    import random
+    real, asked = ea.handle, []
+    now = int(time.time()) + 7200
+
+    def bars(secs, n, size):
+        r = random.Random(seed + secs)
+        c = [0.0]
+        for _ in range(n):
+            c.append(c[-1] + r.gauss(drift * size, size))
+        c = [x - c[-1] + price for x in c]
+        t0 = now // secs * secs
+        out = []
+        for i in range(n):
+            o, k = c[i], c[i + 1]
+            out.append((t0 - (n - 1 - i) * secs, o, max(o, k) + abs(r.gauss(0, size / 2)), min(o, k) - abs(r.gauss(0, size / 2)), k))
+        return out
+    data = {"D1": bars(86400, 16, 30), "H1": bars(3600, 130, 6), "M5": bars(300, 340, 1.6)}
+
+    def handle(kv):
+        if kv["action"] != "RATES":
+            return real(kv)
+        asked.append(kv["tf"])
+        f = f"data_{len(asked)}.txt"
+        (ea.dir / f).write_text("\r\n".join("|".join(f"{x:.2f}" if i else str(x) for i, x in enumerate(b)) + "|20" for b in data[kv["tf"]]))
+        return {"ok": 1, "msg": f, "price": now}
+    ea.handle = handle
+    return data, asked
+
+
 class Fake:
     """Un Claude finto: risponde quello che gli si dice e ricorda cosa ha visto."""
     say, seen, broken = {"say": "Tutto a posto capo"}, [], False
@@ -45,6 +76,23 @@ def pure():
     check(not B.strange("Tre posizioni, SL a 1.994,5", "SL 1994.5") and B.strange("SL a 1995", "SL 1994"), "numeri inventati: scartati")
     check(B.strange("aperto un sell", "BUY oro") == "sell", "direzione sbagliata: scartata")
     check(B.strange("1 lotto sono 100 once", "", False) is None and B.strange("hai 250 € oggi", "", False), "nelle spiegazioni i numeri vanno, i soldi no")
+
+
+def chart():
+    from app import gold as G
+    utc = dt.timezone.utc
+    check(G.closed(dt.datetime(2026, 12, 26, 12, tzinfo=utc)) and G.closed(dt.datetime(2026, 12, 25, 23, tzinfo=utc))
+          and not G.closed(dt.datetime(2026, 12, 28, 12, tzinfo=utc)) and "pausa" in G.closed(dt.datetime(2026, 12, 28, 22, 30, tzinfo=utc)),
+          "sa quando il mercato è chiuso")
+    up = [2000 + i for i in range(80)]
+    check(G.trend(up, 2) == "in salita" and G.trend(up[::-1], 2) == "in discesa" and G.trend([2000.0] * 80, 2) == "laterale"
+          and "ritracciando" in G.trend(up + [2060], 2), "andamento")
+    check(G.rsi(up) == 100 and G.rsi(up[::-1]) == 0 and 40 < G.rsi([2000 + i % 2 for i in range(60)]) < 60, "RSI")
+    check(G.usual_offset(dt.datetime(2026, 12, 28, tzinfo=utc)) == 7200 and G.usual_offset(dt.datetime(2026, 7, 1, tzinfo=utc)) == 10800,
+          "ora del broker d'inverno e d'estate")
+    wave = [(i, 0, 2010 - abs(i % 10 - 5), 1990 + abs((i + 5) % 10 - 5), 0) for i in range(60)]
+    hi, lo = G.levels(wave, 2000, 4)
+    check(hi[0][0] == 2010 and hi[0][1] >= 4 and lo[0][0] == 1990, "zone dove il prezzo si è girato", (hi, lo))
 
 
 async def wait(cond, t=6.0):
@@ -236,6 +284,52 @@ async def bot(L):
         check(b.orders.make(bad)[0] is None, f"ordine non valido: {bad}")
     now = dt.datetime.now()
     check(b.orders._clock(f"{now.hour:02d}:{now.minute:02d}", now) > now, "un'ora già passata è quella di domani")
+    # --- grafico dell'oro
+    await fresh()
+    await L.send(A)
+    await wait(lambda: sent)
+    out = await user("come sta l'oro?", {"say": "Tranquillo capo"})
+    check("non disponibile adesso" in Fake.seen[-1] and "Tranquillo" in out, "senza grafico risponde lo stesso")
+    data, asked = candles(L.ea, 2000.0)
+    await user("come sta l'oro?")
+    t = Fake.seen[-1]
+    check("ORO ADESSO 2000.00" in t and "zone dove si è girato" in t and "ultime candele da 5 minuti" in t and "RSI" in t, "vede il grafico", t)
+    check("allo SL 1994 mancano 6.0 dollari; al TP 2003 mancano 3.0" in t, "e quanto manca a SL e TP", t)
+    hi = max(data["D1"][-1][2], 2000.0)
+    check(f"massimo {hi:.2f}" in t, "massimo di oggi giusto", (hi, t))
+    n = len(asked)
+    await L.at(2001.0)
+    await user("e adesso?")
+    check(len(asked) == n and "ORO ADESSO 2001.00" in Fake.seen[-1], "prezzo sempre di adesso, senza rileggere tutte le candele")
+    out = await user("analisi?", {"say": "Guarda la zona 2010 capo.\n\nSotto 2000 cambia."})
+    check("Guarda la zona 2010 capo.\n\nSotto" in out, "zone tonde e paragrafi vanno bene", out)
+    from app.buddy import strange
+    fx = "prezzo 4415.80, massimo 4459.86"
+    check(not strange("sotto 4416, zona 4425", fx, strict=False) and strange("siamo a 4452", fx, strict=False)
+          and strange("sotto 4416", fx) and strange("hai fatto 4416 euro", fx, strict=False), "arrotondare al dollaro va bene solo in chat")
+    answers = [{"say": "Siamo a 1750 capo"}, {"say": "Siamo a 2001 capo"}]
+    real_ask = Fake.ask
+    Fake.ask = lambda self, text, timeout: (Fake.seen.append(text), json.dumps(answers.pop(0)))[1]
+    out = await user("quanto fa?")
+    Fake.ask = real_ask
+    check("2001" in out and "1750" not in out and not answers, "prezzo inventato: glielo fa correggere", out)
+    called = []
+
+    async def screen(text):
+        called.append(text)
+    a.do_screen, keep = screen, a.do_screen
+    out = await user("fammi vedere il grafico", {"say": "Eccolo capo", "ask": "screenshot oro a 5 minuti"})
+    a.do_screen = keep
+    check("Eccolo" in out and called, "commenta e manda la foto del grafico", (out, called))
+    # avvisi
+    out = await user("avvisami a 2005", {"say": "", "order": {"when": "price", "dir": "up", "value": 2005, "do": "tell", "note": "zona di ieri"}})
+    check("🔔" in out and "zona di ieri" in out and len(b.orders.rows) == 1 and not a.pending, "avviso: preso subito, non tocca niente", out)
+    sent.clear()
+    pos = len(L.pos())
+    L.ea.price["XAUUSD.m"] = 2005.2
+    e.state = {**e.state, "symbols": {}, "positions": []}
+    await b.tick()
+    check(await wait(lambda: sent) and "🔔" in sent[0]["text"] and pos == 2, "arrivato al prezzo: avvisa", sent)
     # riepilogo
     await fresh()
     Fake.say = {"say": "Giornata finita capo: {OGGI}."}
@@ -248,6 +342,7 @@ async def bot(L):
 
 async def main():
     pure()
+    chart()
     L = await F.Lab().start()
     try:
         await bot(L)

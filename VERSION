@@ -1,5 +1,14 @@
-3.83
-Claude è il tuo assistente su Telegram, capo.
+3.84
+L'assistente adesso vede il grafico dell'oro, capo.
+- Ogni volta che gli scrivi legge da MetaTrader il prezzo di quel momento e le candele: chi sta spingendo, massimi e minimi, zone dove l'oro si è girato, quanto è agitato, quanto manca a TP e SL.
+- Prova: «come sta l'oro?», «dove sono i livelli importanti?», «Mo ha fatto bene a entrare qui?», «quanto manca al TP?».
+- Risposte più ampie, con il perché. Puoi parlargli anche di altro.
+- «Fammi vedere il grafico e dimmi che ne pensi»: lo commenta e ti manda la foto.
+- Avvisi: «avvisami se tocca 4440», «ricordami alle 15 di…». Non toccano i trade, quindi non chiedono conferma.
+- Se scrive un prezzo che non esiste, il programma glielo fa correggere prima di mandartelo.
+Dà un parere, non una certezza: dove va l'oro non lo sa nessuno. La copia dei segnali non cambia.
+
+Nella 3.83 (Claude è il tuo assistente su Telegram):
 Ti scrive lui:
 - Quando apre un trade, quando fa quello che chiede Mo (SL spostato, pareggio, chiusure) e quando qualcosa si chiude, con quanto hai fatto oggi.
 - Se un segnale non si apre ti dice perché.
