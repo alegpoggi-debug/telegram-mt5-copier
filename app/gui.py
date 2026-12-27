@@ -1958,6 +1958,9 @@ class SettingsDialog(QDialog):
             "trailing_points": self.sp_trail.value(),
             "claude_mode": self.cb_claude.currentData(),
             "claude_timeout": self.sp_claude.value(),
+            "claude_risk": self.cb_risk.currentData(),
+            "claude_risk_pct": round(self.sp_risk.value(), 1),
+            "claude_risk_about": self.ed_risk.text().strip()[:300],
             "zone_add_lot_pct": self.sp_zadd_lot.value(),
             "zone_add_tp": self.cb_zadd_tp.currentData(),
             "scale_in": self.sw_scale.isChecked(),
@@ -2129,12 +2132,13 @@ class SettingsDialog(QDialog):
         self._row(l2, "Quanto aspettarlo al massimo", "Se non risponde in tempo legge il programma, così il segnale non si "
                   "perde.", self.sp_claude)
         lay.addWidget(c2)
+        self._risk_card(lay)
         c3, l3 = _card(spacing=10)
         l3.addWidget(_label("SE NON È COLLEGATO", "section"))
         help_ = _label("1. Apri il Terminale e installa Claude Code: <b>curl -fsSL https://claude.ai/install.sh | bash</b><br>"
                        "2. Scrivi <b>claude</b> e accedi con il tuo abbonamento.<br>3. Torna qui e premi «Prova adesso».<br><br>"
                        "Claude vede solo i messaggi del canale e le operazioni aperte di quel canale (lotti, prezzi, guadagno): "
-                       "mai numero di conto, nome, saldo o password. Usa i limiti del tuo piano, gli stessi delle altre app di Claude.",
+                       "mai numero di conto, nome, saldo o password. Con la gestione del rischio vede anche delle percentuali del conto. Usa i limiti del tuo piano, gli stessi delle altre app di Claude.",
                        "muted", wrap=True)
         help_.setTextFormat(Qt.RichText)
         help_.setTextInteractionFlags(Qt.TextSelectableByMouse)
@@ -2149,6 +2153,50 @@ class SettingsDialog(QDialog):
         self.claude_done.connect(self._claude_probed)
         self._claude_refresh()
         return w
+
+    # ---- gestione del rischio di Claude (sperimentale, vedi risk.py)
+    def _risk_card(self, lay):
+        s = self.s
+        c, l = _card(spacing=14)
+        l.addWidget(_label("GESTIONE DEL RISCHIO · SPERIMENTALE", "section"))
+        self.cb_risk = QComboBox()
+        for v, t in (("off", "Spenta"), ("watch", "Solo a guardare"), ("on", "Accesa")):
+            self.cb_risk.addItem(t, v)
+        self.cb_risk.setCurrentIndex(max(0, self.cb_risk.findData(s["claude_risk"])))
+        self._row(l, "Claude gestisce il rischio", "Per ogni segnale sceglie quali TP seguire, con quanti lotti, quando mettere il "
+                  "pareggio e quanto chiudere se Mo non lo dice. «Solo a guardare»: scrive nell'Attività cosa farebbe, ma "
+                  "valgono le tue impostazioni.", self.cb_risk)
+        self.risk_wrap = QWidget()
+        w = QVBoxLayout(self.risk_wrap)
+        w.setContentsMargins(0, 0, 0, 0)
+        w.setSpacing(14)
+        self.sp_risk = QDoubleSpinBox()
+        self.sp_risk.setRange(0.1, 20)
+        self.sp_risk.setDecimals(1)
+        self.sp_risk.setSingleStep(0.5)
+        self.sp_risk.setSuffix(" % del conto")
+        self.sp_risk.setValue(float(s["claude_risk_pct"]))
+        _clean_spin(self.sp_risk)
+        self._row(w, "Quanto puoi perdere in un trade", "Il massimo se tutte le sue posizioni prendono lo SL del segnale. Lo "
+                  "controlla il programma: Claude può rischiare di meno, mai di più. Se poi Mo allontana lo SL, può salire.", self.sp_risk)
+        self.ed_risk = QLineEdit(s["claude_risk_about"])
+        self.ed_risk.setMaxLength(300)
+        self.ed_risk.setPlaceholderText("Es. sono prudente, preferisco i TP vicini, dopo due perdite vacci piano")
+        w.addWidget(_label("Come sei tu (se vuoi)"))
+        w.addWidget(self.ed_risk)
+        self.lbl_risk = _label("", "muted", wrap=True)
+        w.addWidget(self.lbl_risk)
+        l.addWidget(self.risk_wrap)
+        lay.addWidget(c)
+        self.cb_risk.currentIndexChanged.connect(lambda _i: self._risk_refresh())
+        self.sp_risk.valueChanged.connect(lambda _v: self._risk_refresh())
+        self._risk_refresh()
+
+    def _risk_refresh(self):
+        self.risk_wrap.setVisible(self.cb_risk.currentData() != "off")
+        self.lbl_risk.setText(self.engine.risk.hint(self.sp_risk.value()) + (
+            " Con «Accesa» lotto per posizione, TP da copiare, pareggio, livelli e percentuale da togliere li decide Claude; il lotto "
+            "massimo e le posizioni aperte al massimo restano i tuoi." if self.cb_risk.currentData() == "on" else ""))
 
     # ---- diario (temporaneo, vedi diary.py)
     def _diary_cards(self, lay):

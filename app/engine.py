@@ -12,6 +12,7 @@ import threading
 import time
 from pathlib import Path
 
+from . import risk as risk_mod
 from .bridge import Bridge, BridgeError, find_common_files_dir
 from .claude_reader import RECENT, RECENT_HOURS, outcome
 from .config import DATA_DIR
@@ -128,7 +129,10 @@ class Engine:
         self.claude = ClaudeReader(self.ui.on_log, self._claude_problem)   # legge i messaggi con l'abbonamento Claude
         from .diary import Diary
         self.diary = Diary(DATA_DIR / "diario_claude.json")      # temporaneo: messaggi, voti e regole per Claude
-        self.claude.rules = self.diary.rules_text
+        from .risk import RiskBrain
+        self.risk = RiskBrain(self)                              # sperimentale: Claude gestisce il rischio
+        self.claude.rules = lambda: self.diary.rules_text() + (
+            risk_mod.RULES if risk_mod.mode(self.settings.get()) != "off" else "")
         from .replay import Replay
         self.replay = Replay(self)                                # «Rivedi i messaggi di prima»: solo una prova
         self._claude_lab = None             # un Claude a parte per le prove: non sporca la conversazione vera
@@ -294,6 +298,7 @@ class Engine:
                         # notifiche in sottofondo: se Telegram è lento il pareggio automatico non deve aspettare
                         if self._ntask is None or self._ntask.done():
                             self._ntask = asyncio.create_task(self._notify_tick())
+                        self.risk.tick()
                 self.ui.on_status(self.status_snapshot())
             except Exception:
                 log.exception("errore ciclo stato")
@@ -526,7 +531,10 @@ class Engine:
                 until = time.monotonic() + 2
                 while prev is not None and not prev[1].is_set() and self.lock.locked() and time.monotonic() < until:
                     await asyncio.sleep(0.03)
-                r, note = await asyncio.to_thread(self.claude.read, text, s, self._claude_context(cid, m, edited), first)
+                ctx = self._claude_context(cid, m, edited)
+                if time.time() >= self.claude.pause_until:          # Claude non collegato: niente attese inutili
+                    ctx["price"] = await self._price_now()
+                r, note = await asyncio.to_thread(self.claude.read, text, s, ctx, first)
             async with self.lock:
                 me[0].set()
                 await self._execute(m, cid, edited, text, s, first, r, note)
@@ -586,10 +594,23 @@ class Engine:
             asyncio.run_coroutine_threadsafe(self.notifier.send(
                 f"⚠️ <b>Claude non sta leggendo i messaggi</b>\n{html.escape(why)}.\nIntanto li legge il programma."), self.loop)
 
+    async def _price_now(self) -> float | None:
+        """Il prezzo dell'oro adesso, per Claude: senza operazioni aperte non saprebbe se un segnale ha senso."""
+        sym = self.resolve_symbol("XAUUSD") if self.bridge is not None and self.mt5_connected() else None
+        if not sym:
+            return None
+        try:
+            res = await self.bridge.send({"action": "QUOTE", "symbol": sym}, timeout=1.5)
+            return float(res.get("price") or 0) or None if res.get("ok") == "1" else None
+        except (BridgeError, ValueError):
+            return None
+
     def _claude_context(self, cid, m, edited) -> dict:
         """Quello che serve a Claude per capire: operazioni aperte del canale, segnale che aspetta SL e TP, messaggio a
         cui risponde. Mai conto, nome, server, saldo o password."""
-        ctx: dict = {"trades": [], "edited": edited}
+        ctx: dict = {"trades": [], "edited": edited, "risk": self.risk.context(self.settings_for(cid))}
+        mine = max(self._channel_signals(cid), default=None)
+        ctx["owner"] = risk_mod.choices(self.settings_for(cid), self.db.get(mine) if mine else None)
         for k, t in sorted(self._channel_signals(cid).items(), key=lambda x: -x[0])[:4]:
             px = next((p.get("price_current") for p in self.my_positions()
                        if self.db.key_for(p["ticket"], p.get("comment", "")) == k), None)
@@ -715,6 +736,13 @@ class Engine:
                     "nuovo")
         return None
 
+    async def _open_planned(self, r, s, key) -> list[str]:
+        """Apre un segnale nuovo; con «Claude gestisce il rischio» prima si decidono TP, lotti e pareggio."""
+        s, told, stop = await self.risk.apply(r, s, key)
+        if stop:
+            return [f"NON eseguito: {stop}"]
+        return told + await self.open_signal(r, s, key) + await self._place_scale_ins(key, s)
+
     async def process(self, r, s, cid, channel, msg_id, reply_id, text, edited) -> list[str]:
         kind = r["kind"]
         if kind == "signal":
@@ -751,8 +779,7 @@ class Engine:
             key = self.db.new(channel, cid, msg_id, text, r)
             # da qui «CLOSE ALL», «SET BREAKEVEN»… parlano del segnale nuovo: non sono il doppione di quelli di prima
             self._seen = {k: t for k, t in self._seen.items() if k[0] == "signal" or k[1] != cid}
-            out = await self.open_signal(r, s, key)
-            return out + await self._place_scale_ins(key, s)
+            return await self._open_planned(r, s, key)
         if kind in ("none", "ignore"):
             return []
         w = self.waiting.get(cid)
@@ -764,8 +791,8 @@ class Engine:
                 if why:
                     return [f"livelli per il segnale senza SL non validi ({why}): non apro niente"]
                 key = self.db.new(channel, cid, w["msg_id"], w["text"] + "\n" + text, r2)
-                out = ["segnale completato con SL e TP del messaggio dopo"] + await self.open_signal(r2, s, key)
-                return out + await self._place_scale_ins(key, s)
+                return ["segnale completato con SL e TP del messaggio dopo"] + await self._open_planned(
+                    dict(r2, plan=r.get("plan")), s, key)
             if kind == "levels" and age <= 1800:
                 return ["livelli arrivati troppo tardi per il segnale senza SL: non apro e non tocco altre operazioni"]
         if kind == "levels":
@@ -784,6 +811,10 @@ class Engine:
         targets = self._targets(cid, reply_id, r.get("symbol"), s, before=r.get("_t"), keys=r.get("_ai_keys"))
         pos = [t for t in targets if t[0] == "pos"]
         ords = [t for t in targets if t[0] == "ord"]
+        keys = [k for k in (self.db.key_for(it["ticket"], it.get("comment", "")) for _k, it in targets) if k]
+        s = risk_mod.with_plan(s, self.db.get(max(keys)) if keys else None)      # trade gestito da Claude: vale il suo piano
+        if r.get("take") and s.get("_pick"):
+            s = dict(s, _take=r["take"])
         halted = []
         if kind in ("close", "cancel") and s["follow_close" if kind == "close" else "follow_cancel"]:
             for k, g in self._gates.items():             # segnali non ancora aperti, che aspettano il prezzo
@@ -951,7 +982,7 @@ class Engine:
         tps = sorted({float(p["tp"]) for p in mine if p.get("tp")}, reverse=not buy)
         pct = max(10, min(200, int(s.get("scale_in_lot_pct") or 100))) / 100
         s2 = dict(s, order_type_mode="as_signal", pending_expiry_min=0, multi_tp_mode="split", tp_pick=[], max_tps=0,
-                  lot_split="", fixed_lot=round(s["fixed_lot"] * pct, 4), risk_money=s["risk_money"] * pct,
+                  lot_split="", _pick=None, _lots=None, fixed_lot=round(s["fixed_lot"] * pct, 4), risk_money=s["risk_money"] * pct,
                   risk_percent=s["risk_percent"] * pct)
         sig["scale_done"] = True
         sig["scale_own"] = [p["ticket"] for p in mine]
@@ -1018,7 +1049,7 @@ class Engine:
         pct = max(10, min(100, int(s.get("zone_add_lot_pct") or 50)))
         lot = max(0.01, int(max(p["volume"] for p in mine) * pct + 1e-6) / 100)
         s2 = dict(s, order_type_mode="as_signal", pending_expiry_min=0, multi_tp_mode="split", tp_pick=[], max_tps=0,
-                  lot_split="", lot_mode="fixed", fixed_lot=lot, sl_adjust_points=0,
+                  lot_split="", lot_mode="fixed", fixed_lot=lot, sl_adjust_points=0, _pick=None,
                   min_sl_distance_pips=min(int(s.get("min_sl_distance_pips") or 0), 9))   # il canale aggiunge vicino allo SL
         price = round(price, 2 if pt >= 0.01 - 1e-9 else 5)
         r2 = {"kind": "signal", "side": side, "symbol": sig.get("symbol") or sym, "order_type": "market", "entry": price,
@@ -1101,6 +1132,7 @@ class Engine:
 
     async def _take_one(self, key, items, s, percent) -> list[str]:
         """Le chiusure di _take su un segnale."""
+        percent = s.get("_take") if percent is None else percent      # quanto, l'ha deciso Claude (risk.py)
         groups = self._level_groups(items)
         if len(groups) > 1 and percent is None:
             n = min(len(groups), max(1, int(s.get("take_levels", 1))))
@@ -1185,7 +1217,7 @@ class Engine:
             sig = self.db.get(key)
             if not sig:
                 continue
-            s = self.settings_for(sig.get("chat_id"))
+            s = risk_mod.with_plan(self.settings_for(sig.get("chat_id")), sig)
             buy = items[0]["side"] == "buy"
             px = items[0]["price_current"]
             tps = [float(x) for x in (sig.get("tps") or []) if isinstance(x, (int, float)) and x]
@@ -1307,7 +1339,7 @@ class Engine:
                 otype = "limit" if price > ref + tol else ("stop" if price < ref - tol else "market")
         r2 = {"kind": "signal", "side": side, "symbol": sig["symbol"], "order_type": otype, "entry": price,
               "entry2": None, "sl": sl, "tps": tps, "percent": None, "new_sl": None, "info": "entrata in più"}
-        s2 = dict(s, order_type_mode="as_signal", pending_expiry_min=s["pending_expiry_min"] or 240)
+        s2 = dict(s, order_type_mode="as_signal", pending_expiry_min=s["pending_expiry_min"] or 240, _pick=None)
         own = [it for _k, it in targets if self.db.key_for(it["ticket"], it["comment"]) == key]
         nums = sorted({float(x) for x in tps if isinstance(x, (int, float)) and x}, reverse=side == "sell")
         if nums and own and not s["reverse"]:         # piccola e con un TP solo, come quella senza prezzo (_add_now)
@@ -1504,7 +1536,7 @@ class Engine:
         if not tickets:
             return ["messaggio modificato: nessuna operazione aperta collegata"]
         out = []
-        s = self.settings_for(sig.get("chat_id"))
+        s = risk_mod.with_plan(self.settings_for(sig.get("chat_id")), sig)
         old_tps, new_tps = chosen_tps(s, list(sig.get("tps") or [])), chosen_tps(s, list(r["tps"]))
         # tutte le posizioni del segnale, anche quelle già chiuse: ognuna tiene il SUO TP (le entrate in più il loro)
         own = [t for t in sig["tickets"] if t not in (sig.get("add_tickets") or [])]
@@ -1640,7 +1672,7 @@ class Engine:
         acc = (self.state or {}).get("account") or {}
         cap = s["max_lot_per_trade"]
         orders = []
-        for tp, w in zip(tps, weights):
+        for i, (tp, w) in enumerate(zip(tps, weights)):
             if w <= 0:
                 continue        # ripartizione con 0% su questo TP (es. «100»): nessun ordine da 0 lotti (verrebbe rifiutato)
             order_tp_points = tp_points
@@ -1649,6 +1681,8 @@ class Engine:
             vol, risk = 0.0, 0.0
             if s["lot_mode"] == "fixed":
                 vol = s["fixed_lot"] * w if split_mode else s["fixed_lot"]
+                if s.get("_lots"):                       # i lotti di ogni TP li ha decisi Claude (risk.py)
+                    vol = s["_lots"][min(i, len(s["_lots"]) - 1)]
                 vol = round(min(vol, cap), 4)
             elif s["lot_mode"] == "risk_percent":
                 risk = round(acc.get("balance", 0) * s["risk_percent"] / 100 * w, 2)
@@ -1700,6 +1734,9 @@ class Engine:
             if why:
                 return out + [f"NON eseguito: {why}"]
             orders = orders[:len(still)]
+        orders, why = await self.risk.trim(orders, key, s)
+        if why:
+            return out + [f"NON eseguito: {why}"]
         # prezzo un attimo prima dell'invio: serve solo per avvisare se l'esecuzione è peggiore (non annulla nulla)
         expected = None
         if not s["dry_run"] and orders and orders[0]["otype"] == "MARKET":
@@ -2048,7 +2085,7 @@ class Engine:
         """Impostazioni del canale da cui è nata una posizione (generali se non si sa)."""
         k = self.db.key_for(p["ticket"], p.get("comment", ""))
         sig = self.db.get(k) if k else None
-        return self.settings_for(sig["chat_id"]) if sig else self.settings.get()
+        return risk_mod.with_plan(self.settings_for(sig["chat_id"]), sig) if sig else self.settings.get()
 
     async def _cancel_orphan_adds(self):
         """Ordini pendenti delle entrate in più il cui segnale di partenza si è chiuso (TP, SL, «chiudete»):
@@ -2218,6 +2255,8 @@ class Engine:
 
 def chosen_tps(s, tps: list) -> list:
     """I TP del segnale da copiare, con le scelte dell'utente («TP da copiare», solo il primo, solo l'ultimo…)."""
+    if s.get("_pick"):                              # i TP scelti da Claude (risk.py)
+        return [tps[i - 1] for i in s["_pick"] if i <= len(tps)] or tps[-1:]
     if tps:
         tps = [tps[i - 1] for i in picked_tps(s, len(tps))]
     mode = s["multi_tp_mode"]

@@ -1,5 +1,17 @@
-3.80
-Claude capisce molto di più il contesto, e meno limiti.
+3.81
+Claude evita gli errori da solo, e può gestire il rischio (sperimentale).
+Errori:
+- Prima di rispondere immagina cosa farebbe il programma e si chiede se è quello che faresti tu.
+- Se è chiaramente uno sbaglio non fa niente e scrive perché: vecchio segnale reincollato, prova, numeri che si contraddicono, un altro strumento, un messaggio ritirato.
+- Adesso sa anche il prezzo dell'oro. Un segnale normale lo apre sempre, anche se non gli piace.
+Gestione del rischio (Impostazioni → Claude, di base è spenta):
+- Scegli quanto del conto puoi perdere al massimo in un trade e, se vuoi, scrivi come sei tu.
+- Per ogni segnale Claude sceglie quali TP seguire, con quanti lotti, quando mettere il pareggio e quanto chiudere se Mo non lo dice.
+- Il tetto lo controlla il programma: se nemmeno 0,01 lotti ci sta, il trade non si apre e trovi scritto perché.
+- «Solo a guardare»: scrive nell'Attività cosa farebbe, senza cambiare niente.
+- A Claude arrivano solo percentuali: mai saldo, nome, numero di conto o password.
+
+Nella 3.80 (contesto di Claude e limiti tolti):
 Contesto:
 - Rilegge gli ultimi 20 messaggi di Mo (prima 8), fino a 12 ore fa (prima 3), e per ognuno sa cosa ha fatto il programma.
 - Sa quali trade sono già finiti, quali segnali aspettano ancora il prezzo e le tue impostazioni.

@@ -141,6 +141,9 @@ DEFAULTS = {
     "follow_cancel": True,
     "follow_move_sl": True,
     "follow_move_tp": True,          # «sposta il TP a …» del canale
+    "claude_risk": "off",            # SPERIMENTALE (risk.py): Claude sceglie TP, lotti e pareggio. off / watch / on
+    "claude_risk_pct": 2.0,          # … perdendo al massimo questa % del conto in un trade
+    "claude_risk_about": "",         # … e tenendo conto di come si descrive chi usa il programma
     "claude_mode": "on",             # Claude legge tutti i messaggi: on (decide lui) / watch (solo a guardare) / off
     "claude_timeout": 15,            # secondi: se Claude non risponde in tempo vale la lettura del programma
     "follow_add_entry": False,       # «aggiungi un'entrata a …»: apre posizioni in più, quindi di base è spento
@@ -237,6 +240,11 @@ SCHEMA = {
          [("on", "Sempre: decide lui"), ("watch", "Solo a guardare (scrive nel registro)"), ("off", "Spento")],
          "Usa Claude Code installato sul Mac, con il tuo abbonamento (niente crediti API). Se non risponde legge il "
          "programma."),
+        ("claude_risk", "Claude gestisce il rischio (sperimentale)", "choice",
+         [("off", "Spento"), ("watch", "Solo a guardare"), ("on", "Acceso")],
+         "Per ogni segnale sceglie quali TP seguire, con che lotti e quando mettere il pareggio."),
+        ("claude_risk_pct", "Quanto puoi perdere in un trade (% del conto)", "float", (0.1, 20, 1), None),
+        ("claude_risk_about", "Come sei tu (per Claude)", "str", None, None),
         ("claude_timeout", "Quanto aspettare Claude al massimo (secondi)", "int", (3, 60), None),
         ("updates_target", "Gli aggiornamenti senza 'rispondi' valgono per", "choice", [("last_signal", "L'ultimo segnale del canale"), ("all_channel", "Tutte le posizioni del canale")], "Se il messaggio è una risposta a un segnale vale sempre per quel segnale."),
         ("follow_edits", "Segui i messaggi modificati (aggiorna SL/TP o apre se diventa un segnale)", "bool", None, None),
