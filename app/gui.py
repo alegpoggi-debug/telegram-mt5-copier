@@ -2025,12 +2025,16 @@ class SettingsDialog(QDialog):
                   "MetaTrader e ti dico il motivo più probabile (ritardo, SL stretti, notizie, mercato agitato, canale "
                   "che sbaglia…), con il pulsante per smettere di copiarlo. Appare anche qui nell'app.",
                   self.sw_n_streak)
+        self.sw_n_buddy = Switch(s.get("buddy", True))
+        self._row(l2, "Claude è il tuo assistente", "Ti racconta a parole cosa ha fatto (aperto, spostato lo SL, chiuso, com'è andata "
+                  "oggi) e risponde quando gli scrivi. Capisce anche ordini come «se arrivo a +50 chiudi tutto»: prima ti chiede "
+                  "conferma. Claude non vede quanti soldi hai: le cifre le aggiunge il programma.", self.sw_n_buddy)
         self.sw_n_chat = Switch(s.get("notify_chat", True))
         self._row(l2, "Rispondi quando gli scrivi", "Scrivi al bot come in una chat: «com'è andata oggi?», "
                   "«fammi vedere l'ultima operazione», «operazioni aperte», «chiudi tutto», «pausa»… "
                   "Per chiudere o mettere in pausa chiede sempre conferma con un pulsante.", self.sw_n_chat)
         for sw in (self.sw_n_open, self.sw_n_close, self.sw_n_sum, self.sw_n_chat, self.sw_n_streak,
-                   self.sw_n_video):
+                   self.sw_n_video, self.sw_n_buddy):
             sw.toggled.connect(lambda _c: self._notify_prefs())
         self.tm_sum.timeChanged.connect(lambda _t: self._notify_prefs())
         btns = QHBoxLayout()
@@ -2047,7 +2051,7 @@ class SettingsDialog(QDialog):
 
     def _notify_prefs(self):
         """Le scelte delle notifiche si salvano subito."""
-        vals = {"notify_open": self.sw_n_open.isChecked(), "notify_close": self.sw_n_close.isChecked(),
+        vals = {"buddy": self.sw_n_buddy.isChecked(), "notify_open": self.sw_n_open.isChecked(), "notify_close": self.sw_n_close.isChecked(),
                 "notify_summary": self.sw_n_sum.isChecked(), "notify_summary_time": self.tm_sum.time().toString("HH:mm"),
                 "notify_chat": self.sw_n_chat.isChecked(), "streak_alert": self.sw_n_streak.isChecked(),
                 "notify_summary_format": "video" if self.sw_n_video.isChecked() else "text"}
@@ -2138,7 +2142,7 @@ class SettingsDialog(QDialog):
         help_ = _label("1. Apri il Terminale e installa Claude Code: <b>curl -fsSL https://claude.ai/install.sh | bash</b><br>"
                        "2. Scrivi <b>claude</b> e accedi con il tuo abbonamento.<br>3. Torna qui e premi «Prova adesso».<br><br>"
                        "Claude vede solo i messaggi del canale e le operazioni aperte di quel canale (lotti, prezzi, guadagno): "
-                       "mai numero di conto, nome, saldo o password. Con la gestione del rischio vede anche delle percentuali del conto. Usa i limiti del tuo piano, gli stessi delle altre app di Claude.",
+                       "mai numero di conto, nome, saldo o password. Con la gestione del rischio vede anche delle percentuali del conto; se è il tuo assistente, quello che scrivi al bot. Usa i limiti del tuo piano, gli stessi delle altre app di Claude.",
                        "muted", wrap=True)
         help_.setTextFormat(Qt.RichText)
         help_.setTextInteractionFlags(Qt.TextSelectableByMouse)

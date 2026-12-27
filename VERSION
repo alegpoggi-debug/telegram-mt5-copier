@@ -1,5 +1,18 @@
-3.82
-Gestione del rischio di Claude (sperimentale):
+3.83
+Claude è il tuo assistente su Telegram, capo.
+Ti scrive lui:
+- Quando apre un trade, quando fa quello che chiede Mo (SL spostato, pareggio, chiusure) e quando qualcosa si chiude, con quanto hai fatto oggi.
+- Se un segnale non si apre ti dice perché.
+- Le cose che succedono insieme stanno in un messaggio solo; per i commenti di Mo non scrive niente.
+Gli scrivi tu:
+- Risponde a parole normali e si ricorda il discorso.
+- Prende ordini per dopo: «se arrivo a +50 chiudi tutto», «se tocca 4430 chiudi metà», «il prossimo con metà lotto», «solo buy fino alle 20».
+- Ogni ordine parte solo dopo il tuo «sì», vale fino a mezzanotte (o fino all'ora che dici) e si cancella quando vuoi.
+Sicurezza:
+- Le cifre le scrive il programma: Claude non vede saldo e numero di conto. Se sbaglia un numero, arriva la notifica normale.
+- La copia dei segnali non aspetta mai l'assistente. Si spegne da Impostazioni → Notifiche.
+
+Nella 3.82 (gestione del rischio di Claude):
 - Il pareggio si mette solo quando lo scrive Mo: Claude non lo sceglie più.
 - Sotto «Quanto puoi perdere in un trade» leggi subito quanti soldi sono sul tuo conto.
 

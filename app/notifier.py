@@ -10,6 +10,7 @@ import datetime as dt
 import html
 import json
 import logging
+import re
 import time
 import urllib.parse
 import urllib.request
@@ -173,6 +174,17 @@ class Notifier:
                 buttons[0] += ([{"text": "⚖️ Pareggio", "callback_data": f"b:{t0}"},
                                 {"text": "✖️ Chiudi", "callback_data": f"c:{t0}"}] if len(opened) == 1 else
                                [{"text": "📂 Gestisci", "callback_data": "p:list"}])
+        if self.engine.buddy.on(s):                    # lo racconta Claude; questa notifica resta di riserva
+            legs = "; ".join(f"{num(float(r.get('volume') or o.get('volume') or 0))} lotti con TP {price(o.get('tp'))}" for o, r in opened)
+            why = (sig.get("plan") or {}).get("why")
+            fact = (f"{'Messo un ordine in attesa' if pending else 'Aperto un trade'} {side} {o0['symbol']} come ha chiesto Mo: {legs}; prezzo "
+                    f"{price(float(r0.get('price') or o0.get('price') or 0))}, SL {price(o0.get('sl'))}"
+                    + (f"; lotti e TP scelti per tenere basso il rischio: {why}" if why else "")
+                    + (f"; {len(orders) - len(opened)} posizioni non aperte (rifiutate da MetaTrader)" if len(orders) > len(opened) else "")
+                    + f". Messaggio di Mo: «{' '.join(str(sig.get('text') or '').split())[:300]}»")
+            line = "\n".join([lines[0]] + lines[2:4] + ([quote(sig["text"], 5)] if sig.get("text") else []))
+            self.engine.buddy.event(fact, line, "\n".join(lines), buttons)
+            return
         await self.send("\n".join(lines), s, buttons)
 
     async def check_closed(self):
@@ -232,7 +244,23 @@ class Notifier:
                      f"Lotti: {num(p.get('volume') or 0)} · aperta a {price(p['price_open'])} → chiusa a {price(close_px)}"]
             if eng.day and acc:
                 lines.append(f"Oggi: {money(acc['equity'] - eng.day['start_equity'], ccy)}")
-            await self.send("\n".join(lines), s, [[{"text": "📈 Grafico", "callback_data": f"g:{p['ticket']}"}]])
+            buttons = [[{"text": "📈 Grafico", "callback_data": f"g:{p['ticket']}"}]]
+            if eng.buddy.on(s):
+                # il motivo si dice solo se è sicuro: scritto da MetaTrader, o chiusa proprio su quel prezzo
+                goal = p.get("tp") if why == "TP" else p.get("sl")
+                sure = p["ticket"] not in eng._closed_here and (tag.startswith(("[tp", "[sl")) or bool(
+                    goal and close_px and abs(close_px - goal) <= 0.15 * abs(goal - p["price_open"]) + 1e-9))
+                how = {"TP": "ha preso il TP", "SL": "ha preso lo Stop Loss", "pareggio": "uscita a pareggio"}[why] if sure and why \
+                    else "chiusa prima del TP e dello SL"
+                if not sure:
+                    lines[0] = re.sub(r" \((?:TP|SL|pareggio)\)$", "", lines[0])
+                eng.buddy.event(f"Chiusa {'BUY' if buy else 'SELL'} {p['symbol']}, {num(p.get('volume') or 0)} lotti da "
+                                f"{price(p['price_open'])} a {price(close_px)}: {how}; risultato {{R}} "
+                                f"({'guadagno' if profit > 0.005 else 'perdita' if profit < -0.005 else 'in pari'}). "
+                                f"Posizioni ancora aperte in tutto: {len(now)}",
+                                "\n".join([lines[0], lines[2]]), "\n".join(lines), buttons, result=profit, ccy=ccy)
+                continue
+            await self.send("\n".join(lines), s, buttons)
 
     async def _deals(self, days: int) -> tuple[list[dict], int]:
         """Transazioni degli ultimi giorni dal ponte (con profitto reale, commissioni e swap) e ora del broker."""
@@ -296,6 +324,12 @@ class Notifier:
                     lines.append(quote(sig["text"], 4))
         else:
             lines += ["", "Nessuna operazione aperta."]
+        if acc and eng.day:
+            say = await eng.buddy.words([f"È il momento del riepilogo della giornata: operazioni aperte oggi {opened}, chiuse {len(results)}, "
+                                         f"vinte {sum(1 for r in results if r > 0)}, perse {sum(1 for r in results if r < 0)}, ancora aperte "
+                                         f"{len(pos)}. Guadagno della giornata {{OGGI}}"])
+            if say:
+                lines = [html.escape(say, False), ""] + lines
         return await self.send("\n".join(lines), s)
 
     # ------------------------------------------------------------ video della giornata

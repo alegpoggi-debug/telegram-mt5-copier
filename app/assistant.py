@@ -395,7 +395,7 @@ class Assistant:
             await self.say(_pick("Bello! 😄 Però sticker e foto non li capisco: scrivimi o mandami un vocale 🙂",
                                  "Purtroppo sticker e foto non li capisco: scrivimi pure, o mandami un vocale 🎙"))
             return
-        await self.on_text(text)
+        await self.hear(text)
 
     # ------------------------------------------------------------ messaggi vocali
     async def _download(self, file_id: str) -> bytes | None:
@@ -456,7 +456,7 @@ class Assistant:
             await self.say("🎙 Non ho sentito niente: riprova parlando un po' più vicino al telefono.")
             return
         await self.say(f"🎙 <i>«{html.escape(text)}»</i>")
-        await self.on_text(text)
+        await self.hear(text)
 
     # ------------------------------------------------------------ invio
     async def _api(self, method: str, data: dict) -> dict:
@@ -683,6 +683,20 @@ class Assistant:
                         "inoltrami il messaggio dal canale.") + "</i>")
         self.ctx = {"intent": "test", "time": time.time()}
         await self.say("\n".join(lines))
+
+    async def hear(self, text: str):
+        """Quello che scrivi al bot: risponde Claude (buddy.py). Pulsanti, comandi, «sì»/«no» e prove dei messaggi restano
+        immediati; se Claude non c'è, il bot risponde da solo come sempre."""
+        now = time.time()
+        fast = (text.startswith("/") or text.strip() in {b for row in MENU["keyboard"] for b in row} or self._test_wait is not None
+                or TEST_CMD.match(text) or (understand(text) in ("yes", "no") and any(
+                    now - v["t"] < CONFIRM_TTL and not v.get("old") for v in self.pending.values())))
+        if not fast and self.engine.buddy.on():
+            for v in self.pending.values():          # hai scritto altro: un «sì» dopo non risponde più a quella domanda
+                v["old"] = bool(v.get("asked"))
+            if await self.engine.buddy.chat(text):
+                return
+        await self.on_text(text)
 
     async def on_text(self, text: str):
         # «prova: …», «prova un messaggio» e il messaggio che aspettavo: come lo leggerei, senza aprire niente
@@ -2573,7 +2587,7 @@ class Assistant:
         self.pending[nonce] = {"action": action, "tickets": tickets, "t": now, "what": question, "percent": percent,
                                "data": data or {}, "asked": True}
         yes = {"close": "✅ Sì, chiudi", "half": "✅ Sì, chiudi", "breakeven": "✅ Sì, a pareggio",
-               "pause": "✅ Sì, metti in pausa", "resume": "✅ Sì, riprendi", "notify": "✅ Sì"}[action]
+               "pause": "✅ Sì, metti in pausa", "resume": "✅ Sì, riprendi", "notify": "✅ Sì", "order": "✅ Sì, fallo"}[action]
         await self.say(f"❓ {question}\n<i>(puoi anche rispondere «sì» o «no»)</i>",
                        {"inline_keyboard": [[{"text": yes, "callback_data": f"y:{nonce}"},
                                              {"text": "Annulla", "callback_data": f"n:{nonce}"}]]})
@@ -2755,6 +2769,16 @@ class Assistant:
                      f"{'✅' if s.get('notify_close', True) else '❌'} · riepilogo "
                      + (f"alle {s.get('notify_summary_time', '22:00')} ✅" if s.get("notify_summary", True) else "❌"))
             await self.edit(message_id, f"🔔 Fatto. Notifiche: {state}")
+            return
+        if action == "order":
+            o = (job.get("data") or {}).get("order") or {}
+            if o.get("login") != eng.buddy.orders.login():
+                await self.edit(message_id, "⚠️ Nel frattempo è cambiato il conto: ridimmelo.")
+                return
+            o = eng.buddy.orders.add(o)
+            what = eng.buddy.orders.text(o)
+            eng.ui.on_log(f"Da Telegram: ordine «{what}»", "info")
+            await self.edit(message_id, f"✅ Ricevuto capo: {html.escape(what)}.\n<i>Per toglierlo scrivimi «cancella l'ordine».</i>")
             return
         if action in ("pause", "resume"):
             eng.settings.update({"paused": action == "pause"})

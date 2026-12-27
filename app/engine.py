@@ -133,6 +133,9 @@ class Engine:
         self.risk = RiskBrain(self)                              # sperimentale: Claude gestisce il rischio
         self.claude.rules = lambda: self.diary.rules_text() + (
             risk_mod.RULES if risk_mod.mode(self.settings.get()) != "off" else "")
+        from .buddy import Buddy
+        self.buddy = Buddy(self)                                  # Claude sul bot: racconta, risponde, tiene gli ordini del capo
+        self._btask = None
         from .replay import Replay
         self.replay = Replay(self)                                # «Rivedi i messaggi di prima»: solo una prova
         self._claude_lab = None             # un Claude a parte per le prove: non sporca la conversazione vera
@@ -298,6 +301,8 @@ class Engine:
                         # notifiche in sottofondo: se Telegram è lento il pareggio automatico non deve aspettare
                         if self._ntask is None or self._ntask.done():
                             self._ntask = asyncio.create_task(self._notify_tick())
+                        if self._btask is None or self._btask.done():
+                            self._btask = asyncio.create_task(self._buddy_tick())
                         self.risk.tick()
                 self.ui.on_status(self.status_snapshot())
             except Exception:
@@ -313,6 +318,19 @@ class Engine:
             await self.notifier.tick()       # chiusure e riepilogo serale
         except Exception:
             log.exception("notifiche")
+
+    async def _buddy_tick(self):
+        try:
+            await self.buddy.tick()          # ordini del capo («se arrivo a +50 chiudi tutto»)
+        except Exception:
+            log.exception("assistente")
+
+    def _tell(self, how: str, *a, **k):
+        """Racconta una cosa al capo: se l'assistente ha un problema la copia non se ne accorge."""
+        try:
+            getattr(self.buddy, how)(*a, **k)
+        except Exception:       # noqa: BLE001
+            log.exception("assistente")
 
     def _account_changed(self) -> bool:
         """In MetaTrader è stato collegato un altro conto: le operazioni di quello di prima non si sono «chiuse»."""
@@ -575,6 +593,7 @@ class Engine:
                     self.done_msgs.popitem(last=False)
         for x in results:
             self.ui.on_log(f"  → {x}", "trade")
+        self._tell("channel_did", r, text, results, describe(r))
         # diario degli ultimi messaggi (solo lettura: serve all'assistente per rispondere ai «perché?»)
         self.journal.append({"t": time.time(), "channel": channel, "text": text[:600], "kind": r.get("kind"),
                              "reading": describe(r) + (f" · Claude: {note}" if note else ""),
@@ -738,10 +757,13 @@ class Engine:
 
     async def _open_planned(self, r, s, key) -> list[str]:
         """Apre un segnale nuovo; con «Claude gestisce il rischio» prima si decidono TP, lotti e pareggio."""
-        s, told, stop = await self.risk.apply(r, s, key)
+        s, mine, stop = self.buddy.orders.on_signal(r, s)                 # «il prossimo con metà lotto», «solo buy fino a…»
         if stop:
             return [f"NON eseguito: {stop}"]
-        return told + await self.open_signal(r, s, key) + await self._place_scale_ins(key, s)
+        s, told, stop = await self.risk.apply(r, s, key)
+        if stop:
+            return mine + [f"NON eseguito: {stop}"]
+        return mine + told + await self.open_signal(r, s, key) + await self._place_scale_ins(key, s)
 
     async def process(self, r, s, cid, channel, msg_id, reply_id, text, edited) -> list[str]:
         kind = r["kind"]
@@ -1196,6 +1218,9 @@ class Engine:
         for x in out:
             if again is None or x.startswith("OK"):
                 self.ui.on_log(f"  → {x}", "trade")
+        if any(x.startswith("OK") for x in out):
+            self._tell("event", "Il prezzo ha toccato il TP scelto dal capo nelle impostazioni: il programma ha messo da solo lo SL a "
+                       "pareggio sulle posizioni rimaste", "⚖️ SL a pareggio dopo il TP")
         if any(x.startswith(("RIFIUTATO", "ERRORE", "NON eseguito")) or "pareggio non messo" in x for x in out):
             n = (again or {}).get("n", 0) + 1
             if n <= 24:
@@ -1254,8 +1279,12 @@ class Engine:
                 sig["top_closed"] = True
                 self.db.save()
                 why = "il prezzo è tornato alle entrate più alte" if mode == "back" else "prezzo al TP1"
-                for x in await self._close_top([("pos", p) for p in items], s, why):
+                out = await self._close_top([("pos", p) for p in items], s, why)
+                for x in out:
                     self.ui.on_log(f"  → {x}", "trade")
+                if any(x.startswith("OK") for x in out):
+                    self._tell("event", f"Il programma ha chiuso da solo le entrate peggiori, come nelle impostazioni del capo: {why}",
+                               f"✂️ Chiuse le entrate peggiori: {why}")
 
     async def _be_at_tp(self, key, sig, items, tps, s):
         """«Pareggio dopo il TP1 / TP2»: quando il prezzo tocca quel TP del canale, anche se nessuna tua posizione ha

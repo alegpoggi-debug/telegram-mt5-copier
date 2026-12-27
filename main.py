@@ -72,6 +72,7 @@ def main():
     rc = app.exec()
     engine.replay.close()
     engine.claude.close()
+    engine.buddy.close()
     try:
         if engine.tg is not None:
             engine.call(engine.tg_close(), timeout=3)
