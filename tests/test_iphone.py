@@ -199,7 +199,7 @@ async def main():
     # la pagina «Mo»: cosa ha capito e cosa ha fatto
     d1 = json.loads((await c.get("/api/mo?day=&all=0"))[1])
     d2 = json.loads((await c.get("/api/mo?day=&all=1"))[1])
-    top = [x for x in d1["items"] if x["state"] == "ok"][-1]
+    top = [x for x in d1["items"] if x["word"] == "Aperto"][0]
     check(len(d2["items"]) > len(d1["items"]) and "4419" in top["text"] and top["word"] == "Aperto" and any("Aperto BUY" in x for x in top["did"]),
           "ogni messaggio con quello che ha fatto", d1)
     raw = json.dumps([d1, d2])

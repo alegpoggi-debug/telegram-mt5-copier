@@ -189,13 +189,15 @@ def plain(did: list) -> list[str]:
             what = f"{'Non aperto' if bad else 'Aperto'} {o.group(1)}" + (
                 f" {o.group(6).replace('.', ',')} lotti a {price(float(o.group(7)))}" if o.group(7) else "") + f", TP {o.group(5)}"
         elif c:
-            what = ("Non chiusa" if bad else "Chiusa") + (" la posizione" if c.group(1) == "100" else f" il {c.group(1)}% della posizione")
+            what = ("Posizione non chiusa" if bad else "Posizione chiusa") if c.group(1) == "100" else \
+                f"{'Non chiuso' if bad else 'Chiuso'} il {c.group(1)}% della posizione"
         else:
             what, why = body[:1].upper() + body[1:], ""
+        why = re.sub(r"\s*\(codice \w+\)", "", why)
         what += (f" ({why})" if why else "") + (" (prova, niente ordini veri)" if test else "")
         if what:
             out[what] = out.get(what, 0) + 1
-    return [k + (f" · {n} posizioni" if n > 1 else "") for k, n in out.items()]
+    return [k if n == 1 else f"Chiuse {n} posizioni" if k == "Posizione chiusa" else f"{k} · {n} posizioni" for k, n in out.items()]
 
 
 def card(e: dict) -> dict:
@@ -207,6 +209,7 @@ def card(e: dict) -> dict:
                    "waiting for SL and TP": ("wait", "Aspetto SL e TP")}.get(how) or (
         ("no", "Non fatto") if how.startswith("NOT") else ("off", "Commento") if quiet else ("off", "Niente da fare"))
     read = re.sub(r"^(Gestione|Livelli|Info):\s*", "", str(e.get("read") or ""))
+    read = re.sub(r"^SEGNALE (\w+) (\w+) \S+ —", lambda m: f"Segnale {m.group(1)}{'' if m.group(2) == 'MARKET' else ' ' + m.group(2)}:", read)
     if quiet and e.get("kind") != "tp_hit":
         read = "non è un'istruzione, solo un commento"
     why = "" if "ha letto il programma" in str(e.get("why")) else re.sub(r"^\d+[.,]\d+ s( · )?", "", str(e.get("why") or "")).split(" · il programma")[0]
