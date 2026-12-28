@@ -54,7 +54,19 @@ async def demo(phone_port=0):
     return L
 
 
+def note(self, fmt, *a):
+    """Cosa chiede il telefono (senza ripetere le letture di ogni secondo)."""
+    if "/api/live" not in str(a) or not SEEN:
+        SEEN.append(1) if "/api/live" in str(a) else None
+        print("RICHIESTA", str(a[0]).split("?")[0], a[1:2], flush=True)
+
+
+SEEN: list = []
+
+
 async def main():
+    from app import iphone
+    iphone.Handler.log_message = note
     L = await demo(int(os.environ.get("PHONE_PORT", "0")))
     e = L.eng
     ph = e.iphone

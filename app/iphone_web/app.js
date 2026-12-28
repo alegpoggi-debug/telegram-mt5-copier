@@ -253,6 +253,7 @@ async function loop() {
     const d = await get(`/api/live?since=${seq}&boot=${boot}`);
     const first = d.boot !== boot;
     if (first) { items.forEach(x => x.node.remove()); items.clear(); }
+    if (first) native('ready');
     boot = d.boot; fails = 0; live = d;
     seq = d.feed.reduce((a, x) => Math.max(a, x.seq), first ? 0 : seq);
     ccy = (d.account || {}).ccy || ccy;

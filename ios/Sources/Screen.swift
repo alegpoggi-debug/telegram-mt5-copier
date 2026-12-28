@@ -30,6 +30,7 @@ struct Screen: UIViewRepresentable {
 
     static func dismantleUIView(_ v: WKWebView, coordinator: Coordinator) {
         v.configuration.userContentController.removeScriptMessageHandler(forName: "app")
+        coordinator.quiet()
         v.stopLoading()
     }
 
@@ -41,6 +42,7 @@ struct Screen: UIViewRepresentable {
 
     final class Coordinator: NSObject, WKNavigationDelegate {
         let me: Screen
+        private var alarm: DispatchWorkItem?
         init(_ me: Screen) { self.me = me }
 
         func open(_ v: WKWebView) {
@@ -48,10 +50,17 @@ struct Screen: UIViewRepresentable {
             var r = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 15)
             r.setValue("Bearer " + me.link.t, forHTTPHeaderField: "Authorization")
             v.load(r)
+            alarm?.cancel()                               // se la pagina non parte non si resta davanti a uno schermo vuoto
+            let a = DispatchWorkItem { [weak self] in self?.me.tell("offline") }
+            alarm = a
+            DispatchQueue.main.asyncAfter(deadline: .now() + 15, execute: a)
         }
+
+        func quiet() { alarm?.cancel() }
 
         func message(_ m: String) {
             switch m {
+            case "ready": alarm?.cancel()
             case "tap": UIImpactFeedbackGenerator(style: .light).impactOccurred()
             case "msg": UINotificationFeedbackGenerator().notificationOccurred(.success)
             case "offline", "denied": me.tell(m)
@@ -66,7 +75,7 @@ struct Screen: UIViewRepresentable {
 
         func webView(_ v: WKWebView, decidePolicyFor a: WKNavigationAction, decisionHandler done: @escaping (WKNavigationActionPolicy) -> Void) {
             let u = a.request.url
-            if u?.host == me.host && u?.port == me.link.p { done(.allow); return }
+            if u?.host?.lowercased() == me.host.lowercased() && u?.port == me.link.p { done(.allow); return }     // iOS mette il nome in minuscolo
             done(.cancel)                                 // il logo di TradingView e simili si aprono in Safari
             if let u = u, u.scheme == "https", a.navigationType == .linkActivated { UIApplication.shared.open(u) }
         }

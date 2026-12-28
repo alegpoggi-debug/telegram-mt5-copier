@@ -56,6 +56,7 @@ jobs:
           xcrun simctl io "$DEV" screenshot out/3-app.png
           sleep 45
           xcrun simctl io "$DEV" screenshot out/4-app.png
+          xcrun simctl spawn "$DEV" log show --last 4m --style compact --predicate 'process == "Copier" OR process CONTAINS "WebKit"' 2>/dev/null | grep -i "error\|fail\|denied\|policy" | tail -80 > out/telefono.log || true
           sed -i '' 's/^LINK .*/LINK (nascosto)/' out/mac.log
       - name: Pubblica
         if: always()
