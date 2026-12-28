@@ -199,7 +199,7 @@ def label(key: str) -> str:
 class Rules:
     def __init__(self, engine):
         self.eng = engine
-        self.ver = 1                       # cresce a ogni modifica: l'app sa quando ricaricare
+        self.ver = 1                       # cresce a ogni modifica: la pagina sa quando ridisegnarsi
         self.turns: collections.deque = collections.deque(maxlen=6)
         self._ends: tuple = (None, 0.0, (0, 0))
         try:
@@ -470,16 +470,23 @@ class Rules:
             ses.close()
 
     async def hear(self, text: str):
-        """Una frase del capo: capisce, fa vedere cosa ha capito e chiede conferma. Non cambia niente da sola."""
-        a, b = self.eng.assistant, self.eng.buddy
+        """Una frase scritta al bot: fa vedere cosa ha capito e chiede conferma. Non cambia niente da sola."""
+        a, p = self.eng.assistant, await self.plan(text)
+        if "say" in p:
+            await a.say(html.escape(p["say"], False))
+            return
+        await a.ask("rule", None, "Capo, ho capito così:\n" + "\n".join(p["lines"]) + "".join(f"\nℹ️ {x}" for x in p["notes"]) + "\nConfermi?",
+                    data=p["data"])
+
+    async def plan(self, text: str) -> dict:
+        """Cosa ha capito di una frase: {"say"} se deve chiedere o spiegare qualcosa, altrimenti {"lines", "notes", "data"} da confermare."""
+        b = self.eng.buddy
         text = " ".join(text.split())[:600]
         if not b.on():
-            await a.say("Capo, per capire le regole a parole mi serve Claude, e adesso non è collegato. Riprova tra poco.")
-            return
+            return {"say": "Capo, per capire le regole a parole mi serve Claude, e adesso non è collegato. Riprova tra poco."}
         d = await asyncio.to_thread(self._ask, text)
         if d is None:
-            await a.say("Capo, Claude non mi ha risposto: riscrivimela tra un attimo. Non ho cambiato niente.")
-            return
+            return {"say": "Capo, Claude non mi ha risposto: riscrivimela tra un attimo. Non ho cambiato niente."}
         self.turns.append((time.time(), "owner", text))
         sets, new, lines, why = {}, [], [], ""
         items = d.get("items") if isinstance(d.get("items"), list) else []
@@ -502,8 +509,7 @@ class Rules:
         if why:
             say = f"Capo, {why}. Me la ridici con un esempio?"
             self.turns.append((time.time(), "you", say))
-            await a.say(html.escape(say, False))
-            return
+            return {"say": say}
         now = self.eng.settings.get()
         if "tp_pick" in sets:                          # i TP si scelgono in un posto solo: le altre scelte non devono tagliarli
             sets = dict(sets, max_tps=0, multi_tp_mode="split")
@@ -517,15 +523,13 @@ class Rules:
             say = d.get("say") if isinstance(d.get("say"), str) and d["say"].strip() else ""
             say = b.polite(say or ("è già così, non devo cambiare niente." if sets else "non ho capito bene: me lo ridici con un esempio?"), 700)
             self.turns.append((time.time(), "you", say))
-            await a.say(html.escape(say, False))
-            return
-        lines += [f"❌ Tolgo: {self.text(r)}" for r in gone]
+            return {"say": say}
+        lines += [f"❌ Tolgo: {html.escape(self.text(r), False)}" for r in gone]
         lines += [f"⚙️ {html.escape(label(k), False)}: {shown(k, now.get(k))} → <b>{shown(k, v)}</b>" for k, v in diff.items()]
         lines += [f"📏 <b>{html.escape(self.text(r), False)}</b>" for r in new]
         self.turns.append((time.time(), "you", "asked to confirm: " + re.sub(r"<[^>]+>", "", "; ".join(lines))))
-        notes = await self._notes(new, after)
-        await a.ask("rule", None, "Capo, ho capito così:\n" + "\n".join(lines) + "".join(f"\nℹ️ {x}" for x in notes) + "\nConfermi?",
-                    data={"sets": diff, "was": {k: now.get(k) for k in diff}, "new": new, "gone": [r["id"] for r in gone]})
+        return {"lines": lines, "notes": await self._notes(new, after),
+                "data": {"sets": diff, "was": {k: now.get(k) for k in diff}, "new": new, "gone": [r["id"] for r in gone]}}
 
     async def _notes(self, new: list[dict], s: dict) -> list[str]:
         out = []
@@ -562,7 +566,7 @@ class Rules:
         self.turns.clear()
         n = len(data.get("new") or [])
         return "✅ Fatto capo, " + ("vale da subito." if sets or n else "tolta.") + (
-            "\n<i>Le regole le trovi nell'app, oppure scrivimi «che regole ho?».</i>" if n else "")
+            "\n<i>Le regole le trovi in Impostazioni → Regole, oppure scrivimi «che regole ho?».</i>" if n else "")
 
     def switch(self, i: int, on: bool) -> bool:
         r = next((x for x in self.rows if x["id"] == i), None)
@@ -584,22 +588,7 @@ class Rules:
         self.save()
         return True
 
-    # ---------------------------------------------------------------- per l'app
-    def view(self) -> dict:
-        return {"ver": self.ver, "claude": self.eng.buddy.on(), "now": self.now(self.eng.settings.get()),
-                "rules": [{"id": r["id"], "text": self.text(r), "said": r.get("said", ""), "on": r.get("active", True),
-                           "today": r.get("done") == self._today()} for r in self.rows]}
-
-    @staticmethod
-    def now(s: dict) -> list[list[str]]:
-        """Come lavora il programma adesso, in poche righe."""
-        lot = {"fixed": f"{num(s['fixed_lot'])} per posizione", "risk_percent": f"{_g(s['risk_percent'])}% del conto a segnale",
-               "risk_money": f"{_g(s['risk_money'])} a segnale"}[s["lot_mode"]]
-        be = f"da solo al TP{s['be_tp_n']}" if s["be_on_tp1"] else "da solo dopo un po' di guadagno" if s["be_after_points"] else \
-            "quando lo dice Mo" if s["follow_breakeven"] else "mai"
-        tps = {"split": shown("tp_pick", s["tp_pick"]), "first": "solo il primo", "last": "solo l'ultimo", "index": f"solo TP{s['tp_index']}"}[s["multi_tp_mode"]]
-        if s["max_tps"] and s["multi_tp_mode"] == "split" and not s["tp_pick"]:
-            tps = f"i primi {s['max_tps']}"
-        return [["Lotto", lot], ["TP copiati", tps], ["Pareggio", be], ["Quando Mo prende profitto", f"chiudo il {s['take_percent']}%" if s["follow_partial"] else "non lo seguo"],
-                ["Entrate in più di Mo", "le seguo" if s["follow_add_entry"] else "non le seguo"],
-                ["Direzione", {"both": "buy e sell", "buy": "solo buy", "sell": "solo sell"}[s["direction_filter"]]]]
+    # ---------------------------------------------------------------- per la pagina delle Impostazioni
+    def view(self) -> list[dict]:
+        return [{"id": r["id"], "text": self.text(r), "said": r.get("said", ""), "on": r.get("active", True),
+                 "today": r.get("done") == self._today()} for r in list(self.rows)]

@@ -280,8 +280,81 @@ def main():
     d.save()
 
     # 3.68: niente Radar, niente Lettore AI, niente ⚙ per canale
-    check(gui.SettingsDialog.PAGES == ["Telegram", "MetaTrader", "Claude", "Trading", "Prova un messaggio", "Notifiche", "iPhone"]
+    check(gui.SettingsDialog.PAGES == ["Telegram", "MetaTrader", "Claude", "Trading", "Regole", "Prova un messaggio", "Notifiche", "iPhone"]
           and not hasattr(gui, "ChannelSettingsDialog"), "solo le pagine che servono")
+    # 3.92: pagina Regole, le impostazioni scritte a parole
+    eng.settings.update({"lot_mode": "fixed", "fixed_lot": 0.02, "trailing_points": 0, "be_on_tp1": False, "follow_breakeven": True,
+                         "be_after_points": 0})
+    eng.buddy.on, eng.buddy._exe = (lambda: True), ("/finto", 0)
+    REPLY = {}
+
+    class Fake:
+        def __init__(self, *a):
+            pass
+
+        def ask(self, text, _t):
+            time.sleep(0.1)
+            return json.dumps(REPLY)
+
+        def close(self):
+            pass
+    eng.buddy.make = Fake
+    d = gui.SettingsDialog(win, eng, "Regole")
+    d.show()
+
+    def say(text, reply):
+        REPLY.clear()
+        REPLY.update(reply)
+        d.rule_in.setPlainText(text)
+        d.btn_rule.click()
+        for _ in range(100):
+            QTest.qWait(30)
+            if not d._rule_busy:
+                return
+        raise AssertionError("Claude finto non risponde")
+    check(not d.bottom.isVisible() and not d.rule_card.isVisible(), "Regole: si conferma con «Sì, va bene», non con Salva")
+    say("abbassa il lotto", {"items": [], "say": "Capo, a quanto vuoi portarlo?"})
+    check(d.lbl_rule.text() == "A quanto vuoi portarlo?" and not d.rule_card.isVisible(), "se manca qualcosa fa una domanda, senza «capo»", d.lbl_rule.text())
+    d.sp_trail.setValue(250)                     # una modifica non ancora salvata nella pagina Trading
+    say("usa 0,05 lotti e pareggio al tp2", {"items": [{"set": "fixed_lot", "value": 0.05}, {"set": "be_on_tp1", "value": True},
+                                                        {"set": "be_tp_n", "value": 2}]})
+    check(d.rule_card.isVisible() and "0,05" in d.lbl_plan.text() and eng.settings["fixed_lot"] == 0.02, "prima fa vedere cosa ha capito", d.lbl_plan.text())
+    d.rule_cancel()
+    check(eng.settings["fixed_lot"] == 0.02 and not d.rule_card.isVisible(), "Annulla: niente cambia")
+    d.btn_rule.click()
+    while d._rule_busy:
+        QTest.qWait(30)
+    d.rule_yes()
+    QTest.qWait(50)
+    check(eng.settings["fixed_lot"] == 0.05 and eng.settings["be_on_tp1"] and eng.settings["be_tp_n"] == 2 and not eng.settings["follow_breakeven"]
+          and eng.settings["trailing_points"] == 0, "col sì cambia, e solo quello")
+    check(abs(d.sp_lot.value() - 0.05) < 1e-9 and d.cb_be.currentData() == "tp2" and d.sp_trail.value() == 250,
+          "la pagina Trading si aggiorna e tiene le modifiche in corso", (d.sp_lot.value(), d.cb_be.currentData(), d.sp_trail.value()))
+    check({k for k, v in d.trading_values().items() if v != d.s.get(k)} <= {"trailing_points", "max_tps"}, "da salvare resta solo la tua modifica")
+    say("no high risk", {"items": [{"on": "signal", "if": {"says": {"meaning": "dice che il trade è <rischioso>", "words": ["high risk", "risky"]}}, "do": "skip"}]})
+    d.rule_yes()
+    QTest.qWait(50)
+    sw = d.rules_box.itemAt(1).widget().findChild(gui.Switch)
+    check(len(eng.rules.rows) == 1 and sw.isChecked(), "una regola nuova compare nell'elenco")
+    sw.click()
+    check(not eng.rules.active("signal"), "si spegne con l'interruttore")
+    ANSWER["q"] = QMessageBox.No
+    d.rule_remove(eng.rules.view()[0])
+    check(len(eng.rules.rows) == 1, "Togli chiede conferma")
+    ANSWER["q"] = QMessageBox.Yes
+    d.rule_remove(eng.rules.view()[0])
+    check(not eng.rules.rows, "e poi la toglie")
+    d.rule_in.setPlainText("una frase a metà")
+    d.nav.setCurrentRow(3)
+    check(d.bottom.isVisible(), "nelle altre pagine Salva c'è")
+    ANSWER["q"] = QMessageBox.No
+    d.save()
+    check(d.isVisible() and d.PAGES[d.nav.currentRow()] == "Regole" and eng.settings["trailing_points"] == 0, "frase non confermata: avvisa prima di uscire")
+    ANSWER["q"] = QMessageBox.Yes
+    d.save()
+    check(eng.settings["trailing_points"] == 250 and eng.settings["fixed_lot"] == 0.05 and eng.settings["be_tp_n"] == 2, "Salva non rimette i valori vecchi")
+    del eng.buddy.on
+
     # pagina Claude: di base sempre, si può spegnere; senza Claude Code lo dice
     d = gui.SettingsDialog(win, eng, "Claude")
     d.show()

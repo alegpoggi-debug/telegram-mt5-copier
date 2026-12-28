@@ -82,13 +82,13 @@ body.keyboard #chart { height: 130px; min-height: 0; }
 #tabs svg { width: 23px; height: 23px; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
 #tabs .on svg { stroke: var(--gold); stroke-width: 2.1; }
 #tabs .pad { display: none; }
-#mo, #rules { display: block; overflow-y: auto; padding: 14px 16px 20px; -webkit-overflow-scrolling: touch; }
+#mo { display: block; overflow-y: auto; padding: 14px 16px 20px; -webkit-overflow-scrolling: touch; }
 .page h1 { margin: 0 0 8px; font: 600 24px/1.2 Sora, sans-serif; }
 .page h2 { margin: 24px 0 8px; font: 600 16px/1.3 Sora, sans-serif; }
 .page p { margin: 0 0 12px; }
 #days { display: flex; gap: 6px; margin: 0 -16px 10px; padding: 0 16px; overflow-x: auto; scrollbar-width: none; }
 #days::-webkit-scrollbar { display: none; }
-#days button, #ideas button { flex: 0 0 auto; min-height: 38px; padding: 0 14px; border-radius: 19px; border: 1px solid var(--line); background: var(--card);
+#days button { flex: 0 0 auto; min-height: 38px; padding: 0 14px; border-radius: 19px; border: 1px solid var(--line); background: var(--card);
   font-size: 14px; font-weight: 600; color: var(--muted); }
 #days button.on { background: var(--ink); border-color: var(--ink); color: #fbf7ef; }
 #only { display: flex; padding: 3px; margin-bottom: 12px; border-radius: 12px; background: var(--soft); }
@@ -107,23 +107,6 @@ body.keyboard #chart { height: 130px; min-height: 0; }
 .card dd { margin: 0 0 7px; } .card dd:last-child { margin-bottom: 0; }
 .card dd ul { margin: 0; padding: 0; list-style: none; }
 .nothing { padding: 26px 10px; text-align: center; color: var(--muted); }
-#ruleform textarea { display: block; width: 100%; padding: 12px 14px; border-radius: 16px; border: 1px solid var(--line); background: var(--bg);
-  font: inherit; font-size: 16px; color: inherit; outline: none; resize: none; }
-#ruleform textarea:focus { border-color: var(--gold); }
-#ruleform button { width: 100%; min-height: 48px; margin-top: 8px; border-radius: 14px; background: var(--ink); color: #fbf7ef; font-weight: 600; }
-#ruleform button:disabled { opacity: .55; }
-#ideas { display: flex; flex-wrap: wrap; gap: 6px; margin: 12px 0 18px; }
-#mine { margin-top: 14px; }
-#ideas button { min-height: 36px; padding: 6px 13px; font-weight: 500; font-size: 13px; text-align: left; flex: 0 1 auto; }
-.rule { display: flex; align-items: flex-start; gap: 12px; }
-.rule > div { flex: 1; min-width: 0; }
-.rule.off b { color: var(--muted); }
-.rule b { font-weight: 600; }
-.rule .small { margin-top: 3px; }
-.rule .del { min-height: 34px; margin-top: 2px; font-size: 13px; font-weight: 600; color: var(--red); }
-.sw { flex: 0 0 auto; position: relative; width: 50px; height: 30px; border-radius: 15px; background: #cfc4b3; transition: background .15s; }
-.sw::after { content: ''; position: absolute; top: 3px; left: 3px; width: 24px; height: 24px; border-radius: 50%; background: #fff; transition: left .15s; }
-.sw.on { background: var(--green); } .sw.on::after { left: 23px; }
 .row { display: flex; justify-content: space-between; gap: 14px; padding: 10px 0; border-top: 1px solid var(--line); }
 .row:first-child { border-top: 0; } .row b { font-weight: 600; text-align: right; }
 .legs { padding: 2px 14px 10px; border-radius: 14px; background: var(--card); border: 1px solid var(--line); max-height: calc(var(--h, 100vh) * .3); overflow-y: auto; }
@@ -142,13 +125,13 @@ body.keyboard #chart { height: 130px; min-height: 0; }
   #tabs button { min-height: 36px; border-radius: 10px; font-size: 14px; } #tabs button.on { background: var(--card); }
   #tabs svg, #tabs .tel { display: none; } #tabs .pad { display: inline; }
   #write { padding-bottom: calc(8px + var(--bottom)); } body.keyboard #write { padding-bottom: 8px; }
-  #mo, #rules { padding-top: 6px; } .page h1 { font-size: 20px; }
+  #mo { padding-top: 6px; } .page h1 { font-size: 20px; }
 }
 /* iPad in verticale: grafico sopra, pannello sotto */
 @media (orientation: portrait) and (min-width: 700px) {
   body { font-size: 16px; } header { padding: 10px 24px 6px; } .price { font-size: 34px; }
   #chart { height: calc(var(--h, 100vh) * .4); } #tfs, #trades { padding-left: 20px; padding-right: 20px; }
-  #tabs { width: 420px; margin: 12px auto 8px; } #feed, #write, #mo, #rules { padding-left: max(20px, calc(50% - 340px)); padding-right: max(20px, calc(50% - 340px)); }
+  #tabs { width: 300px; margin: 12px auto 8px; } #feed, #write, #mo { padding-left: max(20px, calc(50% - 340px)); padding-right: max(20px, calc(50% - 340px)); }
   #days { margin-left: 0; margin-right: 0; padding: 0; } .msg { max-width: 76%; }
   body.keyboard #chart { height: calc(var(--h, 100vh) * .34); }
 }

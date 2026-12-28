@@ -32,6 +32,8 @@ class Demo:
         time.sleep(1)
         if "HE WRITES:" in text:
             return RULE
+        if text.rstrip().endswith("metti metà lotto"):       # detto in chat: è una regola
+            return '{"say": "", "ask": null, "order": null, "cancel": [], "rule": "se Mo scrive high risk metti metà lotto"}'
         if "UPDATE" in text:
             return '{"say": "Siamo dentro capo: tre posizioni piccole, ognuna col suo TP e tutte protette dallo SL. Ora lasciamolo lavorare 🤞"}'
         return ('{"say": "Capo, l\'oro sta tirando il fiato dopo la salita di stamattina.\\n\\nPer il nostro buy guarderei la zona 4425: se la '

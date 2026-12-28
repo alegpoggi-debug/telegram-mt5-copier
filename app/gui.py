@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import datetime as dt
 import html
+import re
 import threading
 import time
 from pathlib import Path
@@ -1066,7 +1067,8 @@ class DiaryRow(QFrame):
 class SettingsDialog(QDialog):
     claude_done = Signal(bool, str)
     diary_done = Signal(dict)
-    PAGES = ["Telegram", "MetaTrader", "Claude", "Trading", "Prova un messaggio", "Notifiche", "iPhone"]
+    rule_ready = Signal(dict)
+    PAGES = ["Telegram", "MetaTrader", "Claude", "Trading", "Regole", "Prova un messaggio", "Notifiche", "iPhone"]
 
     def __init__(self, parent, engine, start_page=None, embedded=False):
         super().__init__(parent)
@@ -1090,7 +1092,7 @@ class SettingsDialog(QDialog):
         self.stack = QStackedWidget()
         for name, page in (("Telegram", self._page_telegram()), ("MetaTrader", self._page_mt5()),
                            ("Claude", self._page_claude()),
-                           ("Trading", self._page_trading()), ("Prova un messaggio", self._page_test()),
+                           ("Trading", self._page_trading()), ("Regole", self._page_rules()), ("Prova un messaggio", self._page_test()),
                            ("Notifiche", self._page_notify()), ("iPhone", self._page_iphone())):
             QListWidgetItem(name, self.nav)
             self.stack.addWidget(self._scroll(page))
@@ -1110,14 +1112,17 @@ class SettingsDialog(QDialog):
         left.addWidget(self.nav, 1)
         left.addWidget(_label(f"Versione {updater.local_version()}", "muted"))
 
-        bottom = QHBoxLayout()
+        self.bottom = QWidget()
+        bottom = QHBoxLayout(self.bottom)
+        bottom.setContentsMargins(0, 0, 0, 0)
         bottom.addStretch(1)
         bottom.addWidget(_btn("Annulla", self.reject))
         bottom.addWidget(_btn("Salva", self.save, "primary"))
         right = QVBoxLayout()
         right.setContentsMargins(6, 14, 18, 14)
         right.addWidget(self.stack, 1)
-        right.addLayout(bottom)
+        right.addWidget(self.bottom)
+        self._go(idx)
 
         root = QHBoxLayout(self)
         root.setContentsMargins(0, 0, 0, 0)
@@ -1136,6 +1141,8 @@ class SettingsDialog(QDialog):
 
     def go_back(self):
         """«← Indietro»: se ci sono modifiche non salvate chiede cosa fare."""
+        if not self._leave_rule():
+            return
         if self.has_unsaved():
             r = QMessageBox.question(self, "Modifiche non salvate", "Hai modificato delle impostazioni senza salvarle.\n\n"
                                      "Vuoi salvarle prima di tornare indietro?",
@@ -1155,6 +1162,8 @@ class SettingsDialog(QDialog):
 
     def _go(self, i):
         self.stack.setCurrentIndex(i)
+        if hasattr(self, "bottom"):
+            self.bottom.setVisible(self.PAGES[i] != "Regole")      # lì si conferma con «Sì, va bene»: un «Salva» confonderebbe
         if self.PAGES[i] == "Telegram" and self.engine.tg_authorized and not self._loaded_chats:
             self._loaded_chats = True
             self.load_channels(quiet=True)
@@ -1971,6 +1980,170 @@ class SettingsDialog(QDialog):
             "follow_close_worst": self.sw_close_worst.isChecked(),
         }
 
+    # ------------------------------------------------------------ regole scritte a parole
+    IDEAS = ["Usa 0,02 lotti", "Se Mo scrive high risk metti metà lotto", "Il venerdì dopo le 18 non aprire niente",
+             "Dopo 2 trade in perdita fermati per oggi", "Copia solo i primi 3 TP", "Metti il pareggio da solo al TP1"]
+
+    def _page_rules(self):
+        w, lay = self._page("Regole", "Scrivi a parole tue come vuoi che lavori il programma. Claude lo trasforma in un'impostazione o in una "
+                                      "regola, ti fa vedere cosa ha capito e cambia solo dopo il tuo sì.")
+        c1, l1 = _card(spacing=12)
+        self.rule_in = QPlainTextEdit()
+        self.rule_in.setPlaceholderText("Per esempio: se Mo scrive high risk metti metà lotto")
+        self.rule_in.setFixedHeight(84)
+        self.rule_in.setTabChangesFocus(True)
+        self.rule_in.setStyleSheet(f"background:{BG}; border:1px solid {BORDER}; border-radius:8px; padding:6px;")
+        l1.addWidget(self.rule_in)
+        row = QHBoxLayout()
+        self.lbl_rule = _label("", "muted", wrap=True)
+        self.lbl_rule.setTextFormat(Qt.RichText)
+        row.addWidget(self.lbl_rule, 1)
+        self.btn_rule = _btn("Manda a Claude", self.rule_send, "primary")
+        row.addWidget(self.btn_rule, 0, Qt.AlignTop)
+        l1.addLayout(row)
+        lay.addWidget(c1)
+
+        self.rule_card, l2 = _card(spacing=12)
+        l2.addWidget(_label("HO CAPITO COSÌ", "section"))
+        self.lbl_plan = _label("", wrap=True)
+        self.lbl_plan.setTextFormat(Qt.RichText)
+        l2.addWidget(self.lbl_plan)
+        row = QHBoxLayout()
+        row.addStretch(1)
+        row.addWidget(_btn("Annulla", self.rule_cancel))
+        row.addWidget(_btn("Sì, va bene", self.rule_yes, "primary"))
+        l2.addLayout(row)
+        lay.addWidget(self.rule_card)
+        self.rule_card.hide()
+
+        c3, self.rules_box = _card(spacing=12)
+        lay.addWidget(c3)
+        c4, l4 = _card(spacing=4)
+        l4.addWidget(_label("ESEMPI", "section"))
+        for t in self.IDEAS:
+            l4.addWidget(_btn(t, lambda _c=False, t=t: (self.rule_in.setPlainText(t), self.rule_in.setFocus()), "ghost"), 0, Qt.AlignLeft)
+        lay.addWidget(c4)
+        lay.addStretch(1)
+        self._rule_data = None
+        self._rule_busy = False
+        self._rules_ver = None
+        self.rule_ready.connect(self._rule_got)
+        self._rules_timer = QTimer(self)             # una regola può arrivare anche dal bot
+        self._rules_timer.timeout.connect(self._rules_draw)
+        self._rules_timer.start(2000)
+        self._rules_draw()
+        return w
+
+    def _rules_draw(self):
+        rules = self.engine.rules
+        view = rules.view()
+        if view == self._rules_ver:
+            return
+        self._rules_ver = view
+        while self.rules_box.count():
+            old = self.rules_box.takeAt(0).widget()
+            if old is not None:
+                old.hide()
+                old.deleteLater()
+        self.rules_box.addWidget(_label("LE TUE REGOLE", "section"))
+        if not view:
+            self.rules_box.addWidget(_label("Ancora nessuna. Le impostazioni semplici (lotto, TP, pareggio…) non finiscono qui: cambiano "
+                                            "direttamente nella pagina Trading.", "muted", wrap=True))
+        for r in view:
+            sw = Switch(r["on"])
+            sw.toggled.connect(lambda on, i=r["id"]: self.engine.rules.switch(i, on))
+            side = QHBoxLayout()
+            side.addWidget(_btn("Togli", lambda _c=False, r=r: self.rule_remove(r), "ghost"))
+            side.addWidget(sw)
+            box = QWidget()
+            bl = QVBoxLayout(box)
+            bl.setContentsMargins(0, 0, 0, 0)
+            hint = (f"Avevi scritto: «{r['said']}»" if r["said"] else "") + (" · Per oggi è già scattata" if r["today"] else "")
+            self._row(bl, f"<span>{html.escape(r['text'], False)}</span>", hint and f"<span>{html.escape(hint, False)}</span>", side)
+            self.rules_box.addWidget(box)
+
+    def rule_remove(self, r):
+        if QMessageBox.question(self, "Togli regola", f"Tolgo questa regola?\n\n{r['text']}") == QMessageBox.Yes:
+            self.engine.rules.remove(r["id"])
+            self._rules_draw()
+
+    def rule_send(self):
+        text = self.rule_in.toPlainText().strip()
+        if not text or self._rule_busy:
+            return
+        self._rule_busy = True
+        self.rule_cancel()
+        self.btn_rule.setEnabled(False)
+        self.lbl_rule.setText("Claude sta leggendo…")
+
+        def work():
+            try:
+                p = self.engine.call(self.engine.rules.plan(text), timeout=90)
+            except Exception as e:      # noqa: BLE001
+                p = {"say": f"Non ha funzionato, non ho cambiato niente. {e}"}
+            try:
+                self.rule_ready.emit(p)
+            except RuntimeError:        # la pagina è già stata chiusa
+                pass
+        threading.Thread(target=work, daemon=True).start()
+
+    def _rule_got(self, p):
+        self._rule_busy = False
+        self.btn_rule.setEnabled(True)
+        if "say" in p:                  # «capo» lo dice solo il bot
+            say = re.sub(r",\s*capo\b", "", re.sub(r"^\s*capo\s*[,:]?\s*", "", p["say"], flags=re.I), flags=re.I)
+            self.lbl_rule.setText(html.escape(say[:1].upper() + say[1:], False))
+            return
+        self.lbl_rule.setText("")
+        self._rule_data = p["data"]
+        self.lbl_plan.setText("<br>".join(p["lines"] + [f"ℹ️ {x}" for x in p["notes"]]))
+        self.rule_card.show()
+
+    def rule_cancel(self):
+        self._rule_data = None
+        self.rule_card.hide()
+        self.lbl_rule.setText("")
+
+    def rule_yes(self):
+        data = self._rule_data
+        if data is None:
+            return
+        said = self.engine.rules.confirm(data)
+        self.rule_cancel()
+        if not said.startswith("✅"):
+            self.lbl_rule.setText("Nel frattempo le impostazioni sono cambiate: premi di nuovo «Manda a Claude».")
+            return
+        self.rule_in.clear()
+        self.lbl_rule.setText(_pill(GREEN, "Fatto, vale da subito."))
+        self._took(data["sets"])
+        self._rules_draw()
+
+    def _took(self, sets: dict):
+        """Impostazioni appena cambiate a parole: la pagina Trading si aggiorna, senza perdere quello che stavi modificando lì."""
+        if not sets:
+            return
+        groups = [{"be_on_tp1", "be_tp_n", "be_after_points", "follow_breakeven"}, {"tp_pick", "max_tps", "multi_tp_mode", "tp_index"},
+                  {"lot_mode", "fixed_lot", "risk_percent", "risk_money"}]
+        done = set(sets).union(*(g for g in groups if g & set(sets)))
+        mine = {k: v for k, v in self.trading_values().items() if v != self.s.get(k) and k not in done}
+        base = dict(self.s, **sets)
+        self.s = dict(base, **mine)
+        area = self.stack.widget(self.PAGES.index("Trading"))
+        old = area.takeWidget()
+        area.setWidget(self._page_trading())
+        old.deleteLater()
+        self.s = base
+
+    def _leave_rule(self) -> bool:
+        """Si può uscire? Se c'è una frase non ancora confermata lo chiede."""
+        if self._rule_data is None and not self._rule_busy and not self.rule_in.toPlainText().strip():
+            return True
+        if QMessageBox.question(self, "Regola non confermata", "Nella pagina Regole hai scritto una frase che non è ancora stata confermata.\n\n"
+                                "Uscire lo stesso? La frase si perde.") == QMessageBox.Yes:
+            return True
+        self.nav.setCurrentRow(self.PAGES.index("Regole"))
+        return False
+
     # ------------------------------------------------------------ prova messaggio
     # ------------------------------------------------------------ notifiche su Telegram
     # ------------------------------------------------------------ app per iPhone
@@ -2573,6 +2746,8 @@ class SettingsDialog(QDialog):
 
     # ------------------------------------------------------------ salva
     def save(self):
+        if not self._leave_rule():
+            return
         vals = self.trading_values()
         if self.ed_api_id.text().strip():
             vals["tg_api_id"] = self.ed_api_id.text().strip()
@@ -2589,7 +2764,7 @@ class SettingsDialog(QDialog):
                 self.nav.setCurrentRow(0)
                 return
         old = self.s
-        # solo quello che è cambiato qui: intanto dal telefono potresti aver cambiato altro, e non va rimesso com'era
+        # solo quello che è cambiato qui: intanto scrivendo al bot potresti aver cambiato altro, e non va rimesso com'era
         self.engine.settings.update({k: v for k, v in vals.items() if k not in old or v != old[k]})
         if vals["mt5_dir"] != old["mt5_dir"]:
             self.engine.setup_bridge()

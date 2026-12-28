@@ -39,7 +39,6 @@ TFS = {"M1": 4, "M5": 6, "M15": 14, "H1": 45, "H4": 160, "D1": 600}      # perio
 BARS = 600
 # vero mentre si risponde al telefono: quello che il bot direbbe su Telegram finisce solo nell'app
 HERE: contextvars.ContextVar = contextvars.ContextVar("iphone", default=False)
-TAG: contextvars.ContextVar = contextvars.ContextVar("pagina", default="")        # da quale pagina dell'app è partita la domanda
 
 
 def addresses() -> list[str]:
@@ -117,8 +116,7 @@ class Feed:
         self.seq = 0
         self.n = 0
 
-    def add(self, who: str, text: str, t: float | None = None, buttons=None, ref=None, photo: bytes | None = None, name: str = "",
-            tag: str = "") -> str:
+    def add(self, who: str, text: str, t: float | None = None, buttons=None, ref=None, photo: bytes | None = None, name: str = "") -> str:
         with self.lock:
             self.seq, self.n = self.seq + 1, self.n + 1
             i = f"f{self.n}"
@@ -127,7 +125,7 @@ class Feed:
                 while len(self.photos) > 12:
                     self.photos.popitem(last=False)
             self.items[i] = {"id": i, "seq": self.seq, "who": who, "name": name, "t": t or time.time(), "text": text,
-                             "buttons": buttons or [], "ref": ref, "photo": bool(photo), "edited": False, "tag": tag}
+                             "buttons": buttons or [], "ref": ref, "photo": bool(photo), "edited": False}
             while len(self.items) > 300:
                 self.items.popitem(last=False)
             return i
@@ -320,7 +318,7 @@ class Phone:
         if not HERE.get():
             return None
         if method == "sendMessage":
-            i = self.feed.add("claude", data.get("text", ""), buttons=buttons_of(data.get("reply_markup")), tag=TAG.get())
+            i = self.feed.add("claude", data.get("text", ""), buttons=buttons_of(data.get("reply_markup")))
             return {"ok": True, "result": {"message_id": i}}
         if method == "editMessageText":
             self.feed.edit(data.get("message_id"), data.get("text", ""), buttons_of(data.get("reply_markup")))
@@ -360,7 +358,7 @@ class Phone:
                    "tp": o.get("tp") or 0, "gold": o["symbol"] == gold} for o in st["orders"]] if st["mt5"] else []
         return {"boot": self.feed.boot, "seq": self.feed.seq, "feed": self.feed.since(since if boot == self.feed.boot else 0),
                 "typing": self.typing > 0, "quote": self.quote(gold), "mt5": st["mt5"], "telegram": st["telegram"],
-                "claude": eng.buddy.on(), "rules": eng.rules.ver, "read": len(eng.diary.entries) and eng.diary.entries[-1]["id"], "paused": st["paused"], "dry": st["dry_run"],
+                "claude": eng.buddy.on(), "read": len(eng.diary.entries) and eng.diary.entries[-1]["id"], "paused": st["paused"], "dry": st["dry_run"],
                 "account": {"real": acc.get("trade_mode") == 2, "equity": acc.get("equity"), "ccy": acc.get("currency", "EUR"),
                             "today": st["today_pl"]} if acc and st["mt5"] else None,
                 "positions": rows, "orders": orders}
@@ -433,7 +431,7 @@ class Phone:
                     self._res = (self._res[0], time.monotonic())
             return self._res[0]
 
-    def do(self, make, turn: bool = False, tag: str = "") -> bool:
+    def do(self, make, turn: bool = False) -> bool:
         """Esegue nel motore una cosa chiesta dal telefono, senza far aspettare il telefono: la risposta arriva nella chat."""
         loop = self.eng.loop
         if loop is None or not loop.is_running():
@@ -441,7 +439,6 @@ class Phone:
 
         async def job():
             HERE.set(True)
-            TAG.set(tag)
             self._ask = self._ask or asyncio.Lock()
             self.typing += 1
             try:
@@ -467,19 +464,6 @@ class Phone:
                 return {"ok": False}
             self.feed.add("io", html.escape(text, False))
             return {"ok": self.do(lambda: a.hear(text), turn=True)}
-        if path == "/api/rule":                      # una regola a parole: si salva solo dopo il «sì»
-            text = " ".join(str(d.get("text") or "").split())[:600]
-            if not text:
-                return {"ok": False}
-            self.feed.add("io", html.escape(text, False), tag="rule")
-            for v in a.pending.values():             # come in chat: un «sì» dopo non risponde più alla domanda di prima
-                v["old"] = bool(v.get("asked"))
-            return {"ok": self.do(lambda: self.eng.rules.hear(text), turn=True, tag="rule")}
-        if path == "/api/ruleset":                   # accendi, spegni, togli
-            i, on, r = d.get("id"), d.get("on"), self.eng.rules
-            if not isinstance(i, int) or isinstance(i, bool) or not (on is None or isinstance(on, bool)):
-                return {"ok": False}
-            return {"ok": r.remove(i) if on is None else r.switch(i, on), "view": r.view()}
         if path == "/api/press":
             item, data = str(d.get("id") or ""), str(d.get("data") or "")
             if not self.feed.allows(item, data):
@@ -600,8 +584,6 @@ class Handler(BaseHTTPRequestHandler):
             elif path == "/api/live":
                 since = q.get("since", "0")
                 self._json(ph.live(int(since) if since.isdigit() else 0, q.get("boot", "")))
-            elif path == "/api/rules":
-                self._json(ph.eng.rules.view())
             elif path == "/api/mo":
                 self._json(ph.read_days(q.get("day", ""), q.get("all") == "1"))
             elif path == "/api/results":

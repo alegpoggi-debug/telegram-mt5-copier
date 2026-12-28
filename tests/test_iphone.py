@@ -209,22 +209,12 @@ async def main():
     check(isinstance(res, dict), "com'è finito ogni trade", res)
     check(json.loads((await c.get("/api/mo?day=2001-01-01&all=1"))[1])["day"] == d1["day"], "un giorno che non c'è: l'ultimo")
 
-    # la pagina «Regole»
-    from app.rules import make
-    e.rules.rows = [dict(make({"on": "signal", "if": {"side": "sell"}, "do": "skip"})[0], id=1, active=True, said="solo buy")]
-    e.rules.save()
-    rv = json.loads((await c.get("/api/rules"))[1])
-    check(rv["rules"][0]["on"] and "SELL" in rv["rules"][0]["text"] and dict(rv["now"])["Lotto"].startswith("0,02"), "le regole e come lavora adesso", rv)
-    st, r = await c.post("/api/ruleset", {"id": 1, "on": False})
-    check(r["ok"] and not r["view"]["rules"][0]["on"] and not e.rules.active("signal"), "si spegne dall'app")
-    for bad in ({"id": "1"}, {"id": 1, "on": "no"}, {"id": True}, {}, {"id": 77}):
-        check(not (await c.post("/api/ruleset", bad))[1]["ok"] and len(e.rules.rows) == 1, f"richiesta strana: non tocca niente {bad}")
-    check((await c.post("/api/ruleset", {"id": 1}, app=None))[0] == 401, "senza l'intestazione dell'app niente")
-    check((await c.post("/api/ruleset", {"id": 1}))[1]["ok"] and not e.rules.rows, "si toglie dall'app")
+    # le regole si scrivono sul Mac (Impostazioni → Regole) o in chat, non in una pagina dell'app
+    check((await c.get("/api/rules"))[0].status == 404 and not (await c.post("/api/rule", {"text": "x"}))[1].get("ok"), "niente pagina Regole sul telefono")
     q = ph.feed.seq
-    await c.post("/api/rule", {"text": "se mo scrive high risk metti metà lotto"})
+    await c.post("/api/say", {"text": "da ora in poi se mo scrive high risk metti metà lotto"})
     ask = (await said("ho capito così", q))[0]
-    check(ask["tag"] == "rule" and not e.rules.rows, "una regola a parole: prima fa vedere cosa ha capito", ask)
+    check(not e.rules.rows, "in chat una regola si può chiedere: prima fa vedere cosa ha capito", ask)
     await c.post("/api/press", {"id": ask["id"], "data": ask["buttons"][0][0]["data"]})
     check(await said("Fatto capo", q) and len(e.rules.rows) == 1, "e si salva col sì")
     e.rules.remove(1)

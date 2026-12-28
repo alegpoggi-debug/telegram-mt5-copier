@@ -185,11 +185,6 @@ function addFeed(list, first) {
     if (stay) toBottom();
   }
   if (asked && !first && waiting > Date.now()) { waiting = 0; confirmSheet(asked); }
-  const said = first ? null : list.filter(x => x.who === 'claude' && x.tag === 'rule').pop();
-  if (said) {
-    ruleBusy(false);
-    if (sent && said !== asked && tab === 'rules' && sheetFor !== said.id) answerSheet(said);      // una domanda, o «fatto»
-  }
 }
 const toast = t => { if (tab === 'chat') { addNote(t); return; } openSheet('nota', s => s.append(el('p', '', t), act('Ok', 'main', closeSheet))); };
 function addNote(t) { const n = el('div', 'day', t); feed.append(n, typing); toBottom(); setTimeout(() => n.remove(), 6000); }
@@ -284,8 +279,8 @@ let tab = 'chat';
 function go(t) {
   tab = t; document.body.dataset.tab = t;
   for (const b of $('tabs').children) b.className = b.dataset.tab === t ? 'on' : '';
-  for (const p of ['chat', 'mo', 'rules']) $(p).hidden = p !== t;
-  if (t === 'chat') { if (bottom) toBottom(); } else if (t === 'mo') loadMo(); else loadRules();
+  for (const p of ['chat', 'mo']) $(p).hidden = p !== t;
+  if (t === 'chat') { if (bottom) toBottom(); } else loadMo();
 }
 for (const b of $('tabs').children) b.onclick = () => { if (tab !== b.dataset.tab) { document.activeElement.blur(); go(b.dataset.tab); } };
 
@@ -329,42 +324,6 @@ function moCard(e) {
   return c;
 }
 
-/* ------------------------------------------------------------ le regole a parole */
-let ruleVer = null, sent = false, busyT = 0;
-const IDEAS = ['Se Mo scrive high risk metti metà lotto', 'Dopo 2 trade in perdita fermati per oggi', 'Il venerdì dopo le 18 non aprire niente', 'Copia solo i primi 3 TP'];
-for (const t of IDEAS) { const b = el('button', '', t); b.onclick = () => { $('rule').value = t; $('rule').focus(); }; $('ideas').append(b); }
-function ruleBusy(on) {
-  const b = $('ruleform').lastElementChild; b.disabled = on; b.textContent = on ? 'Claude sta leggendo…' : 'Manda a Claude';
-  clearTimeout(busyT); if (on) busyT = setTimeout(() => ruleBusy(false), 75000);
-}
-$('ruleform').onsubmit = async e => {
-  e.preventDefault();
-  const t = $('rule').value.trim(); if (!t) return;
-  $('rule').blur(); sent = true; waiting = Date.now() + 75000; ruleBusy(true);
-  try { const r = await post('/api/rule', { text: t }); if (!r.ok) throw new Error(); $('rule').value = ''; } catch (_) { ruleBusy(false); toast('Non inviato: il Mac non risponde'); }
-};
-async function loadRules() { try { drawRules(await get('/api/rules')); } catch (_) { /* riprova al prossimo giro */ } }
-function drawRules(v) {
-  ruleVer = v.ver;
-  $('mine').replaceChildren(...v.rules.map(r => {
-    const c = el('div', 'card rule' + (r.on ? '' : ' off')), t = el('div'), sw = el('button', 'sw' + (r.on ? ' on' : '')), del = el('button', 'del', 'Togli');
-    t.append(el('b', '', r.text)); if (r.said) t.append(el('div', 'small', `Avevi scritto: «${r.said}»`));
-    if (r.today) t.append(el('div', 'small', 'Per oggi è già scattata'));
-    sw.setAttribute('role', 'switch'); sw.setAttribute('aria-checked', r.on); sw.setAttribute('aria-label', r.text);
-    sw.onclick = () => setRule({ id: r.id, on: !r.on }); 
-    del.onclick = () => openSheet('regola', s => s.append(el('h2', '', 'Tolgo questa regola?'), el('p', '', r.text),
-      act('Sì, toglila', 'bad', () => { closeSheet(); setRule({ id: r.id }); }), act('Annulla', '', closeSheet)));
-    t.append(del); c.append(t, sw); return c;
-  }));
-  $('ideas').hidden = v.rules.length > 2;           // gli esempi servono all'inizio
-  $('now').replaceChildren(el('div', 'card'));
-  for (const [a, b] of v.now) { const r = el('div', 'row'); r.append(el('span', '', a), el('b', '', b)); $('now').firstChild.append(r); }
-}
-async function setRule(d) {
-  native('tap');
-  try { const r = await post('/api/ruleset', d); if (r.view) drawRules(r.view); if (!r.ok) toast('Questa regola non c\'è più'); } catch (_) { toast('Il Mac non risponde: non ho cambiato niente'); }
-}
-
 /* ------------------------------------------------------------ dati dal Mac */
 async function call(path, opt = {}) {
   const c = new AbortController(), t = setTimeout(() => c.abort(), 20000);
@@ -395,7 +354,6 @@ async function loop() {
     if (d.mt5 && (!bars.length ? Date.now() - loadedAt > 4000 : turned || Date.now() - loadedAt > 60000)) loadBars(!bars.length);
     tick(d.quote);
     if (tab === 'mo' && (d.read !== moSeen || Date.now() - moAt > 25000)) loadMo();
-    if (tab === 'rules' && d.rules !== ruleVer) loadRules();
   } catch (_) {
     fails += 1; status('no', 'Il Mac non risponde');
     if (fails === 4) native('offline');
@@ -430,5 +388,5 @@ function fit() {
   if (bottom) toBottom();
 }
 if (vv) { vv.onresize = fit; vv.onscroll = fit; }
-onresize = fit; for (const x of [$('text'), $('rule')]) x.onfocus = x.onblur = () => setTimeout(fit, 60);
+onresize = fit; $('text').onfocus = $('text').onblur = () => setTimeout(fit, 60);
 go('chat'); fit(); loop(); loadBars(true);
