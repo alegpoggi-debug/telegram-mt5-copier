@@ -13,7 +13,7 @@ concurrency:
 jobs:
   ipa:
     runs-on: macos-15-intel        # i Mac con chip Apple di GitHub sono spesso tutti occupati
-    timeout-minutes: 55
+    timeout-minutes: 80
     env:
       GH_TOKEN: ${{ github.token }}
     steps:
@@ -42,7 +42,7 @@ jobs:
           xcrun simctl boot "$DEV" && xcrun simctl bootstatus "$DEV" -b
           APP=com.telegrammt5copier.phone
           xcrun simctl install "$DEV" build/Build/Products/Debug-iphonesimulator/Copier.app
-          (PHONE_PORT=47815 SIGNAL_AFTER=60 STORIA=1 python -m tests.phone_demo 1200 > out/mac.log 2>&1 &)
+          (PHONE_PORT=47815 SIGNAL_AFTER=60 STORIA=1 python -m tests.phone_demo 600 > out/mac.log 2>&1 &)
           SIMCTL_CHILD_PAIR=no xcrun simctl launch "$DEV" $APP; sleep 15
           xcrun simctl io "$DEV" screenshot out/1-collega.png; xcrun simctl terminate "$DEV" $APP
           for i in $(seq 1 90); do grep -q '^PORT ' out/mac.log && break; sleep 1; done
@@ -55,14 +55,23 @@ jobs:
           xcrun simctl io "$DEV" screenshot out/3-app.png
           sleep 45
           xcrun simctl io "$DEV" screenshot out/4-app.png
-          # e su un iPad
+          xcrun simctl spawn "$DEV" log show --last 4m --style compact --predicate 'process == "Copier" OR process CONTAINS "WebKit"' 2>/dev/null | grep -i "error\|fail\|denied\|policy" | tail -80 > out/telefono.log || true
+          sed -i '' 's/^LINK .*/LINK (nascosto)/' out/mac.log
+      - name: Prova sull'iPad simulato
+        continue-on-error: true      # si accende molto lentamente: se non ce la fa, la IPA esce lo stesso
+        timeout-minutes: 40
+        run: |
+          APP=com.telegrammt5copier.phone
+          xcrun simctl shutdown all || true
           PAD=$(xcrun simctl list devices available -j | python -c "import json,sys; d=json.load(sys.stdin)['devices']; print([x['udid'] for k in sorted(d) if 'iOS' in k for x in d[k] if x['name'].startswith('iPad')][-1])")
           xcrun simctl boot "$PAD" && xcrun simctl bootstatus "$PAD" -b > /dev/null
           xcrun simctl install "$PAD" build/Build/Products/Debug-iphonesimulator/Copier.app
-          SIMCTL_CHILD_PAIR="$LINK" xcrun simctl launch "$PAD" $APP; sleep 30
+          (PHONE_PORT=47816 SIGNAL_AFTER=5 STORIA=1 python -m tests.phone_demo 900 > mac2.log 2>&1 &)        # acceso solo adesso
+          for i in $(seq 1 90); do grep -q '^SEGNALE' mac2.log && break; sleep 1; done
+          SIMCTL_CHILD_PAIR="$(grep -m1 '^LINK ' mac2.log | cut -d' ' -f2-)" xcrun simctl launch "$PAD" $APP
+          for i in $(seq 1 60); do grep -q 'api/live' mac2.log && break; sleep 5; done; sleep 30
           xcrun simctl io "$PAD" screenshot out/5-ipad.png
-          xcrun simctl spawn "$DEV" log show --last 4m --style compact --predicate 'process == "Copier" OR process CONTAINS "WebKit"' 2>/dev/null | grep -i "error\|fail\|denied\|policy" | tail -80 > out/telefono.log || true
-          sed -i '' 's/^LINK .*/LINK (nascosto)/' out/mac.log
+          date; sed 's/^LINK .*/LINK (nascosto)/' mac2.log > out/mac-ipad.log; grep -c RICHIESTA mac2.log
       - name: Foto e registri della prova
         if: always()
         run: |
