@@ -39,6 +39,7 @@ TFS = {"M1": 4, "M5": 6, "M15": 14, "H1": 45, "H4": 160, "D1": 600}      # perio
 BARS = 600
 # vero mentre si risponde al telefono: quello che il bot direbbe su Telegram finisce solo nell'app
 HERE: contextvars.ContextVar = contextvars.ContextVar("iphone", default=False)
+TAG: contextvars.ContextVar = contextvars.ContextVar("pagina", default="")        # da quale pagina dell'app è partita la domanda
 
 
 def addresses() -> list[str]:
@@ -116,7 +117,8 @@ class Feed:
         self.seq = 0
         self.n = 0
 
-    def add(self, who: str, text: str, t: float | None = None, buttons=None, ref=None, photo: bytes | None = None, name: str = "") -> str:
+    def add(self, who: str, text: str, t: float | None = None, buttons=None, ref=None, photo: bytes | None = None, name: str = "",
+            tag: str = "") -> str:
         with self.lock:
             self.seq, self.n = self.seq + 1, self.n + 1
             i = f"f{self.n}"
@@ -125,7 +127,7 @@ class Feed:
                 while len(self.photos) > 12:
                     self.photos.popitem(last=False)
             self.items[i] = {"id": i, "seq": self.seq, "who": who, "name": name, "t": t or time.time(), "text": text,
-                             "buttons": buttons or [], "ref": ref, "photo": bool(photo), "edited": False}
+                             "buttons": buttons or [], "ref": ref, "photo": bool(photo), "edited": False, "tag": tag}
             while len(self.items) > 300:
                 self.items.popitem(last=False)
             return i
@@ -167,6 +169,52 @@ def buttons_of(markup) -> list:
     return [r for r in out if r]
 
 
+def plain(did: list) -> list[str]:
+    """Cosa ha fatto il programma, in parole semplici: le posizioni uguali stanno in una riga sola."""
+    from .buddy import _clean
+    from .notifier import price
+    out: collections.OrderedDict = collections.OrderedDict()
+    for x in did:
+        x = " ".join(_clean(str(x)).split())
+        test, bad = x.startswith("[PROVA"), re.match(r"(RIFIUTATO|ERRORE|NON eseguito)", x)
+        why = x.rsplit(": ", 1)[1] if bad and ": " in x else ""
+        body = re.sub(r"^(OK|APERTO|RIFIUTATO|ERRORE|NON eseguito:?|\[PROVA[^\]]*\])\s*", "", x)
+        m = re.match(r"modifica \S+ SL (\S+) TP ([^\s:]+)", body)
+        o = re.match(r"(BUY|SELL) (\S+) \S+ (.*?), SL ([^,]+), TP ([^\s:]+)(?:.*?lotti ([\d.]+), prezzo ([\d.]+))?", body)
+        c = re.match(r"chiusura (\S+)% ", body)
+        if m:
+            what = " e ".join(f"{n} a {price(float(v))}" for n, v in (("SL", m.group(1)), ("TP", m.group(2))) if re.fullmatch(r"[\d.]+", v))
+            what = ("Non spostato: " if bad else "Spostato ") + what
+        elif o:
+            what = f"{'Non aperto' if bad else 'Aperto'} {o.group(1)}" + (
+                f" {o.group(6).replace('.', ',')} lotti a {price(float(o.group(7)))}" if o.group(7) else "") + f", TP {o.group(5)}"
+        elif c:
+            what = ("Non chiusa" if bad else "Chiusa") + (" la posizione" if c.group(1) == "100" else f" il {c.group(1)}% della posizione")
+        else:
+            what, why = body[:1].upper() + body[1:], ""
+        what += (f" ({why})" if why else "") + (" (prova, niente ordini veri)" if test else "")
+        if what:
+            out[what] = out.get(what, 0) + 1
+    return [k + (f" · {n} posizioni" if n > 1 else "") for k, n in out.items()]
+
+
+def card(e: dict) -> dict:
+    """Un messaggio del diario come lo mostra l'app: esito in una parola e cosa ha fatto, senza numeri delle posizioni."""
+    from .claude_reader import outcome
+    how = outcome(e.get("did"))
+    quiet = e.get("kind") in ("none", "ignore", "tp_hit")
+    state, word = {"opened": ("ok", "Aperto"), "done": ("ok", "Fatto"), "ignored as a repeat": ("off", "Doppione"),
+                   "waiting for SL and TP": ("wait", "Aspetto SL e TP")}.get(how) or (
+        ("no", "Non fatto") if how.startswith("NOT") else ("off", "Commento") if quiet else ("off", "Niente da fare"))
+    read = re.sub(r"^(Gestione|Livelli|Info):\s*", "", str(e.get("read") or ""))
+    if quiet and e.get("kind") != "tp_hit":
+        read = "non è un'istruzione, solo un commento"
+    why = "" if "ha letto il programma" in str(e.get("why")) else re.sub(r"^\d+[.,]\d+ s( · )?", "", str(e.get("why") or "")).split(" · il programma")[0]
+    return {"id": e["id"], "t": e["t"], "text": e.get("text", ""), "edited": bool(e.get("edited")), "read": read[:1].upper() + read[1:], "why": why,
+            "did": plain(e.get("did") or []), "state": state, "word": word, "key": e.get("key") if not quiet else None,
+            "who": "programma" if "ha letto il programma" in str(e.get("why")) or not e.get("why") else "Claude"}
+
+
 class Phone:
     def __init__(self, engine):
         self.eng = engine
@@ -183,6 +231,7 @@ class Phone:
         self._lock = threading.Lock()
         self._one = threading.Lock()
         self._bars: dict = {}
+        self._res: tuple = ({}, 0.0)
 
     # ---------------------------------------------------------------- acceso / spento
     @property
@@ -268,7 +317,7 @@ class Phone:
         if not HERE.get():
             return None
         if method == "sendMessage":
-            i = self.feed.add("claude", data.get("text", ""), buttons=buttons_of(data.get("reply_markup")))
+            i = self.feed.add("claude", data.get("text", ""), buttons=buttons_of(data.get("reply_markup")), tag=TAG.get())
             return {"ok": True, "result": {"message_id": i}}
         if method == "editMessageText":
             self.feed.edit(data.get("message_id"), data.get("text", ""), buttons_of(data.get("reply_markup")))
@@ -308,7 +357,7 @@ class Phone:
                    "tp": o.get("tp") or 0, "gold": o["symbol"] == gold} for o in st["orders"]] if st["mt5"] else []
         return {"boot": self.feed.boot, "seq": self.feed.seq, "feed": self.feed.since(since if boot == self.feed.boot else 0),
                 "typing": self.typing > 0, "quote": self.quote(gold), "mt5": st["mt5"], "telegram": st["telegram"],
-                "claude": eng.buddy.on(), "paused": st["paused"], "dry": st["dry_run"],
+                "claude": eng.buddy.on(), "rules": eng.rules.ver, "read": len(eng.diary.entries) and eng.diary.entries[-1]["id"], "paused": st["paused"], "dry": st["dry_run"],
                 "account": {"real": acc.get("trade_mode") == 2, "equity": acc.get("equity"), "ccy": acc.get("currency", "EUR"),
                             "today": st["today_pl"]} if acc and st["mt5"] else None,
                 "positions": rows, "orders": orders}
@@ -362,7 +411,26 @@ class Phone:
         return {"tf": tf, "bars": [[b[0] - off + zone, b[1], b[2], b[3], b[4]] for b in parse_rates(text or "")[-BARS:]],
                 "shift": zone}
 
-    def do(self, make, turn: bool = False) -> bool:
+    def read_days(self, day: str, every: bool) -> dict:
+        """I messaggi di Mo di un giorno, dal più recente: cosa ha capito Claude e cosa ha fatto il programma."""
+        dy = self.eng.diary
+        days = dy.days()
+        day = day if day in days else days[0] if days else ""
+        rows = dy.of_day(day, not every) if day else []
+        return {"days": days[:14], "day": day, "items": [card(e) for e in rows[:150]]}
+
+    def results(self) -> dict:
+        """Com'è finito ogni trade. MetaTrader si disturba al massimo ogni 20 secondi, e mai insieme a un grafico."""
+        with self._one:
+            if time.monotonic() - self._res[1] > 20 and self.eng.mt5_connected():
+                try:
+                    self._res = (self.eng.call(self.eng.diary_results(12), 20), time.monotonic())
+                except Exception as e:      # noqa: BLE001
+                    log.info("risultati per l'app: %s", e)
+                    self._res = (self._res[0], time.monotonic())
+            return self._res[0]
+
+    def do(self, make, turn: bool = False, tag: str = "") -> bool:
         """Esegue nel motore una cosa chiesta dal telefono, senza far aspettare il telefono: la risposta arriva nella chat."""
         loop = self.eng.loop
         if loop is None or not loop.is_running():
@@ -370,6 +438,7 @@ class Phone:
 
         async def job():
             HERE.set(True)
+            TAG.set(tag)
             self._ask = self._ask or asyncio.Lock()
             self.typing += 1
             try:
@@ -395,6 +464,19 @@ class Phone:
                 return {"ok": False}
             self.feed.add("io", html.escape(text, False))
             return {"ok": self.do(lambda: a.hear(text), turn=True)}
+        if path == "/api/rule":                      # una regola a parole: si salva solo dopo il «sì»
+            text = " ".join(str(d.get("text") or "").split())[:600]
+            if not text:
+                return {"ok": False}
+            self.feed.add("io", html.escape(text, False), tag="rule")
+            for v in a.pending.values():             # come in chat: un «sì» dopo non risponde più alla domanda di prima
+                v["old"] = bool(v.get("asked"))
+            return {"ok": self.do(lambda: self.eng.rules.hear(text), turn=True, tag="rule")}
+        if path == "/api/ruleset":                   # accendi, spegni, togli
+            i, on, r = d.get("id"), d.get("on"), self.eng.rules
+            if not isinstance(i, int) or isinstance(i, bool) or not (on is None or isinstance(on, bool)):
+                return {"ok": False}
+            return {"ok": r.remove(i) if on is None else r.switch(i, on), "view": r.view()}
         if path == "/api/press":
             item, data = str(d.get("id") or ""), str(d.get("data") or "")
             if not self.feed.allows(item, data):
@@ -515,6 +597,12 @@ class Handler(BaseHTTPRequestHandler):
             elif path == "/api/live":
                 since = q.get("since", "0")
                 self._json(ph.live(int(since) if since.isdigit() else 0, q.get("boot", "")))
+            elif path == "/api/rules":
+                self._json(ph.eng.rules.view())
+            elif path == "/api/mo":
+                self._json(ph.read_days(q.get("day", ""), q.get("all") == "1"))
+            elif path == "/api/results":
+                self._json(ph.results())
             elif path == "/api/candles":
                 self._json(ph.candles(q.get("tf", "M5")))
             elif path.startswith("/photo/") and path[7:] in ph.feed.photos:

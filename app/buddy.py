@@ -54,7 +54,7 @@ certainties, and never tell him to open, double or remove a stop.
 Sums about risk you can do yourself, in dollars and as an estimate: with 0.01 lots every dollar the gold price moves is worth about 1 dollar.
 
 Answer with ONE line of JSON, nothing else:
-{"say": "text for the owner", "ask": null, "order": null, "cancel": []}
+{"say": "text for the owner", "ask": null, "order": null, "cancel": [], "rule": null}
 
 UPDATE prompts: something has just happened; tell him in "say", the way you would say it aloud: what happened, who wanted it, how we
 stand now, in 1-3 sentences. The chart facts are background: at most one short remark, only when it really adds
@@ -87,7 +87,12 @@ MESSAGE prompts: he wrote to you.
   "solo buy fino alle 20" {"when":"signal","do":"skip","side":"sell","until":"20:00"}.
   With an order leave "say" empty: the program asks for the confirmation. If the order is not clear or cannot be written like this,
   "order" is null and in "say" you ask, or say what you cannot do. Never invent a missing value.
-- "cancel": numbers of the active orders he wants to remove; "say" stays empty."""
+- "cancel": numbers of the active orders he wants to remove; "say" stays empty.
+- "rule": he wants to change how the program works from now on, not only today: a setting ("usa 0,02 lotti", "copia solo i primi 3 TP", "non seguire
+  più il pareggio di Mo") or a rule for certain cases ("se Mo scrive high risk metti metà lotto", "il venerdì dopo le 18 non aprire", "dopo 2 stop
+  loss fermati", "ogni giorno alle 22 chiudi tutto"), or to change or remove one of his rules. Write here his whole request, in Italian, with every number he
+  gave (also from the lines above, if he is answering a question); "say", "ask" and "order" stay empty: the program shows him what it understood and asks
+  for the confirmation. "order" is only for today or for the next signals. If he only asks which rules he has, answer in "say" from the facts."""
 
 _NUM = re.compile(r"\d+(?:[.,]\d+)*")
 _SLOT = re.compile(r"(?:[+\-−]\s*)?\{([A-Z]+\d*)\}(?:\s*(?:€|\$|£|euro|dollari|EUR|USD)(?!\w))?", re.I)
@@ -585,6 +590,7 @@ class Buddy:
             rows.append(f"ordine attivo numero {o['id']}: {self.orders.text(o)}")
         if not self.orders.rows:
             rows.append("nessun ordine attivo del capo")
+        rows += [f"regola fissa del capo numero {r['id']}{'' if r.get('active', True) else ' (spenta)'}: {eng.rules.text(r)}" for r in eng.rules.rows]
         return "\n".join("- " + x for x in rows)
 
     async def chat(self, text: str) -> bool:
@@ -609,6 +615,10 @@ class Buddy:
                 self._note(text, "Ordine cancellato: " + "; ".join(gone))
                 await a.say("🗑 Fatto capo, ordine cancellato:\n" + "\n".join("• " + html.escape(x) for x in gone))
                 return True
+        if isinstance(d.get("rule"), str) and d["rule"].strip():
+            self._note(text, "(gli ho fatto vedere cosa ho capito della regola e chiesto conferma)")
+            await self.eng.rules.hear(d["rule"])
+            return True
         if d.get("order"):
             o, why = self.orders.make(d["order"])
             if o is None:

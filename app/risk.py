@@ -48,7 +48,8 @@ def with_plan(s: dict, sig: dict | None) -> dict:
     """Le impostazioni di un trade gestito da Claude: valgono le scelte del suo piano finché è aperto."""
     plan = (sig or {}).get("plan")
     if not plan:
-        return s
+        mine = (sig or {}).get("rule_tps")             # TP scelti da una regola del capo (rules.py)
+        return dict(s, multi_tp_mode="split", tp_pick=[], max_tps=0, _pick=mine) if mine else s
     return dict(s, multi_tp_mode="split", tp_pick=[], max_tps=0, _pick=plan["tps"],
                 be_on_tp1=False, be_after_points=0, follow_breakeven=True,        # pareggio: solo quando lo scrive il canale
                 tp_hit_action={"breakeven": "nothing", "partial_be": "partial"}.get(s["tp_hit_action"], s["tp_hit_action"]),

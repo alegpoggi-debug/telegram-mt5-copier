@@ -122,7 +122,7 @@ let bottom = true;
 const feed = $('feed'), typing = el('div', 'typing', 'Claude sta scrivendo…');
 typing.hidden = true; feed.append(typing);
 let tall = 0;                         // se cambia l'altezza della chat (tastiera, trade, telefono girato) si resta in fondo
-const keep = () => { tall = feed.clientHeight; if (bottom) toBottom(); };
+const keep = () => { if (!feed.clientHeight) return; tall = feed.clientHeight; if (bottom) toBottom(); };
 feed.onscroll = () => { if (feed.clientHeight !== tall) { keep(); return; } bottom = feed.scrollHeight - feed.scrollTop - feed.clientHeight < 60; $('down').hidden = bottom; };
 const toBottom = () => { feed.scrollTop = feed.scrollHeight; };
 new ResizeObserver(keep).observe(feed);
@@ -185,8 +185,13 @@ function addFeed(list, first) {
     if (stay) toBottom();
   }
   if (asked && !first && waiting > Date.now()) { waiting = 0; confirmSheet(asked); }
+  const said = first ? null : list.filter(x => x.who === 'claude' && x.tag === 'rule').pop();
+  if (said) {
+    ruleBusy(false);
+    if (sent && said !== asked && tab === 'rules' && sheetFor !== said.id) answerSheet(said);      // una domanda, o «fatto»
+  }
 }
-const toast = t => addNote(t);
+const toast = t => { if (tab === 'chat') { addNote(t); return; } openSheet('nota', s => s.append(el('p', '', t), act('Ok', 'main', closeSheet))); };
 function addNote(t) { const n = el('div', 'day', t); feed.append(n, typing); toBottom(); setTimeout(() => n.remove(), 6000); }
 
 /* ------------------------------------------------------------ trade e conferme */
@@ -201,9 +206,15 @@ async function ask(what, ticket = null) {     // fa solo la domanda: si esegue d
 }
 function confirmSheet(it) {
   openSheet(it.id, s => {
-    const p = el('p'); p.style.color = 'inherit'; p.append(safe(it.text.replace(/\n<i>[\s\S]*$/, '').replace(/^❓\s*/, '')));
+    const p = el('p'); p.style.color = 'inherit'; p.append(safe(it.text.replace(/\n<i>[\s\S]*$/, '').replace(/^❓\s*/, '').replace(/\s*Confermi\?\s*$/, '')));
     s.append(el('h2', '', 'Confermi?'), p);
     for (const row of it.buttons) for (const b of row) s.append(act(b.text, b.data.startsWith('y:') ? 'main' : '', () => { closeSheet(); press(it, b, items.get(it.id).node); }));
+  });
+}
+function answerSheet(it) {
+  openSheet(it.id, s => {
+    const p = el('p'); p.style.color = 'inherit'; p.style.whiteSpace = 'pre-wrap'; p.append(safe(it.text));
+    s.append(p, act('Ok', 'main', closeSheet));
   });
 }
 function tradeSheet() {
@@ -223,9 +234,38 @@ function tradeSheet() {
     s.append(act(live.paused ? 'Riprendi a copiare' : 'Metti in pausa la copia', '', () => ask(live.paused ? 'resume' : 'pause')));
   });
 }
+const roomy = matchMedia('(min-width: 700px) and (min-height: 700px)');      // iPad: i trade si vedono tutti, senza aprirli
+let shape = '';
+function drawLegs(ps) {
+  const key = 'legs' + ps.map(p => [p.ticket, p.lots, p.sl, p.tp, p.open]).join('|');
+  if (shape !== key) {
+    shape = key;
+    const box = el('div', 'legs');
+    for (const p of ps) {
+      const r = el('div', 'leg'), t = el('div'), pl = el('b', 'pl'), b = el('button', 'mini', 'Chiudi');
+      t.append(el('b', '', `${p.side.toUpperCase()} ${num(p.lots)}`), el('span', 'small', `  da ${lvl(p.open)} · SL ${lvl(p.sl)} · TP ${lvl(p.tp)}`));
+      pl.id = 'pl' + p.ticket; b.onclick = () => ask('c', p.ticket);
+      r.append(t, pl, b); box.append(r);
+    }
+    const all = el('div', 'all'), put = (text, fn, cls = '') => { const b = el('button', 'mini ' + cls, text); b.onclick = fn; all.append(b); };
+    put('A pareggio', () => ask('b'));
+    if (ps.every(p => p.lots >= 0.02)) put('Chiudi metà', () => ask('h'));
+    put('Chiudi tutto', () => ask('c'), 'bad'); put('Altro', tradeSheet);
+    box.append(all); $('trades').replaceChildren(box);
+  }
+  for (const p of ps) { const x = $('pl' + p.ticket); x.textContent = cash(p.profit); x.className = 'pl ' + tone(p.profit); }
+}
 function drawTrades() {
   const ps = live.positions, b = el('button', 'trade'), w = el('div', 'what');
-  if (!live.mt5) { $('trades').replaceChildren(); return; }
+  if (!live.mt5) { shape = ''; $('trades').replaceChildren(); return; }
+  if (ps.length && roomy.matches) { drawLegs(ps); return; }
+  const key = ['riga', live.paused, live.orders.length, ...ps.map(p => [p.ticket, p.lots, p.side])].join('|');
+  if (ps.length && shape === key) {          // cambia solo la cifra: il pulsante resta lo stesso, il tocco non si perde
+    const sum = ps.reduce((a, p) => a + p.profit, 0), x = $('trades').querySelector('.pl');
+    x.textContent = cash(sum); x.className = 'pl ' + tone(sum); return;
+  }
+  if (shape === key) return;
+  shape = key;
   if (ps.length) {
     const lots = ps.reduce((a, p) => a + p.lots, 0), sum = ps.reduce((a, p) => a + p.profit, 0);
     const sides = [...new Set(ps.map(p => p.side.toUpperCase()))].join(' + ');
@@ -237,6 +277,92 @@ function drawTrades() {
   }
   b.append(el('span', 'go', '›')); b.onclick = tradeSheet;
   $('trades').replaceChildren(b);
+}
+
+/* ------------------------------------------------------------ pagine */
+let tab = 'chat';
+function go(t) {
+  tab = t; document.body.dataset.tab = t;
+  for (const b of $('tabs').children) b.className = b.dataset.tab === t ? 'on' : '';
+  for (const p of ['chat', 'mo', 'rules']) $(p).hidden = p !== t;
+  if (t === 'chat') { if (bottom) toBottom(); } else if (t === 'mo') loadMo(); else loadRules();
+}
+for (const b of $('tabs').children) b.onclick = () => { if (tab !== b.dataset.tab) { document.activeElement.blur(); go(b.dataset.tab); } };
+
+/* ------------------------------------------------------------ i messaggi di Mo e cosa ha fatto Claude */
+let moDay = '', moAll = false, moSeen = null, moAt = 0, ends = {}, moKey = '';
+const dayName = d => {
+  const t = new Date(d + 'T12:00'), ago = Math.round((new Date().setHours(12, 0, 0, 0) - t) / 864e5);
+  return ago === 0 ? 'Oggi' : ago === 1 ? 'Ieri' : t.toLocaleDateString('it-IT', { weekday: 'short', day: 'numeric', month: 'short' });
+};
+async function loadMo() {
+  moSeen = live ? live.read : null; moAt = Date.now();
+  let d;
+  try { d = await get(`/api/mo?day=${moDay}&all=${moAll ? 1 : 0}`); } catch (_) { return; }
+  drawMo(d);
+  try { ends = await get('/api/results'); } catch (_) { return; }
+  drawMo(d);
+}
+function drawMo(d) {
+  const key = JSON.stringify([d, ends, moAll]);
+  if (key === moKey) return;
+  moKey = key;
+  const days = $('days'), at = days.scrollLeft;
+  days.replaceChildren(...d.days.map(x => { const b = el('button', x === d.day ? 'on' : '', dayName(x)); b.onclick = () => { moDay = x === d.days[0] ? '' : x; loadMo(); }; return b; }));
+  days.scrollLeft = at;
+  for (const b of $('only').children) b.className = (b.dataset.all === '1') === moAll ? 'on' : '';
+  $('cards').replaceChildren(...d.items.map(moCard));
+  if (!d.items.length) $('cards').append(el('div', 'nothing', !d.day ? 'Ancora nessun messaggio. Quando Mo scrive, lo trovi qui con quello che ho fatto.' : moAll ? 'Nessun messaggio.' : 'Nessun ordine in questo giorno. Tocca «Tutti» per vedere anche i commenti.'));
+}
+for (const b of $('only').children) b.onclick = () => { moAll = b.dataset.all === '1'; loadMo(); };
+function moCard(e) {
+  const c = el('div', 'card'), top = el('div', 'top'), end = ends[e.key];
+  top.append(el('b', '', 'Mo'), el('i', '', new Date(e.t * 1000).toLocaleTimeString('it-IT', { hour: '2-digit', minute: '2-digit' }) + (e.edited ? ' · modificato' : '')), el('span', 'tag ' + e.state, e.word));
+  const dl = el('dl'), dd = (name, ...what) => { const x = el('dd'); x.append(...what); dl.append(el('dt', '', name), x); };
+  dd(e.who === 'Claude' ? 'Claude ha capito' : 'Il programma ha capito', e.read + (e.why ? ` (${e.why})` : ''));
+  if (e.did.length) { const ul = el('ul'); for (const x of e.did) ul.append(el('li', '', x)); dd('Cosa ho fatto', ul); }
+  if (end && e.state === 'ok') {
+    const v = parseFloat(end), rest = end.replace(/^\S+\s*/, '').replace(/[()]/g, '');
+    const b = el('b', tone(v), cash(v)); dd('Com\'è andato quel trade', b, ' ' + rest);
+  }
+  c.append(top, el('div', 'said', e.text), dl);
+  return c;
+}
+
+/* ------------------------------------------------------------ le regole a parole */
+let ruleVer = null, sent = false, busyT = 0;
+const IDEAS = ['Se Mo scrive high risk metti metà lotto', 'Dopo 2 trade in perdita fermati per oggi', 'Il venerdì dopo le 18 non aprire niente', 'Copia solo i primi 3 TP'];
+for (const t of IDEAS) { const b = el('button', '', t); b.onclick = () => { $('rule').value = t; $('rule').focus(); }; $('ideas').append(b); }
+function ruleBusy(on) {
+  const b = $('ruleform').lastElementChild; b.disabled = on; b.textContent = on ? 'Claude sta leggendo…' : 'Manda a Claude';
+  clearTimeout(busyT); if (on) busyT = setTimeout(() => ruleBusy(false), 75000);
+}
+$('ruleform').onsubmit = async e => {
+  e.preventDefault();
+  const t = $('rule').value.trim(); if (!t) return;
+  $('rule').blur(); sent = true; waiting = Date.now() + 75000; ruleBusy(true);
+  try { const r = await post('/api/rule', { text: t }); if (!r.ok) throw new Error(); $('rule').value = ''; } catch (_) { ruleBusy(false); toast('Non inviato: il Mac non risponde'); }
+};
+async function loadRules() { try { drawRules(await get('/api/rules')); } catch (_) { /* riprova al prossimo giro */ } }
+function drawRules(v) {
+  ruleVer = v.ver;
+  $('mine').replaceChildren(...v.rules.map(r => {
+    const c = el('div', 'card rule' + (r.on ? '' : ' off')), t = el('div'), sw = el('button', 'sw' + (r.on ? ' on' : '')), del = el('button', 'del', 'Togli');
+    t.append(el('b', '', r.text)); if (r.said) t.append(el('div', 'small', `Avevi scritto: «${r.said}»`));
+    if (r.today) t.append(el('div', 'small', 'Per oggi è già scattata'));
+    sw.setAttribute('role', 'switch'); sw.setAttribute('aria-checked', r.on); sw.setAttribute('aria-label', r.text);
+    sw.onclick = () => setRule({ id: r.id, on: !r.on }); 
+    del.onclick = () => openSheet('regola', s => s.append(el('h2', '', 'Tolgo questa regola?'), el('p', '', r.text),
+      act('Sì, toglila', 'bad', () => { closeSheet(); setRule({ id: r.id }); }), act('Annulla', '', closeSheet)));
+    t.append(del); c.append(t, sw); return c;
+  }));
+  $('ideas').hidden = v.rules.length > 2;           // gli esempi servono all'inizio
+  $('now').replaceChildren(el('div', 'card'));
+  for (const [a, b] of v.now) { const r = el('div', 'row'); r.append(el('span', '', a), el('b', '', b)); $('now').firstChild.append(r); }
+}
+async function setRule(d) {
+  native('tap');
+  try { const r = await post('/api/ruleset', d); if (r.view) drawRules(r.view); if (!r.ok) toast('Questa regola non c\'è più'); } catch (_) { toast('Il Mac non risponde: non ho cambiato niente'); }
 }
 
 /* ------------------------------------------------------------ dati dal Mac */
@@ -268,6 +394,8 @@ async function loop() {
     const step = SECS[tf] * 1000, turned = Math.floor(Date.now() / step) !== Math.floor(loadedAt / step);
     if (d.mt5 && (!bars.length ? Date.now() - loadedAt > 4000 : turned || Date.now() - loadedAt > 60000)) loadBars(!bars.length);
     tick(d.quote);
+    if (tab === 'mo' && (d.read !== moSeen || Date.now() - moAt > 25000)) loadMo();
+    if (tab === 'rules' && d.rules !== ruleVer) loadRules();
   } catch (_) {
     fails += 1; status('no', 'Il Mac non risponde');
     if (fails === 4) native('offline');
@@ -297,10 +425,10 @@ const vv = window.visualViewport;
 function fit() {
   const h = vv ? vv.height : innerHeight;
   document.documentElement.style.setProperty('--h', h + 'px');
-  document.body.classList.toggle('keyboard', document.activeElement === $('text') && innerHeight - h > 120);
+  document.body.classList.toggle('keyboard', /^(INPUT|TEXTAREA)$/.test(document.activeElement.tagName) && innerHeight - h > 120);
   if (vv && vv.offsetTop) scrollTo(0, 0);
   if (bottom) toBottom();
 }
 if (vv) { vv.onresize = fit; vv.onscroll = fit; }
-onresize = fit; $('text').onfocus = $('text').onblur = () => setTimeout(fit, 60);
-fit(); loop(); loadBars(true);
+onresize = fit; for (const x of [$('text'), $('rule')]) x.onfocus = x.onblur = () => setTimeout(fit, 60);
+go('chat'); fit(); loop(); loadBars(true);

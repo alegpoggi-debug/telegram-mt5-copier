@@ -36,6 +36,7 @@ header { display: flex; justify-content: space-between; padding: 6px 16px 4px; }
 .trade .go { color: var(--muted); }
 #talk { position: relative; flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; background: var(--card);
   border-top: 1px solid var(--line); border-radius: 18px 18px 0 0; }
+.page { position: relative; flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; }
 #feed { flex: 1; overflow-y: auto; padding: 12px 12px 6px; -webkit-overflow-scrolling: touch; }
 .day { text-align: center; font-size: 12px; color: var(--muted); margin: 10px 0 8px; }
 .msg { max-width: 86%; margin: 0 0 8px; padding: 9px 13px; border-radius: 16px; overflow-wrap: anywhere; user-select: text; -webkit-user-select: text; }
@@ -53,36 +54,118 @@ header { display: flex; justify-content: space-between; padding: 6px 16px 4px; }
   font-size: 14px; font-weight: 600; }
 .keys button.main { background: var(--ink); border-color: var(--ink); color: #fbf7ef; }
 .typing { color: var(--muted); font-size: 14px; padding: 2px 6px 8px; }
-#write { display: flex; gap: 8px; padding: 8px 12px calc(8px + var(--bottom)); border-top: 1px solid var(--line); }
-body.keyboard #write { padding-bottom: 8px; }
-body.keyboard #tfs, body.keyboard #trades { display: none; }
+#write { display: flex; gap: 8px; padding: 8px 12px; border-top: 1px solid var(--line); }
+body.keyboard #tfs, body.keyboard #trades, body.keyboard #tabs { display: none; }
 body.keyboard #chart { height: 130px; min-height: 0; }
 #text { flex: 1; min-width: 0; height: 44px; border-radius: 22px; border: 1px solid var(--line); background: var(--bg); padding: 0 16px;
   font: inherit; font-size: 16px; color: inherit; outline: none; }
 #text:focus { border-color: var(--gold); }
 #write button { width: 44px; height: 44px; border-radius: 50%; background: var(--ink); color: #fbf7ef; font-size: 20px; }
-#down { position: absolute; right: 14px; bottom: calc(70px + var(--bottom)); width: 40px; height: 40px; border-radius: 50%; background: var(--card);
+#down { position: absolute; right: 14px; bottom: 70px; width: 40px; height: 40px; border-radius: 50%; background: var(--card);
   border: 1px solid var(--line); box-shadow: 0 3px 10px #17140f22; }
 #shade { position: fixed; inset: 0; background: #17140f66; }
 #sheet { position: fixed; left: 0; right: 0; bottom: 0; max-width: 520px; margin: 0 auto; max-height: 80%; overflow: auto; background: var(--bg);
   border-radius: 22px 22px 0 0; padding: 18px 16px calc(16px + var(--bottom)); }
 #sheet h2 { margin: 0 0 4px; font: 600 19px Sora, sans-serif; }
-#sheet p { margin: 0 0 12px; color: var(--muted); }
+#sheet p { margin: 0 0 12px; color: var(--muted); white-space: pre-wrap; }
 #sheet .leg { display: flex; align-items: center; gap: 10px; padding: 10px 0; border-top: 1px solid var(--line); }
 #sheet .leg div { flex: 1; }
 #sheet .act { display: block; width: 100%; min-height: 50px; margin-top: 8px; border-radius: 14px; background: var(--card); border: 1px solid var(--line);
   font-weight: 600; }
 #sheet .act.main { background: var(--ink); color: #fbf7ef; } #sheet .act.bad { color: var(--red); }
 #sheet .mini { min-height: 40px; padding: 0 12px; border-radius: 11px; background: var(--card); border: 1px solid var(--line); font-size: 14px; font-weight: 600; }
-/* telefono in orizzontale, iPad: il grafico grande e la chat di fianco */
-@media (orientation: landscape) and (min-width: 640px), (min-width: 820px) {
+/* pagine: in basso sul telefono, in alto nel pannello quando c'è posto */
+#tabs { display: flex; padding: 4px 8px calc(4px + var(--bottom)); border-top: 1px solid var(--line); background: var(--card); }
+#tabs button { flex: 1; min-height: 46px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 1px;
+  font-size: 11px; font-weight: 600; color: var(--muted); border-radius: 12px; }
+#tabs button.on { color: var(--ink); }
+#tabs svg { width: 23px; height: 23px; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
+#tabs .on svg { stroke: var(--gold); stroke-width: 2.1; }
+#tabs .pad { display: none; }
+#mo, #rules { display: block; overflow-y: auto; padding: 14px 16px 20px; -webkit-overflow-scrolling: touch; }
+.page h1 { margin: 0 0 8px; font: 600 24px/1.2 Sora, sans-serif; }
+.page h2 { margin: 24px 0 8px; font: 600 16px/1.3 Sora, sans-serif; }
+.page p { margin: 0 0 12px; }
+#days { display: flex; gap: 6px; margin: 0 -16px 10px; padding: 0 16px; overflow-x: auto; scrollbar-width: none; }
+#days::-webkit-scrollbar { display: none; }
+#days button, #ideas button { flex: 0 0 auto; min-height: 38px; padding: 0 14px; border-radius: 19px; border: 1px solid var(--line); background: var(--card);
+  font-size: 14px; font-weight: 600; color: var(--muted); }
+#days button.on { background: var(--ink); border-color: var(--ink); color: #fbf7ef; }
+#only { display: flex; padding: 3px; margin-bottom: 12px; border-radius: 12px; background: var(--soft); }
+#only button { flex: 1; min-height: 34px; border-radius: 10px; font-size: 14px; font-weight: 600; color: var(--muted); }
+#only button.on { background: var(--card); color: var(--ink); }
+.card { margin-bottom: 10px; padding: 12px 14px; border-radius: 16px; background: var(--card); border: 1px solid var(--line); user-select: text;
+  -webkit-user-select: text; overflow-wrap: anywhere; }
+.card .top { display: flex; align-items: center; gap: 8px; margin-bottom: 6px; font-size: 13px; color: var(--muted); }
+.card .top b { color: var(--gold); font-weight: 650; }
+.card .top i { flex: 1; font-style: normal; }
+.tag { padding: 2px 9px; border-radius: 10px; font-size: 12px; font-weight: 650; background: var(--soft); color: var(--muted); }
+.tag.ok { background: #dfeee3; color: #1c6a3f; } .tag.no { background: #f8e6e2; color: #8f2f20; } .tag.wait { background: var(--goldbg); color: #6f5323; }
+.card .said { white-space: pre-wrap; }
+.card dl { margin: 10px 0 0; padding-top: 9px; border-top: 1px solid var(--line); font-size: 14px; }
+.card dt { font-weight: 650; font-size: 12px; color: var(--muted); }
+.card dd { margin: 0 0 7px; } .card dd:last-child { margin-bottom: 0; }
+.card dd ul { margin: 0; padding: 0; list-style: none; }
+.nothing { padding: 26px 10px; text-align: center; color: var(--muted); }
+#ruleform textarea { display: block; width: 100%; padding: 12px 14px; border-radius: 16px; border: 1px solid var(--line); background: var(--bg);
+  font: inherit; font-size: 16px; color: inherit; outline: none; resize: none; }
+#ruleform textarea:focus { border-color: var(--gold); }
+#ruleform button { width: 100%; min-height: 48px; margin-top: 8px; border-radius: 14px; background: var(--ink); color: #fbf7ef; font-weight: 600; }
+#ruleform button:disabled { opacity: .55; }
+#ideas { display: flex; flex-wrap: wrap; gap: 6px; margin: 12px 0 18px; }
+#mine { margin-top: 14px; }
+#ideas button { min-height: 36px; padding: 6px 13px; font-weight: 500; font-size: 13px; text-align: left; flex: 0 1 auto; }
+.rule { display: flex; align-items: flex-start; gap: 12px; }
+.rule > div { flex: 1; min-width: 0; }
+.rule.off b { color: var(--muted); }
+.rule b { font-weight: 600; }
+.rule .small { margin-top: 3px; }
+.rule .del { min-height: 34px; margin-top: 2px; font-size: 13px; font-weight: 600; color: var(--red); }
+.sw { flex: 0 0 auto; position: relative; width: 50px; height: 30px; border-radius: 15px; background: #cfc4b3; transition: background .15s; }
+.sw::after { content: ''; position: absolute; top: 3px; left: 3px; width: 24px; height: 24px; border-radius: 50%; background: #fff; transition: left .15s; }
+.sw.on { background: var(--green); } .sw.on::after { left: 23px; }
+.row { display: flex; justify-content: space-between; gap: 14px; padding: 10px 0; border-top: 1px solid var(--line); }
+.row:first-child { border-top: 0; } .row b { font-weight: 600; text-align: right; }
+.legs { padding: 2px 14px 10px; border-radius: 14px; background: var(--card); border: 1px solid var(--line); max-height: calc(var(--h, 100vh) * .3); overflow-y: auto; }
+.legs .leg { display: flex; align-items: center; gap: 12px; padding: 7px 0; border-top: 1px solid var(--line); }
+.legs .leg:first-child { border-top: 0; } .legs .leg div { flex: 1; } .legs .leg .pl { font-size: 15px; }
+.mini { min-height: 38px; padding: 0 12px; border-radius: 11px; background: var(--card); border: 1px solid var(--line); font-size: 14px; font-weight: 600; }
+.legs .all { display: flex; gap: 8px; padding-top: 8px; border-top: 1px solid var(--line); } .legs .all button { flex: 1; min-height: 44px; } .bad { color: var(--red); }
+/* telefono: le altre pagine prendono tutto lo schermo */
+@media (orientation: portrait) and (max-width: 699px), (max-width: 639px) {
+  body:not([data-tab=chat]) #market { display: none; }
+  body:not([data-tab=chat]) #talk { border: 0; border-radius: 0; background: var(--bg); }
+}
+/* c'è posto: le pagine stanno in un pannello, il grafico si vede sempre */
+@media (orientation: landscape) and (min-width: 640px), (min-width: 700px) {
+  #tabs { order: -1; gap: 3px; margin: 10px 12px 8px; padding: 3px; border: 0; border-radius: 12px; background: var(--soft); }
+  #tabs button { min-height: 36px; border-radius: 10px; font-size: 14px; } #tabs button.on { background: var(--card); }
+  #tabs svg, #tabs .tel { display: none; } #tabs .pad { display: inline; }
+  #write { padding-bottom: calc(8px + var(--bottom)); } body.keyboard #write { padding-bottom: 8px; }
+  #mo, #rules { padding-top: 6px; } .page h1 { font-size: 20px; }
+}
+/* iPad in verticale: grafico sopra, pannello sotto */
+@media (orientation: portrait) and (min-width: 700px) {
+  body { font-size: 16px; } header { padding: 10px 24px 6px; } .price { font-size: 34px; }
+  #chart { height: calc(var(--h, 100vh) * .4); } #tfs, #trades { padding-left: 20px; padding-right: 20px; }
+  #tabs { width: 420px; margin: 12px auto 8px; } #feed, #write, #mo, #rules { padding-left: max(20px, calc(50% - 340px)); padding-right: max(20px, calc(50% - 340px)); }
+  #days { margin-left: 0; margin-right: 0; padding: 0; } .msg { max-width: 76%; }
+  body.keyboard #chart { height: calc(var(--h, 100vh) * .34); }
+}
+/* telefono in orizzontale, iPad in orizzontale: il grafico grande e il pannello di fianco */
+@media (orientation: landscape) and (min-width: 640px) {
   #app { flex-direction: row; }
   #market { flex: 1 1 62%; } #chart { flex: 1; height: auto; min-height: 0; }
   #trades { padding-bottom: calc(6px + var(--bottom)); }
-  #talk { flex: 0 0 38%; min-width: 270px; border-radius: 18px 0 0 0; border-left: 1px solid var(--line); }
+  #talk { flex: 0 0 38%; min-width: 270px; max-width: 480px; border-radius: 18px 0 0 0; border-left: 1px solid var(--line); }
   body.keyboard #chart { height: auto; }
+}
+@media (orientation: landscape) and (min-width: 1000px) and (min-height: 600px) {
+  body { font-size: 16px; } header { padding: 14px 24px 8px; } .price { font-size: 36px; } .today { font-size: 24px; }
+  #tfs, #trades { padding-left: 20px; padding-right: 20px; } #tfs { max-width: 560px; }
 }
 @media (orientation: landscape) and (max-height: 480px) {
   header { padding: 2px 16px 0; } .price { font-size: 21px; } .today { font-size: 16px; line-height: 1.3; }
   #move, #equity { display: none; } #tfs { padding: 2px 12px; } #tfs button { min-height: 28px; } .trade { min-height: 40px; padding: 4px 14px; }
+  #tabs { margin: 6px 10px 4px; } #tabs button { min-height: 30px; }
 }

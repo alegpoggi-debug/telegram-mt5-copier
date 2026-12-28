@@ -2605,7 +2605,8 @@ class Assistant:
         self.pending[nonce] = {"action": action, "tickets": tickets, "t": now, "what": question, "percent": percent,
                                "data": data or {}, "asked": True}
         yes = {"close": "✅ Sì, chiudi", "half": "✅ Sì, chiudi", "breakeven": "✅ Sì, a pareggio",
-               "pause": "✅ Sì, metti in pausa", "resume": "✅ Sì, riprendi", "notify": "✅ Sì", "order": "✅ Sì, fallo"}[action]
+               "pause": "✅ Sì, metti in pausa", "resume": "✅ Sì, riprendi", "notify": "✅ Sì", "order": "✅ Sì, fallo",
+               "rule": "✅ Sì, va bene"}[action]
         await self.say(f"❓ {question}\n<i>(puoi anche rispondere «sì» o «no»)</i>",
                        {"inline_keyboard": [[{"text": yes, "callback_data": f"y:{nonce}"},
                                              {"text": "Annulla", "callback_data": f"n:{nonce}"}]]})
@@ -2797,6 +2798,9 @@ class Assistant:
             what = eng.buddy.orders.text(o)
             eng.ui.on_log(f"Da {self._from()}: ordine «{what}»", "info")
             await self.edit(message_id, f"✅ Ricevuto capo: {html.escape(what)}.\n<i>Per toglierlo scrivimi «cancella l'ordine».</i>")
+            return
+        if action == "rule":
+            await self.edit(message_id, eng.rules.confirm(job.get("data") or {}))
             return
         if action in ("pause", "resume"):
             eng.settings.update({"paused": action == "pause"})

@@ -613,6 +613,9 @@ class ClaudeReader:
         take = _num(ans.get("take"))
         if ctx.get("risk") and r["kind"] == "partial" and not r.get("percent") and take and 1 <= take < 100:
             r = dict(r, take=take)
+        if "own" in ans:                                       # domande del capo (rules.py): quali sono vere per questo messaggio
+            own = ans["own"] if isinstance(ans["own"], list) else []
+            r = dict(r, own=[x for x in own if isinstance(x, int) and not isinstance(x, bool)])
         agree = same_reading(r, mine)
         note = f"{took:.1f} s" + (f" · {why}" if why else "")
         if not agree:

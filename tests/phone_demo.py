@@ -12,6 +12,10 @@ from tests.test_fixes import CID
 SIGNAL = "Gold buy now 4419 - 4416\n\nSL: 4413\n\nTP: 4422\nTP: 4424\nTP: 4430"
 
 
+RULE = ('{"items": [{"on": "signal", "if": {"says": {"meaning": "dice che il trade è rischioso", "words": ["high risk", "risky"]}}, "do": "lots", '
+        '"percent": 50}], "remove": [], "say": ""}')
+
+
 class Demo:
     """Claude finto per le fotografie."""
 
@@ -26,6 +30,8 @@ class Demo:
 
     def ask(self, text, timeout):
         time.sleep(1)
+        if "HE WRITES:" in text:
+            return RULE
         if "UPDATE" in text:
             return '{"say": "Siamo dentro capo: tre posizioni piccole, ognuna col suo TP e tutte protette dallo SL. Ora lasciamolo lavorare 🤞"}'
         return ('{"say": "Capo, l\'oro sta tirando il fiato dopo la salita di stamattina.\\n\\nPer il nostro buy guarderei la zona 4425: se la '
@@ -88,6 +94,10 @@ async def main():
             sent = True
             await L.send(SIGNAL)
             print("SEGNALE", flush=True)
+            if os.environ.get("STORIA"):               # qualche messaggio in più, per la pagina «Mo»
+                await L.send("Nice reaction from our zone, well done everyone 🔥")
+                await L.send("Set breakeven now team, risk free 🙏")
+                await L.send("Move SL to 4414")
 
 if __name__ == "__main__":
     asyncio.run(main())

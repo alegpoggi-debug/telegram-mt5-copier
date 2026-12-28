@@ -196,6 +196,39 @@ async def main():
     check((await c.live())["typing"], "intanto si vede «sta scrivendo»")
     ph.eng.buddy.make.ask = slow
 
+    # la pagina «Mo»: cosa ha capito e cosa ha fatto
+    d1 = json.loads((await c.get("/api/mo?day=&all=0"))[1])
+    d2 = json.loads((await c.get("/api/mo?day=&all=1"))[1])
+    top = [x for x in d1["items"] if x["state"] == "ok"][-1]
+    check(len(d2["items"]) > len(d1["items"]) and "4419" in top["text"] and top["word"] == "Aperto" and any("Aperto BUY" in x for x in top["did"]),
+          "ogni messaggio con quello che ha fatto", d1)
+    raw = json.dumps([d1, d2])
+    check("#" not in raw and "ticket" not in raw and acc["login"] not in raw, "senza numeri delle posizioni e del conto", raw[:300])
+    check([x["word"] for x in d2["items"] if "Good job" in x["text"]] == ["Commento"], "i commenti si riconoscono")
+    res = json.loads((await c.get("/api/results"))[1])
+    check(isinstance(res, dict), "com'è finito ogni trade", res)
+    check(json.loads((await c.get("/api/mo?day=2001-01-01&all=1"))[1])["day"] == d1["day"], "un giorno che non c'è: l'ultimo")
+
+    # la pagina «Regole»
+    from app.rules import make
+    e.rules.rows = [dict(make({"on": "signal", "if": {"side": "sell"}, "do": "skip"})[0], id=1, active=True, said="solo buy")]
+    e.rules.save()
+    v = json.loads((await c.get("/api/rules"))[1])
+    check(v["rules"][0]["on"] and "SELL" in v["rules"][0]["text"] and dict(v["now"])["Lotto"].startswith("0,02"), "le regole e come lavora adesso", v)
+    st, r = await c.post("/api/ruleset", {"id": 1, "on": False})
+    check(r["ok"] and not r["view"]["rules"][0]["on"] and not e.rules.active("signal"), "si spegne dall'app")
+    for bad in ({"id": "1"}, {"id": 1, "on": "no"}, {"id": True}, {}, {"id": 77}):
+        check(not (await c.post("/api/ruleset", bad))[1]["ok"] and len(e.rules.rows) == 1, f"richiesta strana: non tocca niente {bad}")
+    check((await c.post("/api/ruleset", {"id": 1}, app=None))[0] == 401, "senza l'intestazione dell'app niente")
+    check((await c.post("/api/ruleset", {"id": 1}))[1]["ok"] and not e.rules.rows, "si toglie dall'app")
+    q = ph.feed.seq
+    await c.post("/api/rule", {"text": "se mo scrive high risk metti metà lotto"})
+    ask = (await said("ho capito così", q))[0]
+    check(ask["tag"] == "rule" and not e.rules.rows, "una regola a parole: prima fa vedere cosa ha capito", ask)
+    await c.post("/api/press", {"id": ask["id"], "data": ask["buttons"][0][0]["data"]})
+    check(await said("Fatto capo", q) and len(e.rules.rows) == 1, "e si salva col sì")
+    e.rules.remove(1)
+
     # insieme al bot su Telegram
     await asyncio.sleep(4)
     sent = []

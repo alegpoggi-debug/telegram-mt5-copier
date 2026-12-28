@@ -131,8 +131,10 @@ class Engine:
         self.diary = Diary(DATA_DIR / "diario_claude.json")      # temporaneo: messaggi, voti e regole per Claude
         from .risk import RiskBrain
         self.risk = RiskBrain(self)                              # sperimentale: Claude gestisce il rischio
+        from .rules import Rules
+        self.rules = Rules(self)                                 # le regole del capo scritte a parole
         self.claude.rules = lambda: self.diary.rules_text() + (
-            risk_mod.RULES if risk_mod.mode(self.settings.get()) != "off" else "")
+            risk_mod.RULES if risk_mod.mode(self.settings.get()) != "off" else "") + self.rules.prompt()
         from .buddy import Buddy
         self.buddy = Buddy(self)                                  # Claude sul bot: racconta, risponde, tiene gli ordini del capo
         self._btask = None
@@ -328,6 +330,10 @@ class Engine:
             await self.buddy.tick()          # ordini del capo («se arrivo a +50 chiudi tutto»)
         except Exception:
             log.exception("assistente")
+        try:
+            await self.rules.tick()          # regole che partono da sole («il venerdì alle 21:30 chiudi tutto»)
+        except Exception:
+            log.exception("regole")
 
     def _tell(self, how: str, *a, **k):
         """Racconta una cosa al capo: se l'assistente ha un problema la copia non se ne accorge."""
@@ -773,6 +779,14 @@ class Engine:
         s, mine, stop = self.buddy.orders.on_signal(r, s)                 # «il prossimo con metà lotto», «solo buy fino a…»
         if stop:
             return [f"NON eseguito: {stop}"]
+        try:
+            s, more, stop = await self.rules.on_signal(r, s, key, bool(mine))      # le regole del capo («high risk → metà lotto»)
+        except Exception:       # noqa: BLE001 - nel dubbio non si apre: una regola potrebbe dire di no
+            log.exception("regole")
+            stop, more = "non sono riuscito a controllare le tue regole", []
+        if stop:
+            return mine + [f"NON eseguito: {stop}"]
+        mine += more
         s, told, stop = await self.risk.apply(r, s, key)
         if stop:
             return mine + [f"NON eseguito: {stop}"]
@@ -817,6 +831,14 @@ class Engine:
             return await self._open_planned(r, s, key)
         if kind in ("none", "ignore"):
             return []
+        if not (kind in ("levels", "move_sl") and cid in self.waiting):        # quelli completano un segnale, non lo cambiano
+            try:
+                r, stop = await self.rules.on_order(r, text)
+            except Exception:       # noqa: BLE001 - qui si segue Mo: sono messaggi che proteggono i trade aperti
+                log.exception("regole")
+                stop = None
+            if stop:
+                return [f"NON eseguito: {stop}"]
         w = self.waiting.get(cid)
         if w and kind in ("levels", "move_sl"):
             age = time.time() - w["t"]
@@ -827,7 +849,8 @@ class Engine:
                     return [f"livelli per il segnale senza SL non validi ({why}): non apro niente"]
                 key = self.db.new(channel, cid, w["msg_id"], w["text"] + "\n" + text, r2)
                 return ["segnale completato con SL e TP del messaggio dopo"] + await self._open_planned(
-                    dict(r2, plan=r.get("plan")), s, key)
+                    dict(r2, plan=r.get("plan"), own=w["r"]["own"] + r["own"] if isinstance(w["r"].get("own"), list)
+                         and isinstance(r.get("own"), list) else None), s, key)
             if kind == "levels" and age <= 1800:
                 return ["livelli arrivati troppo tardi per il segnale senza SL: non apro e non tocco altre operazioni"]
         if kind == "levels":

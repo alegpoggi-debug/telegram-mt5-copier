@@ -1989,7 +1989,7 @@ class SettingsDialog(QDialog):
 
         c2, l2 = _card(spacing=10)
         l2.addWidget(_label("COLLEGA IL TELEFONO", "section"))
-        l2.addWidget(_label("1. Scarica il file dell'app e installalo sull'iPhone (con AltStore o Sideloadly, gratis con il tuo Apple ID)<br>"
+        l2.addWidget(_label("1. Scarica il file dell'app e installalo sull'iPhone o sull'iPad (con AltStore o Sideloadly, gratis con il tuo Apple ID)<br>"
                             "2. Telefono e Mac sullo stesso Wi-Fi<br>"
                             "3. Premi «Mostra il codice», inquadralo con la <b>Fotocamera</b> dell'iPhone e tocca «Apri in Copier»<br>"
                             "Se il Mac chiede di accettare i collegamenti in arrivo, premi <b>Consenti</b>.", "muted", wrap=True))
@@ -2589,7 +2589,8 @@ class SettingsDialog(QDialog):
                 self.nav.setCurrentRow(0)
                 return
         old = self.s
-        self.engine.settings.update(vals)
+        # solo quello che è cambiato qui: intanto dal telefono potresti aver cambiato altro, e non va rimesso com'era
+        self.engine.settings.update({k: v for k, v in vals.items() if k not in old or v != old[k]})
         if vals["mt5_dir"] != old["mt5_dir"]:
             self.engine.setup_bridge()
         try:

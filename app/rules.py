@@ -1,0 +1,605 @@
+"""Le regole del capo scritte a parole (3.91): «se Mo scrive high risk metti metà lotto», «usa 0,02 lotti».
+
+Claude traduce la frase una volta sola in una regola fatta di pezzi che il programma sa controllare, il programma la riscrive in
+italiano e il capo conferma quella. Da lì in poi la rispetta il programma, da solo: niente attese e niente consumo in più sui
+segnali. L'unica cosa che resta a Claude è dire se un messaggio di Mo ha quel significato, mentre lo legge come sempre.
+"""
+from __future__ import annotations
+
+import asyncio
+import collections
+import datetime as dt
+import html
+import json
+import logging
+import re
+import time
+
+from .config import DATA_DIR
+from .notifier import money, num
+from .settings import SCHEMA, one_breakeven
+
+log = logging.getLogger(__name__)
+FILE = DATA_DIR / "regole_capo.json"
+TIMEOUT = 60.0
+MOST = 30
+DAYS = ["lunedì", "martedì", "mercoledì", "giovedì", "venerdì", "sabato", "domenica"]
+# impostazioni che si cambiano a parole. Mai: modalità prova, conto reale, accessi, parole chiave, come legge Claude
+SETS = {row[0]: row for group in ("Volume e rischio", "Ingresso", "Gestione automatica", "Gestione del rischio", "Messaggi del canale")
+        for row in SCHEMA[group] if row[0] not in (
+            "dry_run", "allow_real", "reverse", "no_sl_mode", "default_symbol", "claude_mode", "claude_risk", "claude_risk_pct",
+            "claude_risk_about", "claude_timeout", "protect_chatter", "updates_target", "follow_edits")}
+QUIET = ("max_tps", "multi_tp_mode", "tp_index")       # si sistemano da sole quando scegli i TP: Claude usa solo «TP da copiare»
+ON = {"signal": "Mo manda un segnale", "take": "Mo dice di prendere profitto", "close": "Mo dice di chiudere tutto",
+      "close_worst": "Mo dice di chiudere le entrate peggiori", "breakeven": "Mo dice di mettere a pareggio",
+      "move_sl": "Mo sposta lo SL", "move_tp": "Mo sposta il TP", "add_entry": "Mo dice di aggiungere un'entrata", "always": ""}
+KINDS = {"partial": "take", "levels": "move_sl"}
+SYSTEM = """You turn what the owner of a program says into settings or standing rules. The program copies the gold signals of the
+Telegram channel of "Mo" to the owner's MetaTrader. The owner writes everyday Italian, often with typing mistakes. You only translate:
+the program shows him what you understood and asks for a confirmation.
+
+Answer with ONE line of JSON, nothing else:
+{"items": [...], "remove": [], "say": ""}
+
+An item is one of these two:
+1. A setting, valid always: {"set": "key", "value": ...}. Only keys of the SETTINGS list, with a value of the allowed kind.
+2. A rule, valid only in some cases, from now on and every day: {"on": ..., "if": {...}, "do": ..., "percent": number, "tps": [..]}
+ "on" is when the program looks at the rule:
+   "signal": a new signal of Mo is about to be opened. do: "skip" (do not open), "lots" (open with "percent" % of the usual lots, 1-200),
+     "tps" (copy only the targets in "tps", for example [1, 2])
+   "take" (Mo says to take some profits). do: "skip", or "part" with "percent" = how much to close
+   "close", "close_worst", "breakeven", "move_sl", "move_tp", "add_entry": Mo asks for that. do: "skip" (do not follow him)
+   "always": by itself, without a message, at most once a day, as soon as the conditions are true. do: "close" (everything), "part" (with
+     "percent"), "breakeven"
+ "if": all of these must be true; leave out the ones he did not mention:
+   "says": {"meaning": "short Italian words that complete «il messaggio …», for example «dice che il trade è rischioso»", "words": [2-8 short
+     phrases, in the English Mo would use, that mean it]}; not with "always"
+   "side": "buy" | "sell" (only with "signal")
+   "days": [1-7], 1 = Monday; "from": "HH:MM"; "to": "HH:MM" (without "to": until midnight)
+   "today": {"dir": "up"|"down", "value": amount}: gain of the day in account currency, negative for a loss ("se perdo 100 euro oggi" = down, -100)
+   "losses": number of trades of today closed at a loss ("dopo 2 stop loss" = 2); "wins": the same for a gain
+   "sl_size": {"dir": "more"|"less", "value": dollars of the gold price between entry and stop} (only with "signal")
+   "open": number of signals already open (only with "signal")
+
+How to choose:
+- "usa 0,02 lotti", "copia solo i primi 3 TP", "metti il pareggio al TP1" are settings. "solo buy", without a term, is the setting too.
+- "fermati", "non aprire più niente" under a condition = on "signal", do "skip".
+- Two different wishes are two items (at most 4). If he asks to change one of his RULES, put its number in "remove" and write the new one.
+- "togli la regola 2", "non serve più quella del venerdì": its number in "remove", no items.
+- He gives numbers and you never invent one. If something is missing or can be read in two ways, "items" is empty and "say" is one short
+  question to him in Italian; call him "capo". The conversation tells you what you had already asked.
+- What cannot be written like this: "items" empty and in "say", in Italian, what you cannot do and the closest thing you can.
+  Never replace his wish with a different one in silence.
+- One dollar of the gold price is {PTS} points; Mo's "pip" is a tenth of a dollar. Decimal comma in Italian: "0,02" is 0.02.
+- Fixed lots of 0.01 cannot be halved: still write the rule he asked for, the program explains it."""
+
+
+def _clock(x) -> str | None:
+    m = re.fullmatch(r"\s*(\d{1,2})[:.](\d{2})\s*", str(x or ""))
+    return f"{int(m.group(1)):02d}:{m.group(2)}" if m and int(m.group(1)) < 24 and int(m.group(2)) < 60 else None
+
+
+def _n(v, lo, hi) -> bool:
+    return isinstance(v, (int, float)) and not isinstance(v, bool) and lo <= v <= hi
+
+
+def _g(v) -> str:
+    return f"{v:g}".replace(".", ",")
+
+
+def make(d) -> tuple[dict | None, str]:
+    """La regola di Claude controllata pezzo per pezzo. (None, cosa non va)."""
+    if not isinstance(d, dict) or d.get("on") not in ON:
+        return None, "non ho capito quando vale la regola"
+    on, do, c = d["on"], d.get("do"), d.get("if") or {}
+    if not isinstance(c, dict):
+        return None, "non ho capito la condizione"
+    can = {"signal": ("skip", "lots", "tps"), "take": ("skip", "part"), "always": ("close", "part", "breakeven")}.get(on, ("skip",))
+    if do not in can:
+        return None, "questa cosa non la so fare in quel momento"
+    out: dict = {}
+    known = {"says", "side", "days", "from", "to", "today", "losses", "wins", "sl_size", "open"}
+    c = {k: v for k, v in c.items() if v not in (None, "", [], {})}
+    if set(c) - known:
+        return None, "questa condizione non la so controllare"
+    if "says" in c:
+        s = c["says"]
+        words = [" ".join(str(w).lower().split())[:40] for w in s.get("words") or []] if isinstance(s, dict) and isinstance(s.get("words"), list) else []
+        words = [w for w in dict.fromkeys(words) if len(w) >= 3][:8]
+        mean = " ".join(str(s.get("meaning") or "").split())[:100] if isinstance(s, dict) else ""
+        if on == "always" or not words or not mean:
+            return None, "non ho capito cosa deve dire il messaggio di Mo"
+        out["says"] = {"meaning": mean, "words": words}
+    if "side" in c:
+        if c["side"] not in ("buy", "sell") or on != "signal":
+            return None, "buy o sell lo posso guardare solo sui segnali nuovi"
+        out["side"] = c["side"]
+    if "days" in c:
+        ds = c["days"]
+        if not isinstance(ds, list) or not all(isinstance(x, int) and not isinstance(x, bool) and 1 <= x <= 7 for x in ds):
+            return None, "non ho capito i giorni"
+        out["days"] = sorted(set(ds))
+    for k in ("from", "to"):
+        if k in c:
+            out[k] = _clock(c[k])
+            if out[k] is None:
+                return None, "non ho capito l'ora"
+    if "from" in out and out["from"] == out.get("to"):
+        return None, "l'ora di inizio e quella di fine sono uguali"
+    if "today" in c:
+        t = c["today"]
+        if not isinstance(t, dict) or t.get("dir") not in ("up", "down") or not _n(t.get("value"), -1e7, 1e7):
+            return None, "mi manca la cifra del guadagno o della perdita"
+        v = round(float(t["value"]), 2)
+        if v == 0 or (v > 0) != (t["dir"] == "up"):        # «se oggi scende a +50»: la mattina sarebbe subito vero
+            return None, "dimmi un guadagno da raggiungere (per esempio +100) o una perdita (per esempio -50)"
+        out["today"] = {"dir": t["dir"], "value": v}
+    for k, top in (("losses", 50), ("wins", 50), ("open", 50)):
+        if k in c:
+            if not _n(c[k], 1, top) or c[k] != int(c[k]) or k == "open" and on != "signal":
+                return None, "non ho capito dopo quanti trade"
+            out[k] = int(c[k])
+    if "sl_size" in c:
+        z = c["sl_size"]
+        if on != "signal" or not isinstance(z, dict) or z.get("dir") not in ("more", "less") or not _n(z.get("value"), 0.1, 500):
+            return None, "non ho capito quanto deve essere largo lo SL"
+        out["sl_size"] = {"dir": z["dir"], "value": round(float(z["value"]), 2)}
+    if on == "always" and not set(out) & {"from", "today", "losses", "wins"}:
+        return None, "mi manca quando farlo: a un'ora, o a un certo guadagno"
+    if on != "signal" and not out and do == "skip":
+        return None, "quella è un'impostazione: dimmi «non seguire…» e la spengo"
+    r = {"on": on, "if": out, "do": do}
+    if do in ("lots", "part"):
+        if not _n(d.get("percent"), 1, 200 if do == "lots" else 99):
+            return None, "mi manca la percentuale"
+        r["percent"] = round(float(d["percent"]), 1)
+    if do == "tps":
+        t = d.get("tps")
+        if not isinstance(t, list) or not t or not all(isinstance(x, int) and not isinstance(x, bool) and 1 <= x <= 10 for x in t):
+            return None, "non ho capito quali TP"
+        r["tps"] = sorted(set(t))
+    return r, ""
+
+
+def value(key: str, v):
+    """Il valore di un'impostazione controllato con le regole della finestra Impostazioni. None se non va."""
+    _k, _label, kind, opts, _help = SETS[key]
+    if kind == "bool":
+        return v if isinstance(v, bool) else None
+    if kind in ("int", "float"):
+        if not _n(v, opts[0], opts[1]):
+            return None
+        if kind == "int":
+            return int(v) if v == int(v) else None
+        return round(float(v), opts[2]) if abs(round(float(v), opts[2]) - v) < 1e-9 else None
+    if kind == "choice":
+        return next((o for o, _t in opts if o == v or str(o) == str(v)), None) if not isinstance(v, bool) else None
+    if kind == "tp_pick":
+        if not isinstance(v, list) or not all(isinstance(x, int) and not isinstance(x, bool) and 1 <= x <= 5 for x in v):
+            return None
+        return [] if len(set(v)) == 5 else sorted(set(v))
+    return v.strip() if key == "lot_split" and isinstance(v, str) and re.fullmatch(r"[\d\s,.]{0,60}", v) else None
+
+
+def shown(key: str, v) -> str:
+    kind, opts = SETS[key][2], SETS[key][3]
+    if kind == "bool":
+        return "sì" if v else "no"
+    if kind == "choice":
+        return next((t for o, t in opts if o == v), str(v))
+    if kind == "tp_pick":
+        return ", ".join(f"TP{x}" for x in v) if v else "tutti"
+    return _g(v) if isinstance(v, (int, float)) else str(v) or "uguale per tutti"
+
+
+def label(key: str) -> str:
+    return "TP da copiare" if key == "tp_pick" else SETS[key][1]
+
+
+class Rules:
+    def __init__(self, engine):
+        self.eng = engine
+        self.ver = 1                       # cresce a ogni modifica: l'app sa quando ricaricare
+        self.turns: collections.deque = collections.deque(maxlen=6)
+        self._ends: tuple = (None, 0.0, (0, 0))
+        try:
+            self.rows = [r for r in json.loads(FILE.read_text(encoding="utf-8")) if isinstance(r, dict) and self._whole(r)]
+        except FileNotFoundError:
+            self.rows = []
+        except (OSError, ValueError, TypeError):
+            self.rows = []
+            try:                           # file rovinato: si mette da parte, non si cancella
+                FILE.replace(FILE.with_name(FILE.stem + ".rovinato.json"))
+            except OSError:
+                pass
+
+    @staticmethod
+    def _whole(r) -> bool:
+        return isinstance(r.get("id"), int) and make(r)[0] is not None
+
+    def save(self):
+        self.ver += 1
+        try:
+            tmp = FILE.with_suffix(".tmp")
+            tmp.write_text(json.dumps(self.rows, ensure_ascii=False), encoding="utf-8")
+            tmp.replace(FILE)
+        except OSError as e:
+            log.warning("regole non salvate: %s", e)
+
+    def active(self, *on) -> list[dict]:
+        return [r for r in list(self.rows) if r.get("active", True) and r["on"] in on]
+
+    # ---------------------------------------------------------------- in italiano (le scrive il programma)
+    def text(self, r: dict) -> str:
+        c, ccy = r["if"], ((self.eng.state or {}).get("account") or {}).get("currency", "EUR")
+        when = []
+        if r["on"] != "always":
+            head = ON[r["on"]] + (f" {c['side'].upper()}" if c.get("side") else "")
+            when.append(head + (f" e il messaggio {c['says']['meaning']}" if c.get("says") else ""))
+        if c.get("days"):
+            d = c["days"]
+            when.append("è " + ("un giorno dal lunedì al venerdì" if d == [1, 2, 3, 4, 5] else " o ".join(DAYS[x - 1] for x in d)))
+        if c.get("from") and c.get("to"):
+            when.append(f"sono tra le {c['from']} e le {c['to']}" + (" del giorno dopo" if c["to"] < c["from"] else ""))
+        elif c.get("from"):
+            when.append(f"sono passate le {c['from']}")
+        elif c.get("to"):
+            when.append(f"non sono ancora le {c['to']}")
+        if c.get("today"):
+            v = c["today"]["value"]
+            when.append(f"oggi sono arrivato a {money(v, ccy)}")
+        for k, one, many in (("losses", "1 trade in perdita", "trade in perdita"), ("wins", "1 trade in guadagno", "trade in guadagno")):
+            if c.get(k):
+                when.append("oggi ho già chiuso " + (one if c[k] == 1 else f"almeno {c[k]} {many}"))
+        if c.get("open"):
+            when.append("c'è già un trade aperto" if c["open"] == 1 else f"ci sono già {c['open']} trade aperti")
+        if c.get("sl_size"):
+            when.append(f"lo SL è {'più' if c['sl_size']['dir'] == 'more' else 'meno'} largo di {_g(c['sl_size']['value'])} dollari")
+        what = {"skip": "non lo apro" if r["on"] == "signal" else "non lo faccio", "close": "chiudo tutto", "breakeven": "metto tutto a pareggio",
+                "part": f"chiudo il {_g(r.get('percent', 0))}%", "lots": f"apro con il {_g(r.get('percent', 0))}% del lotto solito",
+                "tps": "copio solo " + ", ".join(f"TP{x}" for x in r.get("tps", []))}[r["do"]]
+        if not when:
+            return what[:1].upper() + what[1:]
+        return ("Quando " if r["on"] != "always" else "Se ") + " e ".join(when).replace(" e è ", " ed è ") + f": {what}" + (
+            " (una volta al giorno)" if r["on"] == "always" else "")
+
+    # ---------------------------------------------------------------- è vera adesso?
+    def _today(self) -> str:
+        acc = (self.eng.state or {}).get("account") or {}
+        return f"{dt.date.today().isoformat()}|{acc.get('login') or ''}"
+
+    @staticmethod
+    def in_time(c: dict, now: dt.datetime) -> bool:
+        a, b, t = c.get("from"), c.get("to"), now.strftime("%H:%M")
+        day = now
+        if a and b and b < a:                          # «dalle 22 alle 6»: dopo mezzanotte è ancora la sera di ieri
+            if not (t >= a or t < b):
+                return False
+            if t < b:
+                day = now - dt.timedelta(days=1)
+        elif a and t < a or b and t >= b:
+            return False
+        return not c.get("days") or day.isoweekday() in c["days"]
+
+    async def _closed_today(self, old: float = 3) -> tuple[int, int]:
+        """Trade (segnali interi) chiusi oggi: (in perdita, in guadagno). Con la commissione, vicino a zero non conta."""
+        key, at, got = self._ends
+        if key == self._today() and time.monotonic() - at < old:
+            return got
+        a = self.eng.assistant
+        closed, _entries, now = await asyncio.wait_for(a._trades(days=2), 8)
+        off = now - time.time() if now else 0
+        off = round(off / 1800) * 1800
+        start = dt.datetime.now().replace(hour=0, minute=0, second=0, microsecond=0).timestamp()
+        still = {self.eng.db.key_for(p["ticket"], p.get("comment", "")) for p in self.eng.my_positions()}
+        tot: dict = {}
+        for c in closed:
+            k = self.eng.db.key_for(c["pos"], "") or f"p{c['pos']}"
+            if k not in still:
+                g = tot.setdefault(k, [0.0, 0.0])
+                g[0], g[1] = g[0] + c["profit"], max(g[1], c["time"] - off)
+        mine = [p for p, t in tot.values() if t >= start]
+        got = (sum(p < -0.5 for p in mine), sum(p > 0.5 for p in mine))
+        self._ends = (self._today(), time.monotonic(), got)
+        return got
+
+    async def _true(self, r: dict, sig: dict | None = None, text: str = "", entry: float | None = None) -> bool:
+        c = r["if"]
+        if not self.in_time(c, dt.datetime.now()):
+            return False
+        if c.get("side") and c["side"] != (sig or {}).get("side"):
+            return False
+        if c.get("says") and not self._says(r, sig or {}, text):
+            return False
+        if c.get("today") and not self._reached(r):
+            return False
+        if c.get("open"):
+            keys = {self.eng.db.key_for(p["ticket"], p.get("comment", "")) or p["ticket"] for p in self.eng.my_positions()}
+            if len(keys) < c["open"]:
+                return False
+        if c.get("sl_size"):
+            sl = (sig or {}).get("sl")
+            if sl is None or not entry:
+                return False
+            size = abs(entry - sl)
+            if not (size > c["sl_size"]["value"] if c["sl_size"]["dir"] == "more" else size < c["sl_size"]["value"]):
+                return False
+        if c.get("losses") or c.get("wins"):
+            bad, good = await self._closed_today(30 if r["on"] == "always" else 3)
+            if bad < c.get("losses", 0) or good < c.get("wins", 0):
+                return False
+        return True
+
+    @staticmethod
+    def _says(r: dict, sig: dict, text: str) -> bool:
+        """Lo dice Claude mentre legge il messaggio («own»); se ha letto il programma, valgono le parole."""
+        own = sig.get("own")
+        if isinstance(own, list):
+            return r["id"] in own
+        low = " ".join((text or "").lower().split())
+        return any(re.search(rf"(?<!\w){re.escape(w)}(?!\w)", low) for w in r["if"]["says"]["words"])
+
+    def _reached(self, r: dict) -> bool:
+        """«Oggi sono arrivato a…»: una volta raggiunto vale fino a mezzanotte, anche se poi il conto torna indietro."""
+        if r.get("hit") == self._today():
+            return True
+        v, t = self.eng.status_snapshot()["today_pl"], r["if"]["today"]
+        if v is None or not (v >= t["value"] if t["dir"] == "up" else v <= t["value"]):
+            return False
+        r["hit"] = self._today()
+        self.save()
+        return True
+
+    # ---------------------------------------------------------------- quando arriva qualcosa da Mo
+    def prompt(self) -> str:
+        """Quello che Claude deve guardare in più mentre legge i messaggi ("" se non serve)."""
+        rows = [f"\n{r['id']}: il messaggio {r['if']['says']['meaning']} (for example: {', '.join(r['if']['says']['words'])})"
+                for r in self.active(*ON) if r["if"].get("says")]
+        return "" if not rows else (
+            "\n\nQUESTIONS OF THE OWNER. They never change your reading above. Add to your JSON the key \"own\": the list of the numbers that are "
+            "true for this message (by its meaning, read together with what he has just written about the same trade), [] if none:" + "".join(rows))
+
+    async def on_signal(self, r: dict, s: dict, key, ordered: bool) -> tuple[dict, list[str], str | None]:
+        """Un segnale nuovo: (impostazioni, righe per il registro, motivo per non aprirlo)."""
+        rules = self.active("signal")
+        if not rules:
+            return s, [], None
+        sig = self.eng.db.get(key) or {}
+        text = str(sig.get("text") or "")
+        entry = None
+        if any(x["if"].get("sl_size") for x in rules):
+            both = [x for x in (r.get("entry"), r.get("entry2")) if x]
+            entry = sum(both) / len(both) if both else await self.eng._price_now()
+        mine = [x for x in rules if await self._true(x, r, text, entry)]
+        skip = next((x for x in mine if x["do"] == "skip"), None)
+        if skip:
+            return s, [], f"è una tua regola («{self.text(skip)}»)"
+        told = []
+        lots = min((x for x in mine if x["do"] == "lots"), key=lambda x: x["percent"], default=None)
+        if lots and not ordered:                       # «il prossimo con metà lotto» detto adesso vince sulla regola
+            f = lots["percent"] / 100
+            small = s["lot_mode"] == "fixed" and s["fixed_lot"] * f < 0.01 - 1e-9
+            s = dict(s, fixed_lot=max(0.01, int(s["fixed_lot"] * f * 100 + 1e-6) / 100), risk_percent=s["risk_percent"] * f,
+                     risk_money=s["risk_money"] * f, claude_risk_pct=s["claude_risk_pct"] * f)
+            told.append(f"regola tua: lotto al {_g(lots['percent'])}%" + (" (più piccolo di 0,01 non si può)" if small else ""))
+        tps = next((x for x in mine if x["do"] == "tps"), None)
+        if tps:
+            sig["rule_tps"] = tps["tps"]               # resta scritto nel trade: vale anche dopo, finché è aperto
+            self.eng.db.save()
+            from .risk import with_plan
+            s = with_plan(s, sig)
+            told.append("regola tua: solo " + ", ".join(f"TP{x}" for x in tps["tps"]))
+        return s, told, None
+
+    async def on_order(self, r: dict, text: str) -> tuple[dict, str | None]:
+        """Mo chiede qualcosa sui trade aperti: (lettura, motivo per non farlo)."""
+        if r.get("also_breakeven"):                    # «prendete profitto e mettete a pareggio»: sono due richieste
+            for x in self.active("breakeven"):
+                if await self._true(x, r, text):
+                    r = dict(r, also_breakeven=False)
+        for x in self.active(KINDS.get(r["kind"], r["kind"])):
+            if await self._true(x, r, text):
+                if x["do"] == "skip":
+                    return r, f"è una tua regola («{self.text(x)}»)"
+                if x["do"] == "part":
+                    r = dict(r, percent=x["percent"])
+        return r, None
+
+    # ---------------------------------------------------------------- da sola, una volta al giorno
+    async def tick(self):
+        if not self.rows or not self.eng.mt5_connected() or not ((self.eng.state or {}).get("account") or {}).get("login"):
+            return
+        rows = self.active("always")
+        for r in self.active(*[x for x in ON if x != "always"]):       # «se oggi arrivo a +100»: si segna quando succede
+            if r["if"].get("today"):
+                self._reached(r)
+        for r in rows:
+            if r.get("done") == self._today() or not await self._true(r):
+                continue
+            if r not in self.rows or not r.get("active", True):        # tolta mentre controllavo
+                continue
+            r["done"] = self._today()                  # prima si segna: non può partire due volte
+            self.save()
+            await self._run(r)
+
+    async def _run(self, r: dict):
+        eng, what = self.eng, self.text(r)
+        tickets = [p["ticket"] for p in eng.my_positions()]
+        if not tickets and not (r["do"] == "close" and eng.my_orders()):
+            eng.ui.on_log(f"Regola tua: {what} → non c'era niente di aperto", "info")
+            return
+        res = await eng.button("breakeven", tickets) if r["do"] == "breakeven" else \
+            await eng.button("close", None if r["do"] == "close" else tickets, r.get("percent", 100))
+        eng.ui.on_log(f"Regola tua: {what}", "trade")
+        for x in res:
+            eng.ui.on_log(f"  → {x}", "trade")
+        from .buddy import _clean
+        ok = any(str(x).startswith(("OK", "[PROVA")) for x in res)
+        bad = next((str(x) for x in res if not str(x).startswith(("OK", "[PROVA"))), "")
+        line = f"📏 {html.escape(what)}" + (f"\n⚠️ {html.escape(_clean(bad))}" if bad and not ok else "")
+        eng.buddy.event(f"È scattata una regola che il capo aveva scritto: «{what}». Risultato: {_clean('; '.join(map(str, res)))}", line, line)
+
+    # ---------------------------------------------------------------- «voglio che…»
+    def _points(self) -> int:
+        sym = self.eng.resolve_symbol("XAUUSD") if self.eng.mt5_connected() else None
+        pt = self.eng._point(sym) if sym else 0
+        return round(1 / pt) if pt else 100
+
+    def _ask(self, text: str) -> dict | None:
+        """Bloccante. Claude si apre solo per questa domanda e poi si chiude."""
+        b, s = self.eng.buddy, self.eng.settings.get()
+        rows = []
+        for k, (_k, lab, kind, opts, _h) in SETS.items():
+            if k in QUIET:
+                continue
+            allowed = {"bool": "true/false", "tp_pick": "list of 1-5, [] = all", "str": "text"}.get(kind) or (
+                " | ".join(f"{json.dumps(o)} ({t})" for o, t in opts) if kind == "choice" else f"{opts[0]:g} to {opts[1]:g}")
+            rows.append(f"- {k}: {lab}. {allowed}. Now: {json.dumps(s.get(k), ensure_ascii=False)}")
+        mine = "\n".join(f"{r['id']}: {self.text(r)}" for r in self.rows) or "none"
+        old = "\n".join(f"{w}: {t}" for at, w, t in self.turns if time.time() - at < 600) or "none"
+        ses = b.make(b._exe[0], b.model, SYSTEM.replace("{PTS}", str(self._points())))
+        try:
+            raw = ses.ask(b._scrub(f"SETTINGS:\n{chr(10).join(rows)}\n\nHIS RULES:\n{mine}\n\nCONVERSATION:\n{old}\n\nHE WRITES:\n{text}"), TIMEOUT)
+            m = re.search(r"\{.*\}", raw or "", re.S)
+            d = json.loads(m.group(0), strict=False) if m else None
+            return d if isinstance(d, dict) else None
+        except Exception as e:      # noqa: BLE001
+            log.warning("regole: %s", e)
+            return None
+        finally:
+            ses.close()
+
+    async def hear(self, text: str):
+        """Una frase del capo: capisce, fa vedere cosa ha capito e chiede conferma. Non cambia niente da sola."""
+        a, b = self.eng.assistant, self.eng.buddy
+        text = " ".join(text.split())[:600]
+        if not b.on():
+            await a.say("Capo, per capire le regole a parole mi serve Claude, e adesso non è collegato. Riprova tra poco.")
+            return
+        d = await asyncio.to_thread(self._ask, text)
+        if d is None:
+            await a.say("Capo, Claude non mi ha risposto: riscrivimela tra un attimo. Non ho cambiato niente.")
+            return
+        self.turns.append((time.time(), "owner", text))
+        sets, new, lines, why = {}, [], [], ""
+        items = d.get("items") if isinstance(d.get("items"), list) else []
+        for it in items[:4]:
+            if isinstance(it, dict) and "set" in it:
+                k = it["set"]
+                v = value(k, it.get("value")) if k in SETS else None
+                if v is None:
+                    why = f"quel valore per «{label(k)}» non va bene" if k in SETS else "questa impostazione da qui non la posso toccare"
+                    break
+                sets[k] = v
+            else:
+                r, why = make(it)
+                if r is None:
+                    break
+                new.append(dict(r, said=text[:200]))
+        gone = [r for r in self.rows if r["id"] in (d.get("remove") if isinstance(d.get("remove"), list) else [])]
+        if not why and len(self.rows) - len(gone) + len(new) > MOST:
+            why = f"hai già {MOST} regole: togline una prima"
+        if why:
+            say = f"Capo, {why}. Me la ridici con un esempio?"
+            self.turns.append((time.time(), "you", say))
+            await a.say(html.escape(say, False))
+            return
+        now = self.eng.settings.get()
+        if "tp_pick" in sets:                          # i TP si scelgono in un posto solo: le altre scelte non devono tagliarli
+            sets = dict(sets, max_tps=0, multi_tp_mode="split")
+        lot = [k for k in ("fixed_lot", "risk_percent", "risk_money") if k in sets]
+        if len(lot) == 1 and "lot_mode" not in sets:   # «usa 0,02 lotti» mentre il lotto era in percentuale
+            sets = dict(sets, lot_mode="fixed" if lot[0] == "fixed_lot" else lot[0])
+        after = dict(now, **sets)
+        one_breakeven(after, sets)                     # un pareggio solo per volta: se ne accende uno, l'altro si spegne
+        diff = {k: v for k, v in after.items() if v != now.get(k)}
+        if not diff and not new and not gone:
+            say = d.get("say") if isinstance(d.get("say"), str) and d["say"].strip() else ""
+            say = b.polite(say or ("è già così, non devo cambiare niente." if sets else "non ho capito bene: me lo ridici con un esempio?"), 700)
+            self.turns.append((time.time(), "you", say))
+            await a.say(html.escape(say, False))
+            return
+        lines += [f"❌ Tolgo: {self.text(r)}" for r in gone]
+        lines += [f"⚙️ {html.escape(label(k), False)}: {shown(k, now.get(k))} → <b>{shown(k, v)}</b>" for k, v in diff.items()]
+        lines += [f"📏 <b>{html.escape(self.text(r), False)}</b>" for r in new]
+        self.turns.append((time.time(), "you", "asked to confirm: " + re.sub(r"<[^>]+>", "", "; ".join(lines))))
+        notes = await self._notes(new, after)
+        await a.ask("rule", None, "Capo, ho capito così:\n" + "\n".join(lines) + "".join(f"\nℹ️ {x}" for x in notes) + "\nConfermi?",
+                    data={"sets": diff, "was": {k: now.get(k) for k in diff}, "new": new, "gone": [r["id"] for r in gone]})
+
+    async def _notes(self, new: list[dict], s: dict) -> list[str]:
+        out = []
+        if s["lot_mode"] == "fixed" and s["fixed_lot"] > s["max_lot_per_trade"]:
+            out.append(f"Il tuo lotto massimo per posizione è {num(s['max_lot_per_trade'])}: sopra non vado finché non alzi anche quello.")
+        for r in new:
+            if r["do"] == "lots" and s["lot_mode"] == "fixed" and s["fixed_lot"] * r["percent"] / 100 < 0.01 - 1e-9:
+                out.append("Il lotto più piccolo è 0,01: con il tuo lotto di adesso questa regola non può ridurre niente. "
+                           "Per rischiare meno puoi dirmi «copia solo il TP1».")
+            if r["on"] == "always":
+                try:
+                    if await self._true(r):
+                        out.append("⚠️ Ci siamo già adesso: se confermi parte subito.")
+                except Exception as e:      # noqa: BLE001
+                    log.info("regola: %s", e)
+        return out
+
+    def confirm(self, data: dict) -> str:
+        """Il capo ha detto sì. Ritorna cosa scrivergli."""
+        eng = self.eng
+        sets = data.get("sets") or {}
+        if any(eng.settings[k] != v for k, v in (data.get("was") or {}).items()):
+            return "⚠️ Nel frattempo le impostazioni sono cambiate: ridimmelo, così non rovino niente."
+        if sets:
+            eng.settings.update(sets)
+            for k, v in sets.items():
+                eng.ui.on_log(f"Impostazione cambiata a parole: {label(k)} → {shown(k, v)}", "info")
+            eng.ui.on_status(eng.status_snapshot())
+        self.rows = [r for r in self.rows if r["id"] not in (data.get("gone") or [])]
+        for r in data.get("new") or []:
+            self.rows.append(dict(r, id=max([x["id"] for x in self.rows], default=0) + 1, active=True, t=time.time()))
+            eng.ui.on_log(f"Regola nuova: {self.text(r)}", "info")
+        self.save()
+        self.turns.clear()
+        n = len(data.get("new") or [])
+        return "✅ Fatto capo, " + ("vale da subito." if sets or n else "tolta.") + (
+            "\n<i>Le regole le trovi nell'app, oppure scrivimi «che regole ho?».</i>" if n else "")
+
+    def switch(self, i: int, on: bool) -> bool:
+        r = next((x for x in self.rows if x["id"] == i), None)
+        if r is None:
+            return False
+        r["active"] = bool(on)
+        if on and r["on"] == "always":                 # riaccesa: non chiude i trade in quel momento, riparte da domani
+            r["done"] = self._today()
+        self.eng.ui.on_log(f"Regola {'accesa' if on else 'spenta'}: {self.text(r)}", "info")
+        self.save()
+        return True
+
+    def remove(self, i: int) -> bool:
+        r = next((x for x in self.rows if x["id"] == i), None)
+        if r is None:
+            return False
+        self.rows = [x for x in self.rows if x["id"] != i]
+        self.eng.ui.on_log(f"Regola tolta: {self.text(r)}", "info")
+        self.save()
+        return True
+
+    # ---------------------------------------------------------------- per l'app
+    def view(self) -> dict:
+        return {"ver": self.ver, "claude": self.eng.buddy.on(), "now": self.now(self.eng.settings.get()),
+                "rules": [{"id": r["id"], "text": self.text(r), "said": r.get("said", ""), "on": r.get("active", True),
+                           "today": r.get("done") == self._today()} for r in self.rows]}
+
+    @staticmethod
+    def now(s: dict) -> list[list[str]]:
+        """Come lavora il programma adesso, in poche righe."""
+        lot = {"fixed": f"{num(s['fixed_lot'])} per posizione", "risk_percent": f"{_g(s['risk_percent'])}% del conto a segnale",
+               "risk_money": f"{_g(s['risk_money'])} a segnale"}[s["lot_mode"]]
+        be = f"da solo al TP{s['be_tp_n']}" if s["be_on_tp1"] else "da solo dopo un po' di guadagno" if s["be_after_points"] else \
+            "quando lo dice Mo" if s["follow_breakeven"] else "mai"
+        tps = {"split": shown("tp_pick", s["tp_pick"]), "first": "solo il primo", "last": "solo l'ultimo", "index": f"solo TP{s['tp_index']}"}[s["multi_tp_mode"]]
+        if s["max_tps"] and s["multi_tp_mode"] == "split" and not s["tp_pick"]:
+            tps = f"i primi {s['max_tps']}"
+        return [["Lotto", lot], ["TP copiati", tps], ["Pareggio", be], ["Quando Mo prende profitto", f"chiudo il {s['take_percent']}%" if s["follow_partial"] else "non lo seguo"],
+                ["Entrate in più di Mo", "le seguo" if s["follow_add_entry"] else "non le seguo"],
+                ["Direzione", {"both": "buy e sell", "buy": "solo buy", "sell": "solo sell"}[s["direction_filter"]]]]
