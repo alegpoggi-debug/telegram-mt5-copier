@@ -122,7 +122,7 @@ DEFAULTS = {
     "scale_in": False,               # entrate in più se il prezzo scende verso lo SL
     "scale_in_count": 2,             # quante entrate in più al massimo per segnale
     "scale_in_sl_points": 300,       # l'ultima entrata in più a questi punti dallo SL
-    "hustle_rr": 1.4,                # solo achustle VIP: non entra se TP/SL è più piccolo di così (0 = spento)
+    "hustle_min_rr": 0,              # solo achustle VIP: non entra se TP/SL è più piccolo di così (0 = spento, lo accende il capo)
     "scale_in_lot_pct": 100,         # lotto di ogni entrata in più, in % di quello della prima
     "zone_add": False,               # non più usata dalla 3.73: l'entrata in più si mette solo quando lo dice il canale
     "zone_add_lot_pct": 50,          # entrata in più chiesta dal canale: lotto in % della prima (minimo 0,01)
@@ -218,7 +218,7 @@ SCHEMA = {
         ("trailing_step_points", "Passo del trailing (punti)", "int", (1, 100000), None),
     ],
     "Gestione del rischio": [
-        ("hustle_rr", "Solo achustle VIP: rapporto minimo tra TP e SL", "float", (0, 10, 2),
+        ("hustle_min_rr", "Solo achustle VIP: rapporto minimo tra TP e SL", "float", (0, 10, 2),
          "1,4 = entra se il TP è almeno 1,4 volte lo SL (rapporto 1:1,4). 0 = spento. Mo non c'entra."),
         ("zone_add_lot_pct", "Entrata in più chiesta dal canale: lotto (% della prima)", "int", (10, 100), "Minimo 0,01."),
         ("zone_add_tp", "Entrata in più chiesta dal canale: TP", "choice", [(1, "TP1"), (2, "TP2")], None),

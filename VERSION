@@ -1,5 +1,10 @@
-3.93
-Adesso puoi copiare anche achustle VIP, insieme a Mo. Da achustle il programma entra solo se il rapporto tra SL e TP va bene.
+3.94
+Il rapporto minimo di achustle adesso parte spento: lo metti tu quando vuoi.
+- A parole: Impostazioni → Regole, scrivi per esempio «per achustle non entrare se il rapporto è sotto 1:1,4». Claude ti fa vedere cosa ha capito e vale dopo il tuo sì.
+- Oppure a mano: Impostazioni → Trading → Gestione del rischio.
+- Finché è spento, da achustle entra con qualsiasi rapporto, come da Mo.
+
+Nella 3.93 (si copia anche achustle VIP):
 - Per accenderlo: Impostazioni → Telegram, metti «Copia» su achustle. Lo riconosco dal nome («hustle»).
 - Rapporto minimo 1:1,4: con SL 70 e TP 100 pips entra, con SL 80 e TP 100 no. Lo cambi in Impostazioni → Trading → Gestione del rischio.
 - Se ci sono più TP conta il più lontano tra quelli che copi. Se manca lo SL o il TP aspetta che arrivi, senza non entra.

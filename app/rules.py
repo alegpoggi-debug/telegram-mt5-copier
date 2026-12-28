@@ -71,6 +71,10 @@ How to choose:
 - What cannot be written like this: "items" empty and in "say", in Italian, what you cannot do and the closest thing you can.
   Never replace his wish with a different one in silence.
 - One dollar of the gold price is {PTS} points; Mo's "pip" is a tenth of a dollar. Decimal comma in Italian: "0,02" is 0.02.
+- A second channel, "achustle" (achustle VIP), may be copied too. Only for it there is the setting hustle_min_rr: the smallest ratio between the
+  distance of the TP and the distance of the SL to open its signals. "1:1,4" or "SL 70 e TP 100 sì, SL 80 e TP 100 no" = 1.4; "1:2", "il TP almeno
+  il doppio dello SL" = 2; 0 = off. The program computes the ratio of each signal by itself, so this wish is always possible. The other settings
+  and the rules are for both channels: if he wants one of those, or the ratio, for a different channel only, say you cannot.
 - Fixed lots of 0.01 cannot be halved: still write the rule he asked for, the program explains it."""
 
 
@@ -185,6 +189,8 @@ def shown(key: str, v) -> str:
     kind, opts = SETS[key][2], SETS[key][3]
     if kind == "bool":
         return "sì" if v else "no"
+    if key == "hustle_min_rr":
+        return f"1:{_g(v)}" if v else "spento"
     if kind == "choice":
         return next((t for o, t in opts if o == v), str(v))
     if kind == "tp_pick":

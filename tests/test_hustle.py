@@ -9,13 +9,17 @@ from tests import test_fixes as F
 from tests.test_fixes import PASSED, check, msg
 
 from app import channels as C
+from app import rules as R
 from app.claude_reader import ClaudeReader
 from app.parser import parse_message
+from app.settings import DEFAULTS
 
 VIP = -100777
 
 
 def pure():
+    check(DEFAULTS['hustle_min_rr'] == 0, 'di partenza è spento: lo mette il capo')
+    check(R.value('hustle_min_rr', 1.4) == 1.4 and R.shown('hustle_min_rr', 1.4) == '1:1,4' and R.shown('hustle_min_rr', 0) == 'spento', 'si imposta a parole')
     for n in ("AC Hustle VIP", "achustle vip", "ACHUSTLE 🔥", "𝗔𝗖 𝗛𝘂𝘀𝘁𝗹𝗲 VIP", "Ac-Hustle_vip"):
         check(C.is_hustle(n) and C.who(n) == "achustle", f"riconosce {n}")
     for n in ("GTMoFx", "goldtradermo", "", None):
@@ -35,7 +39,7 @@ async def main():
     e.recent_ids[VIP] = collections.deque(maxlen=50)
 
     async def fresh(price=2000.0, **kw):
-        await L.reset(price, **kw)
+        await L.reset(price, **dict(dict(hustle_min_rr=1.4), **kw))
         e._low.clear()
 
     async def vip(text, edit=None):
@@ -72,10 +76,10 @@ async def main():
     await fresh(tp_pick=[1])
     t = await vip(sig(1993, 2005, 2015))
     check(not L.pos() and "TP 50 pips" in t, "conta solo i TP che si copiano", t)
-    await fresh(hustle_rr=0)
+    await fresh(hustle_min_rr=0)
     await vip(sig(1990, 2010))
     check(L.pos(), "spento: entra")
-    await fresh(hustle_rr=1.0)
+    await fresh(hustle_min_rr=1.0)
     await vip(sig(1990, 2010))
     check(L.pos(), "minimo cambiato a 1:1")
     # SL e TP nel messaggio dopo

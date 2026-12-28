@@ -1460,7 +1460,7 @@ class Engine:
         """Solo achustle VIP: il motivo per non entrare se il TP è troppo vicino rispetto allo SL. None = si può entrare.
         Conta il prezzo di entrata scritto (a metà, se è una fascia; quello di adesso, se non c'è) e il TP più lontano
         tra quelli che si copiano. SL e TP non si toccano mai per far tornare il conto."""
-        least = float(s.get("hustle_rr") or 0)
+        least = float(s.get("hustle_min_rr") or 0)
         if least <= 0 or s["reverse"] or not is_hustle(channel):
             return None
         both = [x for x in (r.get("entry"), r.get("entry2")) if x]
@@ -2372,7 +2372,7 @@ class Engine:
                 lines.append(f"Non verrebbe eseguito: {why}")
             for o in orders:
                 lines.append("Verrebbe inviato: " + _desc(o))
-            if float(settings.get("hustle_rr") or 0) > 0 and any(is_hustle(x) for x in self.channels.values()):
+            if float(settings.get("hustle_min_rr") or 0) > 0 and any(is_hustle(x) for x in self.channels.values()):
                 low = self.call(self._ratio_stop(r, settings, "achustle"), timeout=10) if self.loop is not None and self.loop.is_running() else None
                 lines.append("Se l'avesse scritto achustle: " + (f"non entrerei. {low[:1].upper() + low[1:]}" if low else
                                                                  "entrerei, il rapporto tra SL e TP va bene"))

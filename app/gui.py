@@ -1764,14 +1764,15 @@ class SettingsDialog(QDialog):
         self.sp_hustle.setSingleStep(0.1)
         self.sp_hustle.setPrefix("1 : ")
         self.sp_hustle.setSpecialValueText("Spento")
-        self.sp_hustle.setValue(float(s.get("hustle_rr", 1.4)))
+        self.sp_hustle.setValue(float(s.get("hustle_min_rr", 0)))
         _clean_spin(self.sp_hustle)
-        self._row(l8, "Solo achustle VIP: rapporto minimo", "Entra solo se il TP è abbastanza lontano rispetto allo SL. Con 1 : 1,4: SL 70 e "
+        self._row(l8, "Solo achustle VIP: rapporto minimo", "Spento finché non lo metti tu, qui o a parole in «Regole». Entra solo se il TP è abbastanza lontano rispetto allo SL. Con 1 : 1,4: SL 70 e "
                   "TP 100 pips entra, SL 80 e TP 100 no. Se ci sono più TP conta il più lontano tra quelli che copi. Mo resta com'è.",
                   self.sp_hustle)
         self.lbl_hustle = _label("", "muted", wrap=True)
         self.lbl_hustle.setTextFormat(Qt.RichText)
         l8.addWidget(self.lbl_hustle)
+        self.sp_hustle.valueChanged.connect(lambda _v: self._hustle_note())
         self._hustle_note()
         self.sw_add_entry = Switch(s["follow_add_entry"])
         self._row(l8, "Aggiungi un'entrata quando lo dice il canale", "Quando Mo scrive che sta aggiungendo entrate («placed my "
@@ -1908,6 +1909,9 @@ class SettingsDialog(QDialog):
 
     def _hustle_note(self):
         """Su quale canale vale il rapporto minimo: si riconosce dal nome."""
+        if not self.sp_hustle.value():
+            self.lbl_hustle.setText(_pill(AMBER, "Spento: da achustle entra con qualsiasi rapporto."))
+            return
         on = [str(c.get("name")) for c in self.s["tg_channels"] if is_hustle(c.get("name"))]
         self.lbl_hustle.setText(_pill(GREEN, "Vale per: " + html.escape(", ".join(on))) if on else
                                 _pill(AMBER, "Nessun canale acceso con «hustle» nel nome: accendi «Copia» su achustle nella pagina Telegram."))
@@ -1994,7 +1998,7 @@ class SettingsDialog(QDialog):
             "claude_risk": self.cb_risk.currentData(),
             "claude_risk_pct": round(self.sp_risk.value(), 1),
             "claude_risk_about": self.ed_risk.text().strip()[:300],
-            "hustle_rr": round(self.sp_hustle.value(), 2),
+            "hustle_min_rr": round(self.sp_hustle.value(), 2),
             "zone_add_lot_pct": self.sp_zadd_lot.value(),
             "zone_add_tp": self.cb_zadd_tp.currentData(),
             "scale_in": self.sw_scale.isChecked(),
