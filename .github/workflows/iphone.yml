@@ -43,9 +43,10 @@ jobs:
           xcrun simctl boot "$DEV" && xcrun simctl bootstatus "$DEV" -b
           APP=com.telegrammt5copier.phone
           xcrun simctl install "$DEV" build/Build/Products/Debug-iphonesimulator/Copier.app
-          (PHONE_PORT=47815 SIGNAL_AFTER=75 python -m tests.phone_demo 300 > out/mac.log 2>&1 &)
+          (PHONE_PORT=47815 SIGNAL_AFTER=60 python -m tests.phone_demo 400 > out/mac.log 2>&1 &)
           SIMCTL_CHILD_PAIR=no xcrun simctl launch "$DEV" $APP; sleep 15
           xcrun simctl io "$DEV" screenshot out/1-collega.png; xcrun simctl terminate "$DEV" $APP
+          for i in $(seq 1 90); do grep -q '^PORT ' out/mac.log && break; sleep 1; done
           LINK=$(grep -m1 '^LINK ' out/mac.log | cut -d' ' -f2-)
           # un Mac falso: stesso indirizzo e stessa chiave, ma l'impronta del certificato non torna. Non deve entrare
           FALSO=$(python -c "import sys,json,base64; a,d=sys.argv[1].split('d='); j=json.loads(base64.urlsafe_b64decode(d+'==')); j['f']='0'*64; print(a+'d='+base64.urlsafe_b64encode(json.dumps(j).encode()).decode().rstrip('='))" "$LINK")
@@ -59,7 +60,7 @@ jobs:
       - name: Pubblica
         if: always()
         run: |
-          ls -la out
+          find out -size 0 -delete; ls -la out
           gh release view "$TAG" >/dev/null 2>&1 || gh release create "$TAG" --target "$GITHUB_SHA" --prerelease --title "App per iPhone" \
             --notes "Copier.ipa si installa con AltStore o Sideloadly e il proprio Apple ID. Per collegarla: nel programma sul Mac, Impostazioni → iPhone."
           if [ "$TAG" = iphone ]; then test -f out/Copier.ipa && gh release upload "$TAG" out/Copier.ipa --clobber
