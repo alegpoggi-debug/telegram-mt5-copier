@@ -213,8 +213,8 @@ async def main():
     from app.rules import make
     e.rules.rows = [dict(make({"on": "signal", "if": {"side": "sell"}, "do": "skip"})[0], id=1, active=True, said="solo buy")]
     e.rules.save()
-    v = json.loads((await c.get("/api/rules"))[1])
-    check(v["rules"][0]["on"] and "SELL" in v["rules"][0]["text"] and dict(v["now"])["Lotto"].startswith("0,02"), "le regole e come lavora adesso", v)
+    rv = json.loads((await c.get("/api/rules"))[1])
+    check(rv["rules"][0]["on"] and "SELL" in rv["rules"][0]["text"] and dict(rv["now"])["Lotto"].startswith("0,02"), "le regole e come lavora adesso", rv)
     st, r = await c.post("/api/ruleset", {"id": 1, "on": False})
     check(r["ok"] and not r["view"]["rules"][0]["on"] and not e.rules.active("signal"), "si spegne dall'app")
     for bad in ({"id": "1"}, {"id": 1, "on": "no"}, {"id": True}, {}, {"id": 77}):
