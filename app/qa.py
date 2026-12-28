@@ -202,6 +202,10 @@ SETTINGS: list[tuple[str, str, str, list[str], str]] = [
     ("symbol_aliases", "Nomi alternativi dei simboli", NOGUI, ["nomi alternativi", "alias", "nome del simbolo",
      "simbolo non trovato"], "Se il canale chiama uno strumento con un nome diverso dal tuo broker (es. GOLD → "
      "XAUUSD.m): di solito il programma lo trova da solo."),
+    ("hustle_rr", "Rapporto minimo per achustle VIP", TRADING + " → Gestione del rischio",
+     ["rapporto minimo", "rapporto rischio rendimento", "rischio rendimento", "risk reward", "achustle"],
+     "Solo per achustle: non entra se il TP è troppo vicino rispetto allo SL. Con 1,4 un segnale con SL 70 e TP 100 pips entra, con SL 80 "
+     "e TP 100 no. 0 = spento."),
     ("scale_in", "Entrate in più verso lo Stop Loss", TRADING + " → Gestione del rischio",
      ["entrate in piu", "entrata in piu verso lo sl", "mediare", "aggiungere entrate", "scale in", "piu entrate"],
      "Dopo l'entrata mette ordini in attesa più vicini allo Stop Loss, con lo stesso SL e gli stessi TP: se il prezzo "

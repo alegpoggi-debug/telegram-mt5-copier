@@ -15,6 +15,7 @@ import time
 import urllib.parse
 import urllib.request
 
+from .channels import who
 from .config import DATA_DIR
 
 log = logging.getLogger(__name__)
@@ -188,11 +189,11 @@ class Notifier:
         if self.engine.buddy.on(s):                    # lo racconta Claude; questa notifica resta di riserva
             legs = "; ".join(f"{num(float(r.get('volume') or o.get('volume') or 0))} lotti con TP {price(o.get('tp'))}" for o, r in opened)
             why = (sig.get("plan") or {}).get("why")
-            fact = (f"{'Messo un ordine in attesa' if pending else 'Aperto un trade'} {side} {o0['symbol']} come ha chiesto Mo: {legs}; prezzo "
+            fact = (f"{'Messo un ordine in attesa' if pending else 'Aperto un trade'} {side} {o0['symbol']} come ha chiesto {who(sig.get('channel'))}: {legs}; prezzo "
                     f"{price(float(r0.get('price') or o0.get('price') or 0))}, SL {price(o0.get('sl'))}"
                     + (f"; lotti e TP scelti per tenere basso il rischio: {why}" if why else "")
                     + (f"; {len(orders) - len(opened)} posizioni non aperte (rifiutate da MetaTrader)" if len(orders) > len(opened) else "")
-                    + f". Messaggio di Mo: «{' '.join(str(sig.get('text') or '').split())[:300]}»")
+                    + f". Messaggio di {who(sig.get('channel'))}: «{' '.join(str(sig.get('text') or '').split())[:300]}»")
             line = "\n".join([lines[0]] + lines[2:4] + ([quote(sig["text"], 5)] if sig.get("text") else []))
             self.engine.buddy.event(fact, line, "\n".join(lines), buttons)
             return

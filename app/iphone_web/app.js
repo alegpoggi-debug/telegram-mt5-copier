@@ -306,13 +306,14 @@ function drawMo(d) {
   days.replaceChildren(...d.days.map(x => { const b = el('button', x === d.day ? 'on' : '', dayName(x)); b.onclick = () => { moDay = x === d.days[0] ? '' : x; loadMo(); }; return b; }));
   days.scrollLeft = at;
   for (const b of $('only').children) b.className = (b.dataset.all === '1') === moAll ? 'on' : '';
+  document.querySelector('#mo h1').textContent = d.items.some(e => e.chan !== 'Mo') ? 'Messaggi dei canali' : 'Messaggi di Mo';
   $('cards').replaceChildren(...d.items.map(moCard));
   if (!d.items.length) $('cards').append(el('div', 'nothing', !d.day ? 'Ancora nessun messaggio. Quando Mo scrive, lo trovi qui con quello che ho fatto.' : moAll ? 'Nessun messaggio.' : 'Nessun ordine in questo giorno. Tocca «Tutti» per vedere anche i commenti.'));
 }
 for (const b of $('only').children) b.onclick = () => { moAll = b.dataset.all === '1'; loadMo(); };
 function moCard(e) {
   const c = el('div', 'card'), top = el('div', 'top'), end = ends[e.key];
-  top.append(el('b', '', 'Mo'), el('i', '', new Date(e.t * 1000).toLocaleTimeString('it-IT', { hour: '2-digit', minute: '2-digit' }) + (e.edited ? ' · modificato' : '')), el('span', 'tag ' + e.state, e.word));
+  top.append(el('b', '', e.chan), el('i', '', new Date(e.t * 1000).toLocaleTimeString('it-IT', { hour: '2-digit', minute: '2-digit' }) + (e.edited ? ' · modificato' : '')), el('span', 'tag ' + e.state, e.word));
   const dl = el('dl'), dd = (name, ...what) => { const x = el('dd'); x.append(...what); dl.append(el('dt', '', name), x); };
   dd(e.who === 'Claude' ? 'Claude ha capito' : 'Il programma ha capito', e.read + (e.why ? ` (${e.why})` : ''));
   if (e.did.length) { const ul = el('ul'); for (const x of e.did) ul.append(el('li', '', x)); dd('Cosa ho fatto', ul); }

@@ -11,6 +11,7 @@ import re
 import threading
 import time
 
+from .channels import HUSTLE, is_hustle
 from .claude_reader import RECENT, RECENT_HOURS
 from .parser import LEVELS_WAIT, complete_signal, describe, find_duplicate, fingerprint, parse_message
 
@@ -248,6 +249,8 @@ class Replay:
                     break
                 tape = tapes.setdefault(m["cid"], Tape(s))
                 ctx = tape.context(m["t"], texts.get((m["cid"], m["reply"])))
+                if is_hustle(eng.channels.get(m["cid"])):
+                    ctx["style"] = HUSTLE
                 trades = tape.describe()
                 r, note = claude.read(m["text"], s, ctx, parse_message(m["text"], s, symbols))
                 if note.endswith("ha letto il programma") and not note.startswith("risposta"):

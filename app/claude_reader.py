@@ -566,6 +566,8 @@ class ClaudeReader:
             head += f"\nTHE MESSAGE REPLIES TO: {ctx['reply'][:400]}"
         if ctx.get("edited"):
             head += "\nThe channel has just edited this message; this is the new text."
+        if ctx.get("style"):
+            head = ctx["style"] + "\n\n" + head
         return f"{head}\n<message>\n{(text or '')[:3000]}\n</message>"
 
     def read(self, text: str, s: dict, ctx: dict, mine: dict) -> tuple[dict, str]:

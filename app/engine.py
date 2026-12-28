@@ -14,6 +14,7 @@ from pathlib import Path
 
 from . import risk as risk_mod
 from .bridge import Bridge, BridgeError, find_common_files_dir
+from .channels import HUSTLE, is_hustle, ratio, who
 from .claude_reader import RECENT, RECENT_HOURS, outcome
 from .config import DATA_DIR
 from .parser import (LEVELS_WAIT, complete_signal, describe, entry_window, find_duplicate, fingerprint, first_tp,
@@ -132,6 +133,7 @@ class Engine:
         from .risk import RiskBrain
         self.risk = RiskBrain(self)                              # sperimentale: Claude gestisce il rischio
         from .rules import Rules
+        self._low: dict = {}                    # segnali di achustle saltati per il rapporto: (canale, messaggio) → quando
         self.rules = Rules(self)                                 # le regole del capo scritte a parole
         self.claude.rules = lambda: self.diary.rules_text() + (
             risk_mod.RULES if risk_mod.mode(self.settings.get()) != "off" else "") + self.rules.prompt()
@@ -598,7 +600,7 @@ class Engine:
         if skip:
             results = [skip]
         else:
-            self._show("doing", r, describe(r))
+            self._show("doing", r, describe(r), who(channel))
             try:
                 results = await self.process(r, s, cid, channel, m.id, getattr(m, "reply_to_msg_id", None), text,
                                              edited)
@@ -612,7 +614,7 @@ class Engine:
                     self.done_msgs.popitem(last=False)
         for x in results:
             self.ui.on_log(f"  → {x}", "trade")
-        self._tell("channel_did", r, text, results, describe(r))
+        self._tell("channel_did", r, text, results, describe(r), who(channel))
         # diario degli ultimi messaggi (solo lettura: serve all'assistente per rispondere ai «perché?»)
         self.journal.append({"t": time.time(), "channel": channel, "text": text[:600], "kind": r.get("kind"),
                              "reading": describe(r) + (f" · Claude: {note}" if note else ""),
@@ -620,7 +622,7 @@ class Engine:
         try:
             key = self.db.by_message(cid, m.id)[0] or (before[0][0] if before else None)
             self.diary.add(text=text, kind=r.get("kind"), read=describe(r), why=note, did=[str(x)[:300] for x in results][:12],
-                           trades=[x[1] for x in before], key=key, edited=edited)
+                           trades=[x[1] for x in before], key=key, edited=edited, chan=who(channel))
         except Exception:       # noqa: BLE001 - il diario non deve mai fermare la copia
             log.exception("diario")
 
@@ -647,6 +649,8 @@ class Engine:
         """Quello che serve a Claude per capire: operazioni aperte del canale, segnale che aspetta SL e TP, messaggio a
         cui risponde. Mai conto, nome, server, saldo o password."""
         ctx: dict = {"trades": [], "edited": edited, "risk": self.risk.context(self.settings_for(cid))}
+        if is_hustle(self.channels.get(cid)):
+            ctx["style"] = HUSTLE
         mine = max(self._channel_signals(cid), default=None)
         ctx["owner"] = risk_mod.choices(self.settings_for(cid), self.db.get(mine) if mine else None)
         for k, t in sorted(self._channel_signals(cid).items(), key=lambda x: -x[0])[:4]:
@@ -788,6 +792,7 @@ class Engine:
             return mine + [f"NON eseguito: {stop}"]
         mine += more
         s, told, stop = await self.risk.apply(r, s, key)
+        stop = stop or await self._ratio_stop(r, s, (self.db.get(key) or {}).get("channel"))      # con i TP scelti alla fine
         if stop:
             return mine + [f"NON eseguito: {stop}"]
         return mine + told + await self.open_signal(r, s, key) + await self._place_scale_ins(key, s)
@@ -796,6 +801,9 @@ class Engine:
         kind = r["kind"]
         if kind == "signal":
             key, existing = self.db.by_message(cid, msg_id)
+            if existing and edited and key in self._gates and (low := await self._ratio_stop(r, s, channel)):
+                self._gates[key].update(stop=low, r=None)
+                return [f"il canale ha corretto il segnale che aspettava il prezzo: non lo apro più, {low}"]
             if existing and edited and key in self._gates:
                 self._gates[key].update(stop="il canale ha corretto il segnale", r=r)
                 existing.update({k: r.get(k) for k in ("side", "symbol", "sl", "tps", "entry", "entry2")})
@@ -825,13 +833,22 @@ class Engine:
                 self.waiting[cid] = {"t": time.time(), "r": dict(r), "msg_id": msg_id, "text": text}
                 return [f"segnale senza Stop Loss: aspetto {LEVELS_WAIT // 60} minuti che il canale mandi SL e TP "
                         "nel messaggio dopo (se non arrivano non apro niente)"]
+            low = await self._ratio_stop(r, s, channel)
+            if low:
+                again, self._low[(cid, msg_id)] = (cid, msg_id) in self._low, time.time()
+                if not r.get("tps") and not r.get("tp_pips") and not edited:      # il TP può arrivare nel messaggio dopo
+                    self.waiting[cid] = {"t": time.time(), "r": dict(r), "msg_id": msg_id, "text": text, "tp": True}
+                    return [f"segnale senza Take Profit: per il rapporto aspetto {LEVELS_WAIT // 60} minuti che il canale lo mandi"]
+                return [f"messaggio modificato, ancora no: {low}" if again else f"NON eseguito: {low}"]
+            if edited and time.time() - self._low.get((cid, msg_id), time.time()) > LEVELS_WAIT:
+                return ["segnale corretto dal canale troppo tardi: non lo apro"]
             key = self.db.new(channel, cid, msg_id, text, r)
             # da qui «CLOSE ALL», «SET BREAKEVEN»… parlano del segnale nuovo: non sono il doppione di quelli di prima
             self._seen = {k: t for k, t in self._seen.items() if k[0] == "signal" or k[1] != cid}
             return await self._open_planned(r, s, key)
         if kind in ("none", "ignore"):
             return []
-        if not (kind in ("levels", "move_sl") and cid in self.waiting):        # quelli completano un segnale, non lo cambiano
+        if not (kind in ("levels", "move_sl", "move_tp") and cid in self.waiting):        # quelli completano un segnale, non lo cambiano
             try:
                 r, stop = await self.rules.on_order(r, text)
             except Exception:       # noqa: BLE001 - qui si segue Mo: sono messaggi che proteggono i trade aperti
@@ -840,13 +857,26 @@ class Engine:
             if stop:
                 return [f"NON eseguito: {stop}"]
         w = self.waiting.get(cid)
-        if w and kind in ("levels", "move_sl"):
+        if w and w.get("tp") and kind in ("levels", "move_tp") and time.time() - w["t"] <= LEVELS_WAIT and reply_id in (None, w["msg_id"]):
+            # achustle: aveva già lo SL, mancava solo il TP
+            self.waiting.pop(cid, None)
+            r2 = dict(w["r"], tps=list(r.get("tps") or []) or [r["new_tp"]] if r.get("tps") or r.get("new_tp") else [],
+                      tp_pips=r.get("tp_pips"), sl=r["sl"] if r.get("sl") is not None else w["r"].get("sl"))
+            low = await self._ratio_stop(r2, s, channel)
+            if low:
+                return [f"NON eseguito: {low}"]
+            key = self.db.new(channel, cid, w["msg_id"], w["text"] + "\n" + text, r2)
+            return ["segnale completato con il TP del messaggio dopo"] + await self._open_planned(r2, s, key)
+        if w and not w.get("tp") and kind in ("levels", "move_sl"):
             age = time.time() - w["t"]
             if age <= LEVELS_WAIT and reply_id in (None, w["msg_id"]):
                 self.waiting.pop(cid, None)
                 r2, why = complete_signal(w["r"], r)
                 if why:
                     return [f"livelli per il segnale senza SL non validi ({why}): non apro niente"]
+                low = await self._ratio_stop(r2, s, channel)
+                if low:
+                    return [f"NON eseguito: {low}"]
                 key = self.db.new(channel, cid, w["msg_id"], w["text"] + "\n" + text, r2)
                 return ["segnale completato con SL e TP del messaggio dopo"] + await self._open_planned(
                     dict(r2, plan=r.get("plan"), own=w["r"]["own"] + r["own"] if isinstance(w["r"].get("own"), list)
@@ -1425,6 +1455,33 @@ class Engine:
         sig["add_entries"] = dict(sig.get("add_entries") or {}, **{str(t): price for t in new_t})   # per il pareggio
         self.db.save()
         return [f"entrata in più sul segnale #{key} ({otype} a {price:g}, valida finché il segnale è aperto)"] + out
+
+    async def _ratio_stop(self, r, s, channel) -> str | None:
+        """Solo achustle VIP: il motivo per non entrare se il TP è troppo vicino rispetto allo SL. None = si può entrare.
+        Conta il prezzo di entrata scritto (a metà, se è una fascia; quello di adesso, se non c'è) e il TP più lontano
+        tra quelli che si copiano. SL e TP non si toccano mai per far tornare il conto."""
+        least = float(s.get("hustle_rr") or 0)
+        if least <= 0 or s["reverse"] or not is_hustle(channel):
+            return None
+        both = [x for x in (r.get("entry"), r.get("entry2")) if x]
+        entry = sum(both) / len(both) if both else None
+        sym = self.resolve_symbol(r.get("symbol") or "")
+        if entry is None and sym and (r.get("sl") is not None or r.get("tps")):
+            q = await self._quote(sym) if self.bridge is not None else None
+            entry = (q[1] if r["side"] == "buy" else q[0]) if q else None
+        got = ratio(r["side"], entry, r.get("sl"), chosen_tps(s, list(r.get("tps") or [])), r.get("sl_pips"),
+                    chosen_tps(s, list(r.get("tp_pips") or [])), 10 * ((self._point(sym) if sym else 0) or 0.01))
+        if got is None:
+            return "non posso calcolare il rapporto tra SL e TP (manca " + (
+                "lo SL" if r.get("sl") is None and not r.get("sl_pips") else
+                "il TP" if not r.get("tps") and not r.get("tp_pips") else "il prezzo") + "): da achustle senza non entro"
+        down, up = got
+        if down > 0 and up / down >= least - 1e-6:
+            return None
+        if down <= 0 or up <= 0:
+            return "SL o TP dalla parte sbagliata del prezzo: da achustle non entro"
+        low = f"{int(up / down * 100 + 1e-6) / 100:.2f}".replace(".", ",")
+        return f"SL {down:.0f} pips, TP {up:.0f} pips: rapporto 1:{low}, per achustle il minimo è 1:{least:g}".replace(f"1:{least:g}", "1:" + f"{least:g}".replace(".", ","))
 
     def _same_open(self, r, cid) -> int | None:
         """Il segnale del canale, ancora aperto, con gli stessi valori di questo."""
@@ -2315,6 +2372,10 @@ class Engine:
                 lines.append(f"Non verrebbe eseguito: {why}")
             for o in orders:
                 lines.append("Verrebbe inviato: " + _desc(o))
+            if float(settings.get("hustle_rr") or 0) > 0 and any(is_hustle(x) for x in self.channels.values()):
+                low = self.call(self._ratio_stop(r, settings, "achustle"), timeout=10) if self.loop is not None and self.loop.is_running() else None
+                lines.append("Se l'avesse scritto achustle: " + (f"non entrerei. {low[:1].upper() + low[1:]}" if low else
+                                                                 "entrerei, il rapporto tra SL e TP va bene"))
         return "\n".join(lines)
 
 

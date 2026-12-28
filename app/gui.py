@@ -18,6 +18,7 @@ from PySide6.QtWidgets import (
 )
 
 from . import updater
+from .channels import is_hustle
 from .bridge import find_common_files_dir
 from .mt5_install import install_ea
 
@@ -1238,7 +1239,7 @@ class SettingsDialog(QDialog):
         head.addWidget(self.btn_restore)
         head.addWidget(_btn("Aggiorna elenco", lambda: self.load_channels(quiet=False), "ghost"))
         ch.addLayout(head)
-        ch.addWidget(_label("Accendi «Copia» sul canale da seguire (GTMoFx): il programma esegue i suoi segnali con le "
+        ch.addWidget(_label("Accendi «Copia» sui canali da seguire (GTMoFx e achustle VIP): il programma esegue i loro segnali con le "
                             "impostazioni della pagina Trading. 🗑 toglie un canale dall'elenco. Le scelte si salvano "
                             "subito.", "muted", wrap=True))
         self.ed_filter = QLineEdit()
@@ -1304,6 +1305,8 @@ class SettingsDialog(QDialog):
         chans = self._checked_channels()
         self.engine.settings.update({"tg_channels": chans})
         self.s["tg_channels"] = chans
+        if hasattr(self, "lbl_hustle"):
+            self._hustle_note()
         try:
             self.engine.call(self.engine.reload_channels(), timeout=30)
         except Exception:
@@ -1755,6 +1758,21 @@ class SettingsDialog(QDialog):
         # gestione del rischio (3.68): entrate in più e chiusura delle entrate più alte
         c8, l8 = _card(spacing=14)
         l8.addWidget(_label("GESTIONE DEL RISCHIO", "section"))
+        self.sp_hustle = QDoubleSpinBox()
+        self.sp_hustle.setRange(0, 10)
+        self.sp_hustle.setDecimals(2)
+        self.sp_hustle.setSingleStep(0.1)
+        self.sp_hustle.setPrefix("1 : ")
+        self.sp_hustle.setSpecialValueText("Spento")
+        self.sp_hustle.setValue(float(s.get("hustle_rr", 1.4)))
+        _clean_spin(self.sp_hustle)
+        self._row(l8, "Solo achustle VIP: rapporto minimo", "Entra solo se il TP è abbastanza lontano rispetto allo SL. Con 1 : 1,4: SL 70 e "
+                  "TP 100 pips entra, SL 80 e TP 100 no. Se ci sono più TP conta il più lontano tra quelli che copi. Mo resta com'è.",
+                  self.sp_hustle)
+        self.lbl_hustle = _label("", "muted", wrap=True)
+        self.lbl_hustle.setTextFormat(Qt.RichText)
+        l8.addWidget(self.lbl_hustle)
+        self._hustle_note()
         self.sw_add_entry = Switch(s["follow_add_entry"])
         self._row(l8, "Aggiungi un'entrata quando lo dice il canale", "Quando Mo scrive che sta aggiungendo entrate («placed my "
                   "last entries here»), entra anche lui con lo SL del segnale, anche se Mo non lo ripete. Una sola per segnale, "
@@ -1888,6 +1906,12 @@ class SettingsDialog(QDialog):
         lay.addStretch(1)
         return w
 
+    def _hustle_note(self):
+        """Su quale canale vale il rapporto minimo: si riconosce dal nome."""
+        on = [str(c.get("name")) for c in self.s["tg_channels"] if is_hustle(c.get("name"))]
+        self.lbl_hustle.setText(_pill(GREEN, "Vale per: " + html.escape(", ".join(on))) if on else
+                                _pill(AMBER, "Nessun canale acceso con «hustle» nel nome: accendi «Copia» su achustle nella pagina Telegram."))
+
     def _toggle_more(self):
         show = self.more_wrap.isHidden()
         self.more_wrap.setVisible(show)
@@ -1970,6 +1994,7 @@ class SettingsDialog(QDialog):
             "claude_risk": self.cb_risk.currentData(),
             "claude_risk_pct": round(self.sp_risk.value(), 1),
             "claude_risk_about": self.ed_risk.text().strip()[:300],
+            "hustle_rr": round(self.sp_hustle.value(), 2),
             "zone_add_lot_pct": self.sp_zadd_lot.value(),
             "zone_add_tp": self.cb_zadd_tp.currentData(),
             "scale_in": self.sw_scale.isChecked(),

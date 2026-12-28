@@ -212,7 +212,7 @@ def card(e: dict) -> dict:
         read = "non è un'istruzione, solo un commento"
     why = "" if "ha letto il programma" in str(e.get("why")) else re.sub(r"^\d+[.,]\d+ s( · )?", "", str(e.get("why") or "")).split(" · il programma")[0]
     return {"id": e["id"], "t": e["t"], "text": e.get("text", ""), "edited": bool(e.get("edited")), "read": read[:1].upper() + read[1:], "why": why,
-            "did": plain(e.get("did") or []), "state": state, "word": word, "key": e.get("key") if not quiet else None,
+            "did": plain(e.get("did") or []), "state": state, "word": word, "key": e.get("key") if not quiet else None, "chan": e.get("chan") or "Mo",
             "who": "programma" if "ha letto il programma" in str(e.get("why")) or not e.get("why") else "Claude"}
 
 
@@ -289,7 +289,7 @@ class Phone:
         chans = self.eng.channels
         self.feed.add("mo", body, t, ref=ref, name="Mo" if len(chans) <= 1 else str(chans.get(cid, "Mo")))
 
-    def doing(self, r: dict, read: str):
+    def doing(self, r: dict, read: str, name: str = "Mo"):
         """Prima di eseguire: due parole subito, scritte dal programma (Claude racconta dopo, l'ordine non aspetta nessuno)."""
         if not self.on or r.get("kind") in ("none", "ignore", "tp_hit"):
             return
@@ -297,10 +297,10 @@ class Phone:
             sl = f" con SL {r['sl']:g}" if r.get("sl") is not None else ""
             n = len(r.get("tps") or [])
             tp = f" e {n} TP" if n > 1 else f" e TP {r['tps'][0]:g}" if n else ""
-            say = f"⚡ Capo, Mo chiama un <b>{str(r['side']).upper()}</b>{sl}{tp}: me ne occupo subito."
+            say = f"⚡ Capo, {name} chiama un <b>{str(r['side']).upper()}</b>{sl}{tp}: me ne occupo subito."
         else:
             what = re.sub(r"^(Gestione|Livelli):\s*", "", read)
-            say = f"⚡ Capo, Mo chiede: <b>{html.escape(what, False)}</b>. Me ne occupo."
+            say = f"⚡ Capo, {name} chiede: <b>{html.escape(what, False)}</b>. Me ne occupo."
         self.feed.add("claude", say)
 
     def told(self, text: str, markup=None, ref=None):

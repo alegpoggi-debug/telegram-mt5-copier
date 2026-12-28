@@ -1,5 +1,12 @@
-3.92
-Le regole scritte a parole adesso stanno qui sul Mac: Impostazioni → Regole. Sul telefono la pagina non c'è più.
+3.93
+Adesso puoi copiare anche achustle VIP, insieme a Mo. Da achustle il programma entra solo se il rapporto tra SL e TP va bene.
+- Per accenderlo: Impostazioni → Telegram, metti «Copia» su achustle. Lo riconosco dal nome («hustle»).
+- Rapporto minimo 1:1,4: con SL 70 e TP 100 pips entra, con SL 80 e TP 100 no. Lo cambi in Impostazioni → Trading → Gestione del rischio.
+- Se ci sono più TP conta il più lontano tra quelli che copi. Se manca lo SL o il TP aspetta che arrivi, senza non entra.
+- Quando salta un segnale ti dice perché, con i pips e il rapporto. I trade già aperti non li tocca.
+- Mo resta com'è: per lui il rapporto non conta. Nei messaggi del bot e dell'app adesso c'è scritto chi dei due ha parlato.
+
+Nella 3.92 (regole a parole nelle Impostazioni del Mac):
 - Scrivi come parli: «usa 0,02 lotti», «se Mo scrive high risk metti metà lotto», «il venerdì dopo le 18 non aprire niente».
 - Claude ti fa vedere cosa ha capito. Premi «Sì, va bene» e vale da subito; premi «Annulla» e non cambia niente.
 - Le impostazioni semplici cambiano da sole nella pagina Trading. Le regole restano in un elenco: le spegni o le togli quando vuoi.

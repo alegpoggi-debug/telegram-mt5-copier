@@ -476,9 +476,12 @@ def main():
     check(d.sw_scale.isChecked() and d.sp_scale_n.value() == 3 and d.cb_top.currentData() == "back", "riaprendo si rivede")
     d.sw_add_entry.setChecked(True)
     d.sp_zadd_lot.setValue(40)
+    check(d.sp_hustle.value() == 1.4, "achustle: rapporto minimo 1:1,4 di partenza")
+    d.sp_hustle.setValue(1.6)
     d.cb_zadd_tp.setCurrentIndex(d.cb_zadd_tp.findData(2))
     d.cb_be.setCurrentIndex(d.cb_be.findData("tp2"))
     d.save()
+    check(eng.settings["hustle_rr"] == 1.6, "achustle: rapporto salvato")
     zk = ("follow_add_entry", "zone_add_lot_pct", "zone_add_tp", "be_tp_n", "be_on_tp1", "follow_breakeven", "be_after_points")
     check([eng.settings[k] for k in zk] == [True, 40, 2, 2, True, False, 0], "entrata del canale e pareggio al TP2: salvati")
     keys += zk
