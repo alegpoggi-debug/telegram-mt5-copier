@@ -1,5 +1,5 @@
 # Costruisce l'app per iPhone (.ipa senza firma: la firma la mette AltStore o Sideloadly con il tuo Apple ID)
-# e la prova su un iPhone simulato con dati finti. Sul ramo main la pubblica come "iphone", altrove come "iphone-prova".
+# e la prova su un iPhone simulato con dati finti. Se la prova va bene pubblica la IPA come "iphone"; foto e registri in "iphone-prova".
 name: App iPhone
 on:
   push:
@@ -16,7 +16,6 @@ jobs:
     timeout-minutes: 55
     env:
       GH_TOKEN: ${{ github.token }}
-      TAG: ${{ github.ref == 'refs/heads/main' && 'iphone' || 'iphone-prova' }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -58,11 +57,14 @@ jobs:
           xcrun simctl io "$DEV" screenshot out/4-app.png
           xcrun simctl spawn "$DEV" log show --last 4m --style compact --predicate 'process == "Copier" OR process CONTAINS "WebKit"' 2>/dev/null | grep -i "error\|fail\|denied\|policy" | tail -80 > out/telefono.log || true
           sed -i '' 's/^LINK .*/LINK (nascosto)/' out/mac.log
-      - name: Pubblica
+      - name: Foto e registri della prova
         if: always()
         run: |
           find out -size 0 -delete; ls -la out
-          gh release view "$TAG" >/dev/null 2>&1 || gh release create "$TAG" --target "$GITHUB_SHA" --prerelease --title "App per iPhone" \
+          gh release view iphone-prova >/dev/null 2>&1 || gh release create iphone-prova --target "$GITHUB_SHA" --prerelease --title "Prove dell'app per iPhone" --notes "Dati finti."
+          gh release upload iphone-prova out/* --clobber
+      - name: Pubblica la IPA
+        run: |
+          gh release view iphone >/dev/null 2>&1 || gh release create iphone --target "$GITHUB_SHA" --prerelease --title "App per iPhone" \
             --notes "Copier.ipa si installa con AltStore o Sideloadly e il proprio Apple ID. Per collegarla: nel programma sul Mac, Impostazioni → iPhone."
-          if [ "$TAG" = iphone ]; then test -f out/Copier.ipa && gh release upload "$TAG" out/Copier.ipa --clobber
-          else gh release upload "$TAG" out/* --clobber; fi
+          gh release upload iphone out/Copier.ipa --clobber

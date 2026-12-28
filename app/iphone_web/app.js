@@ -121,9 +121,13 @@ const items = new Map();
 let bottom = true;
 const feed = $('feed'), typing = el('div', 'typing', 'Claude sta scrivendo…');
 typing.hidden = true; feed.append(typing);
-feed.onscroll = () => { bottom = feed.scrollHeight - feed.scrollTop - feed.clientHeight < 60; $('down').hidden = bottom; };
+let tall = 0;                         // se cambia l'altezza della chat (tastiera, trade, telefono girato) si resta in fondo
+const keep = () => { tall = feed.clientHeight; if (bottom) toBottom(); };
+feed.onscroll = () => { if (feed.clientHeight !== tall) { keep(); return; } bottom = feed.scrollHeight - feed.scrollTop - feed.clientHeight < 60; $('down').hidden = bottom; };
 const toBottom = () => { feed.scrollTop = feed.scrollHeight; };
-$('down').onclick = toBottom;
+new ResizeObserver(keep).observe(feed);
+if (document.fonts) document.fonts.ready.then(keep);
+$('down').onclick = () => { bottom = true; toBottom(); };
 const day = t => new Date(t * 1000).toDateString();
 function keys(it) {
   const box = el('div', 'keys');

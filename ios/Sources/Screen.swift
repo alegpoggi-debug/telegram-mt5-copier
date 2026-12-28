@@ -53,7 +53,7 @@ struct Screen: UIViewRepresentable {
             alarm?.cancel()                               // se la pagina non parte non si resta davanti a uno schermo vuoto
             let a = DispatchWorkItem { [weak self] in self?.me.tell("offline") }
             alarm = a
-            DispatchQueue.main.asyncAfter(deadline: .now() + 15, execute: a)
+            DispatchQueue.main.asyncAfter(deadline: .now() + 30, execute: a)
         }
 
         func quiet() { alarm?.cancel() }
@@ -87,6 +87,7 @@ struct Screen: UIViewRepresentable {
         }
 
         func webView(_ v: WKWebView, didFailProvisionalNavigation n: WKNavigation!, withError e: Error) { me.tell("offline") }
+        func webView(_ v: WKWebView, didFinish n: WKNavigation!) { quiet() }      // arrivata: da qui in poi se il Mac sparisce lo dice la pagina
         func webView(_ v: WKWebView, didFail n: WKNavigation!, withError e: Error) { me.tell("offline") }
         func webViewWebContentProcessDidTerminate(_ v: WKWebView) { open(v) }
     }
