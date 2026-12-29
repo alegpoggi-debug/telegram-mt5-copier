@@ -20,6 +20,7 @@ from PySide6.QtWidgets import (
 from . import updater
 from .bridge import find_common_files_dir
 from .mt5_install import install_ea
+from .radar import summary as radar_summary
 
 # ----------------------------------------------------------------------------- palette (crema, nero caldo e oro)
 BG, SURFACE, SURFACE2, BORDER = "#f4f0e8", "#fffdf9", "#efe8dc", "#e3d9c9"
@@ -1032,6 +1033,9 @@ class DiaryRow(QFrame):
             line("Con le tue impostazioni" if past else "Ha fatto", "\n".join(e["did"]))
         if result and not quiet:
             line("Il segnale", result, RED if result.startswith("-") else GREEN)
+        rad = e.get("radar")
+        if rad:
+            line("Radar", rad["text"], GREEN if rad["tp"] else RED if rad["sl"] else MUTED)
         self.note_box = QWidget()
         nb = QHBoxLayout(self.note_box)
         nb.setContentsMargins(0, 4, 0, 0)
@@ -1067,6 +1071,7 @@ class DiaryRow(QFrame):
 class SettingsDialog(QDialog):
     claude_done = Signal(bool, str)
     diary_done = Signal(dict)
+    radar_done = Signal(int)
     rule_ready = Signal(dict)
     PAGES = ["Telegram", "MetaTrader", "Claude", "Trading", "Regole", "Prova un messaggio", "Notifiche", "iPhone"]
 
@@ -2532,6 +2537,10 @@ class SettingsDialog(QDialog):
         self.sw_diary = Switch(False)
         self.sw_diary.toggled.connect(lambda _on: self._diary_show(reset=True))
         self._row(cl, "Nascondi commenti e pubblicità", None, self.sw_diary)
+        self.lbl_radar = _label("", wrap=True)
+        self.lbl_radar.setTextFormat(Qt.RichText)
+        self.lbl_radar.setToolTip("Cosa ha fatto l'oro dopo ogni segnale del canale, anche quelli non copiati. Senza spread.")
+        cl.addWidget(self.lbl_radar)
         # messaggi di prima, riletti per prova (replay.py)
         w = QWidget()
         h = QHBoxLayout(w)
@@ -2558,6 +2567,7 @@ class SettingsDialog(QDialog):
         self.diary_rows: list = []
         self._diary_n, self._diary_seen, self._diary_res, self._diary_t = 40, None, {}, 0.0
         self.diary_done.connect(self._diary_got)
+        self.radar_done.connect(self._radar_got)
         self._rules_show()
         self._diary_tick()
 
@@ -2598,6 +2608,7 @@ class SettingsDialog(QDialog):
         """Ogni 2 secondi: giorni nuovi e messaggi nuovi (mai mentre stai scrivendo una correzione)."""
         from .diary import PAST
         self._past_tick()
+        self._radar_go()
         dy = self.engine.diary
         seen = (len(dy.entries), dy.entries[-1]["id"] if dy.entries else 0, len(dy.past), dy.past[-1]["id"] if dy.past else 0)
         if seen == self._diary_seen or any(r.editing() for r in self.diary_rows):
@@ -2662,6 +2673,9 @@ class SettingsDialog(QDialog):
             if w:
                 w.deleteLater()
         items = self.engine.diary.of_day(self.cb_day.currentData() or "", self.sw_diary.isChecked())
+        text = radar_summary(items)
+        self.lbl_radar.setText(f'<span style="color:{MUTED}">Radar</span>&nbsp; {text}')
+        self.lbl_radar.setVisible(bool(text))
         for e in items[:self._diary_n]:
             row = DiaryRow(e, self._diary_res.get(str(e.get("key"))), self._diary_judge)
             self.diary_box.addWidget(row)
@@ -2679,6 +2693,27 @@ class SettingsDialog(QDialog):
                 except Exception:       # noqa: BLE001 - senza risultati il diario si legge lo stesso
                     pass
             threading.Thread(target=work, daemon=True).start()
+
+    def _radar_go(self):
+        """Guarda sul grafico i segnali del giorno che si vede (in sottofondo, solo quelli non ancora finiti)."""
+        rd, eng = self.engine.radar, self.engine
+        day = self.cb_day.currentData() or ""
+        if rd.busy or eng.replay.running or eng.loop is None or not eng.loop.is_running() or not eng.mt5_connected():
+            return
+        items = rd.todo(eng.diary.of_day(day))
+        if not items:
+            return
+
+        def work():
+            try:
+                self.radar_done.emit(eng.call(rd.fill(items), timeout=300))
+            except Exception:       # noqa: BLE001 - senza radar il diario si legge lo stesso
+                pass
+        threading.Thread(target=work, daemon=True).start()
+
+    def _radar_got(self, n):
+        if n and not any(r.editing() for r in self.diary_rows):
+            self._diary_show()
 
     def _diary_got(self, res):
         if res != self._diary_res:

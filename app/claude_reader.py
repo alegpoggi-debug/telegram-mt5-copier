@@ -189,8 +189,8 @@ class Session:
     def alive(self) -> bool:
         return self.p.poll() is None
 
-    def ask(self, text: str, timeout: float) -> str:
-        """La risposta di Claude. TimeoutError se non arriva in tempo, RuntimeError per ogni altro problema."""
+    def ask(self, text: str | list, timeout: float) -> str:
+        """La risposta di Claude (text può essere una lista di pezzi, con immagini: vedi eyes.py). TimeoutError se non arriva in tempo, RuntimeError per ogni altro problema."""
         end = time.monotonic() + timeout
         msg = {"type": "user", "message": {"role": "user", "content": text}}
         try:

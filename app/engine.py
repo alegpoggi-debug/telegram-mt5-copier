@@ -12,6 +12,7 @@ import threading
 import time
 from pathlib import Path
 
+from . import radar as radar_mod
 from . import risk as risk_mod
 from .bridge import Bridge, BridgeError, find_common_files_dir
 from .channels import HUSTLE, is_hustle, ratio, who
@@ -143,6 +144,7 @@ class Engine:
         from .iphone import Phone
         self.iphone = Phone(self)                                 # l'app per iPhone (spenta finché non la accendi)
         from .replay import Replay
+        self.radar = radar_mod.Radar(self)                      # nel Diario: com'è andato sul grafico ogni segnale
         self.replay = Replay(self)                                # «Rivedi i messaggi di prima»: solo una prova
         self._claude_lab = None             # un Claude a parte per le prove: non sporca la conversazione vera
         self.db = SignalDB(DATA_DIR / "signals.json")
@@ -622,7 +624,8 @@ class Engine:
         try:
             key = self.db.by_message(cid, m.id)[0] or (before[0][0] if before else None)
             self.diary.add(text=text, kind=r.get("kind"), read=describe(r), why=note, did=[str(x)[:300] for x in results][:12],
-                           trades=[x[1] for x in before], key=key, edited=edited, chan=who(channel))
+                           trades=[x[1] for x in before], key=key, edited=edited, chan=who(channel), cid=cid, mid=m.id,
+                           sig=radar_mod.levels(r) if r.get("kind") == "signal" else None)
         except Exception:       # noqa: BLE001 - il diario non deve mai fermare la copia
             log.exception("diario")
 

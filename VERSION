@@ -1,5 +1,11 @@
-3.96
-Tutto più semplice: un'impostazione sola, più le tue eccezioni a parole.
+3.97
+Un piccolo radar dentro il Diario.
+- Impostazioni → Claude → Diario: sotto ogni segnale vedi cosa ha fatto l'oro dopo, per esempio «TP1 in 12 min · TP2 in 40 min · massimo +85 pips». Vale anche per i segnali non copiati e per i «Messaggi di prima».
+- In alto c'è il riepilogo del giorno: quanti segnali, quanti al TP1, quanti allo SL.
+- Guarda soltanto: non apre, non chiude e non cambia le impostazioni. Serve MetaTrader aperto.
+- Claude ha imparato a leggere le immagini, ma per adesso non è collegato a niente.
+
+Nella 3.96 (un'impostazione sola, più le tue eccezioni a parole):
 - Tolti i setup e la pagina «Tecnica di Mo», dal Mac, dal bot e dal telefono.
 - Le impostazioni sono una sola, uguale per tutti e due i canali.
 - Impostazioni → Regole: scrivi a parole cosa vuoi diverso. Ogni eccezione ha il suo interruttore: la spegni e torna com'era prima.

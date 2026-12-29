@@ -13,6 +13,7 @@ import time
 
 from .channels import HUSTLE, is_hustle
 from .claude_reader import RECENT, RECENT_HOURS
+from .radar import levels
 from .parser import LEVELS_WAIT, complete_signal, describe, find_duplicate, fingerprint, parse_message
 
 log = logging.getLogger(__name__)
@@ -265,7 +266,8 @@ class Replay:
                     missed = 0
                     did = tape.apply(r, m["text"], m["t"])
                     eng.diary.past_add(t=m["t"], text=m["text"], kind=r["kind"], read=describe(r), why=note, did=[did],
-                                       trades=trades)
+                                       trades=trades, sig=levels(dict(tape.trades[-1], order_type=r.get("order_type")))
+                                       if tape.trades and tape.trades[-1]["t"] == m["t"] else None)
                 self.done += 1
         except Exception as e:      # noqa: BLE001 - una prova non deve mai disturbare la copia
             log.exception("rivedi messaggi")

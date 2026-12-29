@@ -82,6 +82,15 @@ class Diary:
             self.past = self.past + [e]
             return e
 
+    def radar(self, eid: int, res: dict) -> bool:
+        """Com'è andato il segnale sul grafico (radar.py). True se è cambiato qualcosa. Il file si salva con past_save()."""
+        with self.lock:
+            e = next((x for x in self.entries + self.past if x["id"] == eid), None)
+            if e is None or e.get("radar") == res:
+                return False
+            e["radar"] = res
+            return True
+
     def past_save(self):
         with self.lock:
             self._save()
@@ -164,6 +173,8 @@ class Diary:
             res = (results or {}).get(str(e.get("key")))
             if res:
                 out.append("  segnale finito: " + res)
+            if e.get("radar"):
+                out.append("  sul grafico: " + e["radar"]["text"])
             if e.get("ok") is not None:
                 out.append("  VOTO: " + ("giusto" if e["ok"] else "SBAGLIATO" + (f" → {e['note']}" if e.get("note") else "")))
         if len(out) == 1:
