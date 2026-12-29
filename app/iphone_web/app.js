@@ -195,9 +195,9 @@ function openSheet(id, fill) { sheetFor = id; const s = $('sheet'); s.replaceChi
 function closeSheet() { sheetFor = null; $('sheet').hidden = $('shade').hidden = true; }
 $('shade').onclick = closeSheet;
 const act = (text, cls, fn) => { const b = el('button', 'act ' + cls, text); b.onclick = fn; return b; };
-async function ask(what, ticket = null, more = {}) {     // fa solo la domanda: si esegue dopo il «sì»
+async function ask(what, ticket = null) {     // fa solo la domanda: si esegue dopo il «sì»
   closeSheet(); waiting = Date.now() + 8000;
-  try { const r = await post('/api/ask', { do: what, ticket, ...more }); if (!r.ok) toast('Non riuscito'); } catch (_) { toast('Il Mac non risponde'); }
+  try { const r = await post('/api/ask', { do: what, ticket }); if (!r.ok) toast('Non riuscito'); } catch (_) { toast('Il Mac non risponde'); }
 }
 function confirmSheet(it) {
   openSheet(it.id, s => {
@@ -229,27 +229,6 @@ function tradeSheet() {
     s.append(act(live.paused ? 'Riprendi a copiare' : 'Metti in pausa la copia', '', () => ask(live.paused ? 'resume' : 'pause')));
   });
 }
-/* setup: si sceglie qui, si crea e si modifica sul Mac */
-$('setup').onclick = async () => {
-  let d;
-  try { d = await get('/api/setups'); } catch (_) { toast('Il Mac non risponde'); return; }
-  const list = (s, who) => {
-    if (who === 'hustle') s.append(pick('Lo stesso di Mo', '', !d.hustle, 0, who));
-    for (const r of d.rows) s.append(pick(r.name, r.about, who === 'mo' ? r.mo : r.hustle, r.id, who));
-  };
-  const pick = (name, about, on, id, who) => {
-    const b = el('button', 'pick' + (on ? ' on' : ''));
-    b.append(el('b', '', name + (on ? ' ✓' : '')), el('span', 'small', about));
-    b.onclick = () => { if (on) { closeSheet(); return; } ask('setup', null, { id, who }); };
-    return b;
-  };
-  openSheet('setup', s => {
-    s.append(el('h2', '', 'Setup'), el('p', '', d.rows.length > 1 ? 'Prima di cambiare ti faccio vedere cosa diventa diverso.' : 'Ne hai uno solo. Gli altri si creano sul Mac: Impostazioni → Setup.'));
-    if (d.two) s.append(el('div', 'part', 'Per Mo'));
-    list(s, 'mo');
-    if (d.two) { s.append(el('div', 'part', 'Per achustle')); list(s, 'hustle'); }
-  });
-};
 const roomy = matchMedia('(min-width: 700px) and (min-height: 700px)');      // iPad: i trade si vedono tutti, senza aprirli
 let shape = '';
 function drawLegs(ps) {
@@ -391,8 +370,6 @@ function head(d) {
   const w = !d.mt5 ? 'MetaTrader sul Mac non è collegato: niente prezzi e niente ordini.' : !d.telegram ? 'Telegram sul Mac non è collegato: i messaggi di Mo non arrivano.'
     : d.paused ? 'La copia dei segnali è in pausa.' : d.dry ? 'Modalità prova: gli ordini non vanno in MetaTrader.' : '';
   $('warn').textContent = w; $('warn').hidden = !w;
-  const s = $('setup'), name = d.setup ? d.setup.name + (d.setup.hustle ? ' · ' + d.setup.hustle : '') + ' ▾' : '';
-  if (s.textContent !== name) s.textContent = name; s.hidden = !name;
   $('move').textContent = d.quote ? `spread ${num(d.quote.ask - d.quote.bid)}` : '';
 }
 $('write').onsubmit = async e => {

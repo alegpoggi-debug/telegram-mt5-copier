@@ -280,8 +280,7 @@ def main():
     d.save()
 
     # 3.68: niente Radar, niente Lettore AI, niente ⚙ per canale
-    check(gui.SettingsDialog.PAGES == ["Telegram", "MetaTrader", "Claude", "Trading", "Regole", "Setup", "Tecnica di Mo", "Prova un messaggio",
-                                          "Notifiche", "iPhone"]
+    check(gui.SettingsDialog.PAGES == ["Telegram", "MetaTrader", "Claude", "Trading", "Regole", "Prova un messaggio", "Notifiche", "iPhone"]
           and not hasattr(gui, "ChannelSettingsDialog"), "solo le pagine che servono")
     # 3.92: pagina Regole, le impostazioni scritte a parole
     eng.settings.update({"lot_mode": "fixed", "fixed_lot": 0.02, "trailing_points": 0, "be_on_tp1": False, "follow_breakeven": True,
@@ -335,6 +334,14 @@ def main():
     say("no high risk", {"items": [{"on": "signal", "if": {"says": {"meaning": "dice che il trade è <rischioso>", "words": ["high risk", "risky"]}}, "do": "skip"}]})
     d.rule_yes()
     QTest.qWait(50)
+    check(len(eng.rules.rows) == 3, "lotto e pareggio stanno nell'elenco, ognuno con il suo interruttore", eng.rules.rows)
+    check(eng.rules.view()[0]["text"] == "Pareggio da solo al TP2" and "Pareggio" in eng.rules.view()[0]["base"], "il pareggio in una frase", eng.rules.view()[0])
+    d.rules_box.itemAt(2).widget().findChild(gui.Switch).click()
+    check(eng.settings["fixed_lot"] == 0.02 and abs(d.sp_lot.value() - 0.02) < 1e-9 and d.sp_trail.value() == 250, "spenta: torna il lotto di base, anche in Trading",
+          (eng.settings["fixed_lot"], d.sp_lot.value(), d.sp_trail.value(), eng.rules.view()))
+    ANSWER["q"] = QMessageBox.Yes
+    for x in eng.rules.view()[:2]:
+        d.rule_remove(x)
     sw = d.rules_box.itemAt(1).widget().findChild(gui.Switch)
     check(len(eng.rules.rows) == 1 and sw.isChecked(), "una regola nuova compare nell'elenco")
     sw.click()
@@ -352,6 +359,7 @@ def main():
     d.save()
     check(d.isVisible() and d.PAGES[d.nav.currentRow()] == "Regole" and eng.settings["trailing_points"] == 0, "frase non confermata: avvisa prima di uscire")
     ANSWER["q"] = QMessageBox.Yes
+    eng.rules.confirm({"sets": {"fixed_lot": 0.05, "be_tp_n": 2}, "was": {}})        # intanto cambiato dal bot
     d.save()
     check(eng.settings["trailing_points"] == 250 and eng.settings["fixed_lot"] == 0.05 and eng.settings["be_tp_n"] == 2, "Salva non rimette i valori vecchi")
     del eng.buddy.on
@@ -477,12 +485,11 @@ def main():
     check(d.sw_scale.isChecked() and d.sp_scale_n.value() == 3 and d.cb_top.currentData() == "back", "riaprendo si rivede")
     d.sw_add_entry.setChecked(True)
     d.sp_zadd_lot.setValue(40)
-    check(d.sp_hustle.value() == 0 and "Spento" in d.lbl_hustle.text(), "achustle: rapporto spento di partenza")
-    d.sp_hustle.setValue(1.6)
+    check("hustle_min_rr" not in d.trading_values(), "achustle: il rapporto sta solo nelle Regole")
     d.cb_zadd_tp.setCurrentIndex(d.cb_zadd_tp.findData(2))
     d.cb_be.setCurrentIndex(d.cb_be.findData("tp2"))
     d.save()
-    check(eng.settings["hustle_min_rr"] == 1.6, "achustle: rapporto salvato")
+    check(eng.settings["hustle_min_rr"] == 0, "e parte spento")
     zk = ("follow_add_entry", "zone_add_lot_pct", "zone_add_tp", "be_tp_n", "be_on_tp1", "follow_breakeven", "be_after_points")
     check([eng.settings[k] for k in zk] == [True, 40, 2, 2, True, False, 0], "entrata del canale e pareggio al TP2: salvati")
     keys += zk

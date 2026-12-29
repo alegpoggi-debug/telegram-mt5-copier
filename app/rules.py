@@ -33,6 +33,9 @@ QUIET = ("max_tps", "multi_tp_mode", "tp_index")       # si sistemano da sole qu
 ON = {"signal": "Mo manda un segnale", "take": "Mo dice di prendere profitto", "close": "Mo dice di chiudere tutto",
       "close_worst": "Mo dice di chiudere le entrate peggiori", "breakeven": "Mo dice di mettere a pareggio",
       "move_sl": "Mo sposta lo SL", "move_tp": "Mo sposta il TP", "add_entry": "Mo dice di aggiungere un'entrata", "always": ""}
+# impostazioni che vanno insieme: un'eccezione nuova prende il posto di quella vecchia dello stesso gruppo
+GROUPS = [{"lot_mode", "fixed_lot", "risk_percent", "risk_money"}, {"tp_pick", "max_tps", "multi_tp_mode", "tp_index"},
+          {"be_on_tp1", "be_tp_n", "be_after_points", "follow_breakeven"}]
 KINDS = {"partial": "take", "levels": "move_sl"}
 SYSTEM = """You turn what the owner of a program says into settings or standing rules. The program copies the gold signals of the
 Telegram channel of "Mo" to the owner's MetaTrader. The owner writes everyday Italian, often with typing mistakes. You only translate:
@@ -68,6 +71,12 @@ How to choose:
 - "togli la regola 2", "non serve più quella del venerdì": its number in "remove", no items.
 - He gives numbers and you never invent one. If something is missing or can be read in two ways, "items" is empty and "say" is one short
   question to him in Italian; call him "capo". The conversation tells you what you had already asked.
+- HIS RULES also lists the settings he had changed with his words. To go back to how it was before ("rimetti come prima", "togli quella del lotto"):
+  its number in "remove", no items. For another value write only the new setting.
+- When Mo says to take some profits without an amount and there are entries at different prices, the program closes the "take_levels" worst levels (the
+  highest for a buy); when only one level is left it closes "take_percent" % of the lots: divided when the lots allow it, otherwise some whole 0.01
+  positions, first the one chosen by "take_tp_first". So "chiudi le entrate più alte, e se resta un livello solo dividi per due, se non si può chiudine una"
+  = follow_partial true, take_levels 1, take_percent 50; "a caso" needs no setting.
 - What cannot be written like this: "items" empty and in "say", in Italian, what you cannot do and the closest thing you can.
   Never replace his wish with a different one in silence.
 - One dollar of the gold price is {PTS} points; Mo's "pip" is a tenth of a dollar. Decimal comma in Italian: "0,02" is 0.02.
@@ -75,10 +84,6 @@ How to choose:
   distance of the TP and the distance of the SL to open its signals. "1:1,4" or "SL 70 e TP 100 sì, SL 80 e TP 100 no" = 1.4; "1:2", "il TP almeno
   il doppio dello SL" = 2; 0 = off. The program computes the ratio of each signal by itself, so this wish is always possible. The other settings
   and the rules are for both channels: if he wants one of those, or the ratio, for a different channel only, say you cannot.
-- When Mo says to take some profits without an amount and there are entries at different prices, the program closes the "take_levels" worst levels (the
-  highest for a buy); when only one level is left it closes "take_percent" % of the lots: divided when the lots allow it, otherwise some whole 0.01
-  positions, first the one chosen by "take_tp_first". So "chiudi le entrate più alte, e se resta un livello solo dividi per due, se non si può chiudine una"
-  = follow_partial true, take_levels 1, take_percent 50; "a caso" needs no setting.
 - Fixed lots of 0.01 cannot be halved: still write the rule he asked for, the program explains it."""
 
 
@@ -223,9 +228,63 @@ class Rules:
             except OSError:
                 pass
 
+        old = self.eng.settings["hustle_min_rr"]
+        if old and not any("hustle_min_rr" in r.get("sets", {}) for r in self.rows):     # messo nella 3.94 dalla pagina Trading: adesso sta qui
+            self._add({"hustle_min_rr": old}, {"hustle_min_rr": 0}, "")
+            self.save()
+
     @staticmethod
     def _whole(r) -> bool:
+        if r.get("on") == "set":
+            a, b = r.get("sets"), r.get("was")
+            return isinstance(r.get("id"), int) and isinstance(a, dict) and isinstance(b, dict) and bool(a) and set(a) == set(b) and all(
+                k in SETS and value(k, a[k]) == a[k] and value(k, b[k]) == b[k] for k in a)
         return isinstance(r.get("id"), int) and make(r)[0] is not None
+
+    # ---------------------------------------------------------------- impostazioni cambiate a parole: si accendono e si spengono
+    # riga = {"on": "set", "sets": valori con l'eccezione, "was": valori di base}. È accesa se valgono davvero adesso quei valori:
+    # se poi cambi la stessa cosa a mano nella pagina Trading, vale quella e l'eccezione risulta spenta.
+    def is_on(self, r: dict) -> bool:
+        if r["on"] == "set":
+            return all(self.eng.settings[k] == v for k, v in r["sets"].items())
+        return r.get("active", True)
+
+    def _next(self) -> int:
+        return max([x["id"] for x in self.rows], default=0) + 1
+
+    def _add(self, sets: dict, was: dict, said: str):
+        """Mette nell'elenco i cambiamenti, un'eccezione per gruppo. Va chiamata prima di cambiare le impostazioni."""
+        left = dict(sets)
+        while left:
+            k = next(iter(left))
+            g = next((g for g in GROUPS if k in g), {k})
+            new = {x: left.pop(x) for x in list(left) if x in g}
+            base = {x: was[x] for x in new}
+            for r in [r for r in self.rows if r["on"] == "set" and set(r["sets"]) & g]:
+                if self.is_on(r):                      # «usa 0,03» e poi «usa 0,05»: la base resta quella di prima di tutte e due
+                    new, base = dict(r["sets"], **new), dict(base, **r["was"])
+                self.rows.remove(r)
+            if new != base:
+                self.rows.append({"id": self._next(), "on": "set", "sets": new, "was": base, "said": said, "t": time.time()})
+
+    def _back(self, r: dict):
+        """Spegne un'eccezione: tornano i valori di base."""
+        if r["on"] == "set" and self.is_on(r):
+            self.eng.settings.update(r["was"])
+
+    def base(self, r: dict) -> str:
+        one = next(iter(r["was"])) if len(set(r["was"]) - set(QUIET)) == 1 and not set(r["was"]) & GROUPS[2] else None
+        return self._words(r["was"]) if one is None else ", ".join(shown(k, v) for k, v in r["was"].items() if k not in QUIET)
+
+    def _words(self, sets: dict) -> str:
+        """I valori di un'eccezione in italiano. Il pareggio sono quattro impostazioni: si dice in una frase sola."""
+        if not set(sets) & GROUPS[2]:
+            return ", ".join(f"{label(k)}: {shown(k, v)}" for k, v in sets.items() if k not in QUIET)
+        s = dict(self.eng.settings.get(), **sets)
+        if set(sets) == {"be_tp_n"}:
+            return f"Pareggio da solo: al TP{s['be_tp_n']}"
+        return f"Pareggio da solo al TP{s['be_tp_n']}" if s["be_on_tp1"] else f"Pareggio da solo dopo {s['be_after_points']} punti" if s["be_after_points"] \
+            else "Pareggio quando lo dice il canale" if s["follow_breakeven"] else "Nessun pareggio"
 
     def save(self):
         self.ver += 1
@@ -236,15 +295,13 @@ class Rules:
         except OSError as e:
             log.warning("regole non salvate: %s", e)
 
-    def next_id(self) -> int:
-        """Un numero mai usato, nemmeno negli altri setup."""
-        return max([x["id"] for x in self.eng.setups.all_rules()], default=0) + 1
-
-    def active(self, *on, rows=None) -> list[dict]:
-        return [r for r in list(self.rows if rows is None else rows) if r.get("active", True) and r["on"] in on]
+    def active(self, *on) -> list[dict]:
+        return [r for r in list(self.rows) if r.get("active", True) and r["on"] in on]
 
     # ---------------------------------------------------------------- in italiano (le scrive il programma)
     def text(self, r: dict) -> str:
+        if r["on"] == "set":
+            return self._words(r["sets"])
         c, ccy = r["if"], ((self.eng.state or {}).get("account") or {}).get("currency", "EUR")
         when = []
         if r["on"] != "always":
@@ -368,17 +425,17 @@ class Rules:
     def prompt(self) -> str:
         """Quello che Claude deve guardare in più mentre legge i messaggi ("" se non serve)."""
         rows = [f"\n{r['id']}: il messaggio {r['if']['says']['meaning']} (for example: {', '.join(r['if']['says']['words'])})"
-                for r in self.active(*ON, rows=self.eng.setups.asked()) if r["if"].get("says")]
+                for r in self.active(*ON) if r["if"].get("says")]
         return "" if not rows else (
             "\n\nQUESTIONS OF THE OWNER. They never change your reading above. Add to your JSON the key \"own\": the list of the numbers that are "
             "true for this message (by its meaning, read together with what he has just written about the same trade), [] if none:" + "".join(rows))
 
     async def on_signal(self, r: dict, s: dict, key, ordered: bool) -> tuple[dict, list[str], str | None]:
         """Un segnale nuovo: (impostazioni, righe per il registro, motivo per non aprirlo)."""
-        sig = self.eng.db.get(key) or {}
-        rules = self.active("signal", rows=self.eng.setups.rules_for(sig.get("chat_id")))
+        rules = self.active("signal")
         if not rules:
             return s, [], None
+        sig = self.eng.db.get(key) or {}
         text = str(sig.get("text") or "")
         entry = None
         if any(x["if"].get("sl_size") for x in rules):
@@ -405,13 +462,13 @@ class Rules:
             told.append("regola tua: solo " + ", ".join(f"TP{x}" for x in tps["tps"]))
         return s, told, None
 
-    async def on_order(self, r: dict, text: str, rows=None) -> tuple[dict, str | None]:
+    async def on_order(self, r: dict, text: str) -> tuple[dict, str | None]:
         """Mo chiede qualcosa sui trade aperti: (lettura, motivo per non farlo)."""
         if r.get("also_breakeven"):                    # «prendete profitto e mettete a pareggio»: sono due richieste
-            for x in self.active("breakeven", rows=rows):
+            for x in self.active("breakeven"):
                 if await self._true(x, r, text):
                     r = dict(r, also_breakeven=False)
-        for x in self.active(KINDS.get(r["kind"], r["kind"]), rows=rows):
+        for x in self.active(KINDS.get(r["kind"], r["kind"])):
             if await self._true(x, r, text):
                 if x["do"] == "skip":
                     return r, f"è una tua regola («{self.text(x)}»)"
@@ -459,9 +516,9 @@ class Rules:
         pt = self.eng._point(sym) if sym else 0
         return round(1 / pt) if pt else 100
 
-    def _ask(self, text: str, base: dict | None = None, hint: str = "") -> dict | None:
+    def _ask(self, text: str) -> dict | None:
         """Bloccante. Claude si apre solo per questa domanda e poi si chiude."""
-        b, s = self.eng.buddy, dict(self.eng.settings.get(), **(base["sets"] if base else {}))
+        b, s = self.eng.buddy, self.eng.settings.get()
         rows = []
         for k, (_k, lab, kind, opts, _h) in SETS.items():
             if k in QUIET:
@@ -469,11 +526,11 @@ class Rules:
             allowed = {"bool": "true/false", "tp_pick": "list of 1-5, [] = all", "str": "text"}.get(kind) or (
                 " | ".join(f"{json.dumps(o)} ({t})" for o, t in opts) if kind == "choice" else f"{opts[0]:g} to {opts[1]:g}")
             rows.append(f"- {k}: {lab}. {allowed}. Now: {json.dumps(s.get(k), ensure_ascii=False)}")
-        mine = "\n".join(f"{r['id']}: {self.text(r)}" for r in (base["rules"] if base else self.rows)) or "none"
+        mine = "\n".join(f"{r['id']}: {self.text(r)}{'' if self.is_on(r) else ' (switched off)'}" for r in self.rows) or "none"
         old = "\n".join(f"{w}: {t}" for at, w, t in self.turns if time.time() - at < 600) or "none"
         ses = b.make(b._exe[0], b.model, SYSTEM.replace("{PTS}", str(self._points())))
         try:
-            raw = ses.ask(b._scrub(f"SETTINGS:\n{chr(10).join(rows)}\n\nHIS RULES:\n{mine}\n\nCONVERSATION:\n{old}\n\n{hint}HE WRITES:\n{text}"), TIMEOUT)
+            raw = ses.ask(b._scrub(f"SETTINGS:\n{chr(10).join(rows)}\n\nHIS RULES:\n{mine}\n\nCONVERSATION:\n{old}\n\nHE WRITES:\n{text}"), TIMEOUT)
             m = re.search(r"\{.*\}", raw or "", re.S)
             d = json.loads(m.group(0), strict=False) if m else None
             return d if isinstance(d, dict) else None
@@ -492,15 +549,13 @@ class Rules:
         await a.ask("rule", None, "Capo, ho capito così:\n" + "\n".join(p["lines"]) + "".join(f"\nℹ️ {x}" for x in p["notes"]) + "\nConfermi?",
                     data=p["data"])
 
-    async def plan(self, text: str, base: dict | None = None, hint: str = "") -> dict:
-        """base = {"sets", "rules"} di un setup che non è in uso (None = quello di adesso); hint = di quale momento parla.
-        Cosa ha capito di una frase: {"say"} se deve chiedere o spiegare qualcosa, altrimenti {"lines", "notes", "data"} da confermare."""
+    async def plan(self, text: str) -> dict:
+        """Cosa ha capito di una frase: {"say"} se deve chiedere o spiegare qualcosa, altrimenti {"lines", "notes", "data"} da confermare."""
         b = self.eng.buddy
         text = " ".join(text.split())[:600]
         if not b.on():
             return {"say": "Capo, per capire le regole a parole mi serve Claude, e adesso non è collegato. Riprova tra poco."}
-        rows = base["rules"] if base else self.rows
-        d = await asyncio.to_thread(self._ask, text, base, hint)
+        d = await asyncio.to_thread(self._ask, text)
         if d is None:
             return {"say": "Capo, Claude non mi ha risposto: riscrivimela tra un attimo. Non ho cambiato niente."}
         self.turns.append((time.time(), "owner", text))
@@ -510,9 +565,6 @@ class Rules:
             if isinstance(it, dict) and "set" in it:
                 k = it["set"]
                 v = value(k, it.get("value")) if k in SETS else None
-                if base and k == "hustle_min_rr":
-                    why = "il rapporto minimo di achustle non fa parte dei setup: scrivimelo nella pagina Regole"
-                    break
                 if v is None:
                     why = f"quel valore per «{label(k)}» non va bene" if k in SETS else "questa impostazione da qui non la posso toccare"
                     break
@@ -522,14 +574,18 @@ class Rules:
                 if r is None:
                     break
                 new.append(dict(r, said=text[:200]))
-        gone = [r for r in rows if r["id"] in (d.get("remove") if isinstance(d.get("remove"), list) else [])]
-        if not why and len(rows) - len(gone) + len(new) > MOST:
+        gone = [r for r in self.rows if r["id"] in (d.get("remove") if isinstance(d.get("remove"), list) else [])]
+        if not why and len(self.rows) - len(gone) + len(new) > MOST:
             why = f"hai già {MOST} regole: togline una prima"
         if why:
             say = f"Capo, {why}. Me la ridici con un esempio?"
             self.turns.append((time.time(), "you", say))
             return {"say": say}
-        now = dict(self.eng.settings.get(), **(base["sets"] if base else {}))
+        live = self.eng.settings.get()
+        now = dict(live)                               # come sarebbero tolte quelle che vuole togliere
+        for r in gone:
+            if r["on"] == "set" and self.is_on(r):
+                now.update(r["was"])
         if "tp_pick" in sets:                          # i TP si scelgono in un posto solo: le altre scelte non devono tagliarli
             sets = dict(sets, max_tps=0, multi_tp_mode="split")
         lot = [k for k in ("fixed_lot", "risk_percent", "risk_money") if k in sets]
@@ -543,14 +599,15 @@ class Rules:
             say = b.polite(say or ("è già così, non devo cambiare niente." if sets else "non ho capito bene: me lo ridici con un esempio?"), 700)
             self.turns.append((time.time(), "you", say))
             return {"say": say}
-        lines += [f"❌ Tolgo: {html.escape(self.text(r), False)}" for r in gone]
+        lines += [f"❌ Tolgo: {html.escape(self.text(r), False)}" + (f" (torna {html.escape(self.base(r), False)})" if r["on"] == "set" and self.is_on(r) else "")
+                  for r in gone]
         lines += [f"⚙️ {html.escape(label(k), False)}: {shown(k, now.get(k))} → <b>{shown(k, v)}</b>" for k, v in diff.items()]
         lines += [f"📏 <b>{html.escape(self.text(r), False)}</b>" for r in new]
         self.turns.append((time.time(), "you", "asked to confirm: " + re.sub(r"<[^>]+>", "", "; ".join(lines))))
-        return {"lines": lines, "notes": await self._notes(new, after, base is None),
-                "data": {"sets": diff, "was": {k: now.get(k) for k in diff}, "new": new, "gone": [r["id"] for r in gone]}}
+        return {"lines": lines, "notes": await self._notes(new, after),
+                "data": {"sets": diff, "was": {k: live.get(k) for k in diff}, "said": text[:200], "new": new, "gone": [r["id"] for r in gone]}}
 
-    async def _notes(self, new: list[dict], s: dict, live: bool = True) -> list[str]:
+    async def _notes(self, new: list[dict], s: dict) -> list[str]:
         out = []
         if s["lot_mode"] == "fixed" and s["fixed_lot"] > s["max_lot_per_trade"]:
             out.append(f"Il tuo lotto massimo per posizione è {num(s['max_lot_per_trade'])}: sopra non vado finché non alzi anche quello.")
@@ -558,7 +615,7 @@ class Rules:
             if r["do"] == "lots" and s["lot_mode"] == "fixed" and s["fixed_lot"] * r["percent"] / 100 < 0.01 - 1e-9:
                 out.append("Il lotto più piccolo è 0,01: con il tuo lotto di adesso questa regola non può ridurre niente. "
                            "Per rischiare meno puoi dirmi «copia solo il TP1».")
-            if r["on"] == "always" and live:
+            if r["on"] == "always":
                 try:
                     if await self._true(r):
                         out.append("⚠️ Ci siamo già adesso: se confermi parte subito.")
@@ -566,41 +623,49 @@ class Rules:
                     log.info("regola: %s", e)
         return out
 
-    def change(self, base: dict, data: dict) -> dict:
-        """Un setup che non è in uso, con le modifiche confermate."""
-        n = self.next_id()
-        used = max([x["id"] for x in base["rules"]], default=0) + 1        # una bozza ha regole che nessun setup ha ancora
-        n = max(n, used)
-        return {"sets": dict(base["sets"], **(data.get("sets") or {})),
-                "rules": [r for r in base["rules"] if r["id"] not in (data.get("gone") or [])] + [
-                    dict(r, id=n + j, active=True, t=time.time()) for j, r in enumerate(data.get("new") or [])]}
-
     def confirm(self, data: dict) -> str:
         """Il capo ha detto sì. Ritorna cosa scrivergli."""
         eng = self.eng
         sets = data.get("sets") or {}
         if any(eng.settings[k] != v for k, v in (data.get("was") or {}).items()):
             return "⚠️ Nel frattempo le impostazioni sono cambiate: ridimmelo, così non rovino niente."
+        gone = [r for r in self.rows if r["id"] in (data.get("gone") or [])]
+        for r in gone:
+            self._back(r)
+        self.rows = [r for r in self.rows if r not in gone]
         if sets:
+            self._add(sets, {k: eng.settings[k] for k in sets}, data.get("said", ""))
             eng.settings.update(sets)
             for k, v in sets.items():
                 eng.ui.on_log(f"Impostazione cambiata a parole: {label(k)} → {shown(k, v)}", "info")
+        if sets or gone:
             eng.ui.on_status(eng.status_snapshot())
-        self.rows = [r for r in self.rows if r["id"] not in (data.get("gone") or [])]
         for r in data.get("new") or []:
-            self.rows.append(dict(r, id=self.next_id(), active=True, t=time.time()))
+            self.rows.append(dict(r, id=self._next(), active=True, t=time.time()))
             eng.ui.on_log(f"Regola nuova: {self.text(r)}", "info")
         self.save()
         self.turns.clear()
         n = len(data.get("new") or [])
         return "✅ Fatto capo, " + ("vale da subito." if sets or n else "tolta.") + (
-            "\n<i>Le regole le trovi in Impostazioni → Regole, oppure scrivimi «che regole ho?».</i>" if n else "")
+            "\n<i>La accendi e la spegni in Impostazioni → Regole.</i>" if sets or n else "")
 
     def switch(self, i: int, on: bool) -> bool:
         r = next((x for x in self.rows if x["id"] == i), None)
         if r is None:
             return False
-        r["active"] = bool(on)
+        if r["on"] == "set":
+            if on and not self.is_on(r):
+                now = self.eng.settings.get()
+                after = dict(now, **r["sets"])
+                one_breakeven(after, dict(r["sets"]))  # se intanto hai scelto un altro pareggio, ne resta comunque uno
+                keys = set(r["sets"]) | {k for k, v in after.items() if v != now.get(k)}
+                r["sets"], r["was"] = {k: after[k] for k in keys}, {k: now[k] for k in keys}
+                self.eng.settings.update(r["sets"])
+            elif not on:
+                self._back(r)
+            self.eng.ui.on_status(self.eng.status_snapshot())
+        else:
+            r["active"] = bool(on)
         if on and r["on"] == "always":                 # riaccesa: non chiude i trade in quel momento, riparte da domani
             r["done"] = self._today()
         self.eng.ui.on_log(f"Regola {'accesa' if on else 'spenta'}: {self.text(r)}", "info")
@@ -611,6 +676,7 @@ class Rules:
         r = next((x for x in self.rows if x["id"] == i), None)
         if r is None:
             return False
+        self._back(r)
         self.rows = [x for x in self.rows if x["id"] != i]
         self.eng.ui.on_log(f"Regola tolta: {self.text(r)}", "info")
         self.save()
@@ -618,5 +684,5 @@ class Rules:
 
     # ---------------------------------------------------------------- per la pagina delle Impostazioni
     def view(self) -> list[dict]:
-        return [{"id": r["id"], "text": self.text(r), "said": r.get("said", ""), "on": r.get("active", True),
+        return [{"id": r["id"], "text": self.text(r), "said": r.get("said", ""), "on": self.is_on(r), "base": self.base(r) if r["on"] == "set" and self.is_on(r) else "",
                  "today": r.get("done") == self._today()} for r in list(self.rows)]

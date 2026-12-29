@@ -1,18 +1,18 @@
-3.95
-I setup con un nome, e la pagina «Tecnica di Mo».
-- Setup con un nome: salvi un insieme di impostazioni e regole («Prudente», «Giorno di notizie»…) e lo cambi in un attimo dalla schermata principale, dal bot (scrivi «setup» o «metti Prudente») o dall'app del telefono. Prima di cambiare ti fa sempre vedere cosa diventa diverso.
-- Quello che usi adesso è già salvato come «Il mio setup»: non cambia niente finché non lo scegli tu.
-- I trade già aperti finiscono con il setup con cui sono nati. Mo e achustle possono averne uno a testa. Conto reale e modalità prova non cambiano mai con un setup.
-- Nuova pagina «Tecnica di Mo»: Claude legge i suoi messaggi vecchi con il grafico dell'oro, ti dice lo schema che segue e quante volte, e ti rifà un suo trade tipico passo per passo. Tu correggi i passi a parole tue e lo salvi come setup.
+3.96
+Tutto più semplice: un'impostazione sola, più le tue eccezioni a parole.
+- Tolti i setup e la pagina «Tecnica di Mo», dal Mac, dal bot e dal telefono.
+- Le impostazioni sono una sola, uguale per tutti e due i canali.
+- Impostazioni → Regole: scrivi a parole cosa vuoi diverso. Ogni eccezione ha il suo interruttore: la spegni e torna com'era prima.
+- Il rapporto minimo di achustle adesso sta solo lì, non più nella pagina Trading. Se l'avevi già messo, lo trovi acceso.
+- Lotto, TP, pareggio e regole restano quelli in uso adesso.
 
 Nella 3.94 (il rapporto minimo di achustle parte spento):
 - A parole: Impostazioni → Regole, scrivi per esempio «per achustle non entrare se il rapporto è sotto 1:1,4». Claude ti fa vedere cosa ha capito e vale dopo il tuo sì.
-- Oppure a mano: Impostazioni → Trading → Gestione del rischio.
 - Finché è spento, da achustle entra con qualsiasi rapporto, come da Mo.
 
 Nella 3.93 (si copia anche achustle VIP):
 - Per accenderlo: Impostazioni → Telegram, metti «Copia» su achustle. Lo riconosco dal nome («hustle»).
-- Rapporto minimo 1:1,4: con SL 70 e TP 100 pips entra, con SL 80 e TP 100 no. Lo cambi in Impostazioni → Trading → Gestione del rischio.
+- Rapporto minimo 1:1,4: con SL 70 e TP 100 pips entra, con SL 80 e TP 100 no.
 - Se ci sono più TP conta il più lontano tra quelli che copi. Se manca lo SL o il TP aspetta che arrivi, senza non entra.
 - Quando salta un segnale ti dice perché, con i pips e il rapporto. I trade già aperti non li tocca.
 - Mo resta com'è: per lui il rapporto non conta. Nei messaggi del bot e dell'app adesso c'è scritto chi dei due ha parlato.

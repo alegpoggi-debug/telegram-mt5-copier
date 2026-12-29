@@ -84,6 +84,59 @@ async def main():
 
     lots = lambda: sorted(p["volume"] for p in L.pos())      # noqa: E731
 
+    # --- eccezioni alle impostazioni: si accendono e si spengono, sotto resta sempre la base
+    await fresh()
+    get = lambda *k: [e.settings[x] for x in k]              # noqa: E731
+    base = e.settings.get()
+
+    async def word(*sets, **kw):
+        await say("…", dict({"items": [{"set": k, "value": v} for k, v in sets]}, **kw))
+        return await yes()
+    await word(("fixed_lot", 0.03), ("tp_pick", [1, 2]))
+    v = rules.view()
+    check([x["text"] for x in v] == ["Lotto fisso: 0,03", "TP da copiare: TP1, TP2"] and all(x["on"] for x in v) and v[0]["base"] == "0,02", "due cose, due interruttori", v)
+    rules.switch(v[0]["id"], False)
+    check(get("fixed_lot", "tp_pick") == [0.02, [1, 2]] and [x["on"] for x in rules.view()] == [False, True], "spenta: torna la base, l'altra resta")
+    rules.switch(v[0]["id"], True)
+    await word(("fixed_lot", 0.05))
+    v = rules.view()
+    check(len(v) == 2 and get("fixed_lot") == [0.05] and v[1]["base"] == "0,02", "una nuova sullo stesso lotto prende il posto della vecchia, la base resta 0,02", v)
+    check([(r["id"], r["sets"]) for r in R.Rules(e).rows] == [(r["id"], r["sets"]) for r in rules.rows], "restano dopo il riavvio")
+    e.settings.update({"fixed_lot": 0.04})
+    check(not rules.view()[1]["on"], "cambiato a mano in Trading: vale quello, l'eccezione è spenta")
+    rules.switch(v[1]["id"], False)
+    check(get("fixed_lot") == [0.04], "e spegnerla non lo tocca")
+    rules.switch(v[1]["id"], True)
+    rules.remove(v[1]["id"])
+    check(get("fixed_lot") == [0.04], "tolta: torna quello scritto a mano")
+    e.settings.update({"fixed_lot": 0.02})
+    await word(("be_on_tp1", True))
+    await word(("be_after_points", 300))
+    i = rules.view()[-1]["id"]
+    check(len(rules.rows) == 2 and get("be_on_tp1", "be_after_points", "follow_breakeven") == [False, 300, False], "pareggio: uno solo alla volta", rules.rows)
+    rules.switch(i, False)
+    check(get("be_on_tp1", "be_after_points", "follow_breakeven") == [False, 0, True], "spento: torna quello di Mo")
+    rules.switch(i, True)
+    t = await say("rimetti come prima", {"items": [], "remove": [i]})
+    check("Tolgo" in t and "torna" in t, "togliere a parole: dice cosa torna", t)
+    await yes()
+    rules.remove(rules.rows[0]["id"])
+    now = e.settings.get()
+    check(now == base and not rules.rows, "tolte tutte: le impostazioni sono identiche a prima", {k: (base[k], now[k]) for k in base if base[k] != now[k]})
+    await word(("fixed_lot", 0.03))
+    await word(("fixed_lot", 0.02))
+    check(not rules.rows and get("fixed_lot") == [0.02], "riportata alla base a parole: non serve più nell'elenco")
+    await word(("fixed_lot", 0.03))
+    await word(("fixed_lot", 0.06), remove=[rules.rows[0]["id"]])
+    check([r["was"] for r in rules.rows] == [{"fixed_lot": 0.02}] and get("fixed_lot") == [0.06], "tolta e riscritta nella stessa frase", rules.rows)
+
+    # --- il rapporto di achustle messo dalla pagina Trading nella 3.94 non si perde
+    await fresh(hustle_min_rr=1.4)
+    r2 = R.Rules(e)
+    check([x["text"] for x in r2.view()] == ["Solo achustle VIP: rapporto minimo tra TP e SL: 1:1,4"] and r2.view()[0]["on"], "ora è un'eccezione accesa", r2.view())
+    r2.switch(r2.rows[0]["id"], False)
+    check(get("hustle_min_rr") == [0] and len(R.Rules(e).rows) == 1, "si spegne e resta nell'elenco")
+
     # --- impostazioni a parole
     await fresh()
     L.ea.equity = 12345.67
@@ -111,9 +164,10 @@ async def main():
         n = dict(e.settings.get())
         await say("…", {"items": [bad]})
         check(not a.pending and e.settings.get() == n, f"non si può: {bad}")
+    had = len(rules.rows)
     for junk in ("boh", {"items": "x"}, {"items": [3]}, {"items": [], "say": "Capo, a quanto?"}, {"items": [{"set": "fixed_lot", "value": 0.04}]}, {"remove": [99]}):
         t = await say("…", junk)
-        check(t.lower().startswith("capo") and not a.pending and not rules.rows, f"risposta strana: chiede, non cambia ({junk})", t)
+        check(t.lower().startswith("capo") and not a.pending and len(rules.rows) == had, f"risposta strana: chiede, non cambia ({junk})", t)
     Fake.broken = True
     check("Non ho cambiato niente" in await say("x", {}), "Claude giù: lo dice")
     Fake.broken = False
