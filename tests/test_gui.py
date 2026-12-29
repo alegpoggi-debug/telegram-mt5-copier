@@ -280,7 +280,8 @@ def main():
     d.save()
 
     # 3.68: niente Radar, niente Lettore AI, niente ⚙ per canale
-    check(gui.SettingsDialog.PAGES == ["Telegram", "MetaTrader", "Claude", "Trading", "Regole", "Prova un messaggio", "Notifiche", "iPhone"]
+    check(gui.SettingsDialog.PAGES == ["Telegram", "MetaTrader", "Claude", "Trading", "Regole", "Setup", "Tecnica di Mo", "Prova un messaggio",
+                                          "Notifiche", "iPhone"]
           and not hasattr(gui, "ChannelSettingsDialog"), "solo le pagine che servono")
     # 3.92: pagina Regole, le impostazioni scritte a parole
     eng.settings.update({"lot_mode": "fixed", "fixed_lot": 0.02, "trailing_points": 0, "be_on_tp1": False, "follow_breakeven": True,

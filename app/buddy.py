@@ -56,7 +56,7 @@ certainties, and never tell him to open, double or remove a stop.
 Sums about risk you can do yourself, in dollars and as an estimate: with 0.01 lots every dollar the gold price moves is worth about 1 dollar.
 
 Answer with ONE line of JSON, nothing else:
-{"say": "text for the owner", "ask": null, "order": null, "cancel": [], "rule": null}
+{"say": "text for the owner", "ask": null, "order": null, "cancel": [], "rule": null, "setup": null}
 
 UPDATE prompts: something has just happened; tell him in "say", the way you would say it aloud: what happened, who wanted it, how we
 stand now, in 1-3 sentences. The chart facts are background: at most one short remark, only when it really adds
@@ -94,7 +94,10 @@ MESSAGE prompts: he wrote to you.
   più il pareggio di Mo") or a rule for certain cases ("se Mo scrive high risk metti metà lotto", "il venerdì dopo le 18 non aprire", "dopo 2 stop
   loss fermati", "ogni giorno alle 22 chiudi tutto"), or to change or remove one of his rules. Write here his whole request, in Italian, with every number he
   gave (also from the lines above, if he is answering a question); "say", "ask" and "order" stay empty: the program shows him what it understood and asks
-  for the confirmation. "order" is only for today or for the next signals. If he only asks which rules he has, answer in "say" from the facts."""
+  for the confirmation. "order" is only for today or for the next signals. If he only asks which rules he has, answer in "say" from the facts.
+- "setup": he wants to switch to one of his saved setups (a setup is a named set of settings and rules; the names are in the facts):
+  {"name": "exact name from the facts", "for": "mo"|"achustle"}. "mo" unless he says it is only for achustle. The other keys stay empty, the program
+  shows what changes and asks for the confirmation. If the name is not in the facts, say which ones he has. New setups are made on the Mac, in Impostazioni → Setup."""
 
 _NUM = re.compile(r"\d+(?:[.,]\d+)*")
 _SLOT = re.compile(r"(?:[+\-−]\s*)?\{([A-Z]+\d*)\}(?:\s*(?:€|\$|£|euro|dollari|EUR|USD)(?!\w))?", re.I)
@@ -593,6 +596,8 @@ class Buddy:
         if not self.orders.rows:
             rows.append("nessun ordine attivo del capo")
         rows += [f"regola fissa del capo numero {r['id']}{'' if r.get('active', True) else ' (spenta)'}: {eng.rules.text(r)}" for r in eng.rules.rows]
+        rows.append("setup salvati: " + "; ".join(f"«{x['name']}»" + (" (in uso)" if x["mo"] else "") + (" (in uso per achustle)" if x["hustle"] else "") + f": {x['about']}"
+                                                  for x in eng.setups.view()))
         return "\n".join("- " + x for x in rows)
 
     async def chat(self, text: str) -> bool:
@@ -620,6 +625,15 @@ class Buddy:
         if isinstance(d.get("rule"), str) and d["rule"].strip():
             self._note(text, "(gli ho fatto vedere cosa ho capito della regola e chiesto conferma)")
             await self.eng.rules.hear(d["rule"])
+            return True
+        if isinstance(d.get("setup"), dict):
+            ss = self.eng.setups
+            r = ss.find(d["setup"].get("name"))
+            if r:
+                self._note(text, f"(gli ho chiesto conferma per passare al setup «{r['name']}»)")
+                await ss.ask(r["id"], "hustle" if d["setup"].get("for") == "achustle" else "mo")
+            else:
+                await ss.show()
             return True
         if d.get("order"):
             o, why = self.orders.make(d["order"])

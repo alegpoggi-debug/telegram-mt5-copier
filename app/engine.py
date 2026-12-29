@@ -133,6 +133,7 @@ class Engine:
         from .risk import RiskBrain
         self.risk = RiskBrain(self)                              # sperimentale: Claude gestisce il rischio
         from .rules import Rules
+        from .setups import Setups
         self._low: dict = {}                    # segnali di achustle saltati per il rapporto: (canale, messaggio) → quando
         self.rules = Rules(self)                                 # le regole del capo scritte a parole
         self.claude.rules = lambda: self.diary.rules_text() + (
@@ -175,6 +176,9 @@ class Engine:
         self.done_msgs: collections.OrderedDict = collections.OrderedDict()
         self._phone = None
         self._handlers_added = False
+        from .study import Study
+        self.study = Study(self)            # «Tecnica di Mo»: studia i messaggi vecchi con il grafico, non esegue niente
+        self.setups = Setups(self)          # insiemi di impostazioni e regole con un nome, da cambiare in un attimo
 
     # ================================================================ avvio
     def start(self):
@@ -415,7 +419,7 @@ class Engine:
             "claude": self.claude.status(s),
             "dry_run": s["dry_run"], "paused": s["paused"], "allow_real": s["allow_real"],
             "account": acc, "today_pl": today_pl,
-            "positions": self.my_positions(), "orders": self.my_orders(),
+            "positions": self.my_positions(), "orders": self.my_orders(), "setup": self.setups.now(),
         }
 
     # ================================================================ Telegram
@@ -622,7 +626,7 @@ class Engine:
         try:
             key = self.db.by_message(cid, m.id)[0] or (before[0][0] if before else None)
             self.diary.add(text=text, kind=r.get("kind"), read=describe(r), why=note, did=[str(x)[:300] for x in results][:12],
-                           trades=[x[1] for x in before], key=key, edited=edited, chan=who(channel))
+                           trades=[x[1] for x in before], key=key, edited=edited, chan=who(channel), cid=cid, mid=m.id)
         except Exception:       # noqa: BLE001 - il diario non deve mai fermare la copia
             log.exception("diario")
 
@@ -652,7 +656,8 @@ class Engine:
         if is_hustle(self.channels.get(cid)):
             ctx["style"] = HUSTLE
         mine = max(self._channel_signals(cid), default=None)
-        ctx["owner"] = risk_mod.choices(self.settings_for(cid), self.db.get(mine) if mine else None)
+        own = self.db.get(mine) if mine else None
+        ctx["owner"] = risk_mod.choices(self.sig_settings(own) if own else self.settings_for(cid), own)
         for k, t in sorted(self._channel_signals(cid).items(), key=lambda x: -x[0])[:4]:
             px = next((p.get("price_current") for p in self.my_positions()
                        if self.db.key_for(p["ticket"], p.get("comment", "")) == k), None)
@@ -849,8 +854,23 @@ class Engine:
         if kind in ("none", "ignore"):
             return []
         if not (kind in ("levels", "move_sl", "move_tp") and cid in self.waiting):        # quelli completano un segnale, non lo cambiano
+            if "_only" not in r:                      # trade nati con un setup che poi hai cambiato: seguono ancora quello
+                parts = self.setups.split(self._targets(cid, reply_id, r.get("symbol"), s, before=r.get("_t"), keys=r.get("_ai_keys")))
+                if parts:
+                    dup = None if kind == "partial" and not r.get("percent") else self._duplicate(
+                        fingerprint(r, cid, reply_id), s, edited, r.get("rep"))
+                    if dup:
+                        return [dup]
+                    out = []
+                    for old, keys in parts:
+                        s2 = dict(s, **old["sets"]) if old else s
+                        if len(parts) > 1 or old:
+                            out.append(f"trade nato con il setup «{old['name']}»: seguo quello" if old else "gli altri trade: setup di adesso")
+                        out += await self.process(dict(r, _only=keys, _rules=old["rules"] if old else None), s2, cid, channel, msg_id,
+                                                  reply_id, text, edited)
+                    return out
             try:
-                r, stop = await self.rules.on_order(r, text)
+                r, stop = await self.rules.on_order(r, text, r["_rules"] if r.get("_rules") is not None else self.setups.rules_for(cid))
             except Exception:       # noqa: BLE001 - qui si segue Mo: sono messaggi che proteggono i trade aperti
                 log.exception("regole")
                 stop = None
@@ -892,11 +912,14 @@ class Engine:
                                           msg_id, reply_id, text, edited)
             return out
         # «prendete profitto» ripetuto: lo ferma _take con i minuti scelti nelle impostazioni
-        again = kind == "partial" and not r.get("percent") and s["follow_partial"]
+        again = "_only" in r or kind == "partial" and not r.get("percent") and s["follow_partial"]
         dup = None if again else self._duplicate(fingerprint(r, cid, reply_id), s, edited, r.get("rep"))
         if dup:
             return [dup]
         targets = self._targets(cid, reply_id, r.get("symbol"), s, before=r.get("_t"), keys=r.get("_ai_keys"))
+        if "_only" in r:                # i trade li ha già scelti il giro di prima: «updates_target» del setup vecchio non deve cambiarli
+            targets = self._targets(cid, reply_id, r.get("symbol"), dict(s, updates_target="all_channel"), before=r.get("_t"), keys=r.get("_ai_keys"))
+            targets = [t for t in targets if self.db.key_for(t[1]["ticket"], t[1].get("comment", "")) in r["_only"]]
         pos = [t for t in targets if t[0] == "pos"]
         ords = [t for t in targets if t[0] == "ord"]
         keys = [k for k in (self.db.key_for(it["ticket"], it.get("comment", "")) for _k, it in targets) if k]
@@ -1308,7 +1331,7 @@ class Engine:
             sig = self.db.get(key)
             if not sig:
                 continue
-            s = risk_mod.with_plan(self.settings_for(sig.get("chat_id")), sig)
+            s = risk_mod.with_plan(self.sig_settings(sig), sig)
             buy = items[0]["side"] == "buy"
             px = items[0]["price_current"]
             tps = [float(x) for x in (sig.get("tps") or []) if isinstance(x, (int, float)) and x]
@@ -1658,7 +1681,7 @@ class Engine:
         if not tickets:
             return ["messaggio modificato: nessuna operazione aperta collegata"]
         out = []
-        s = risk_mod.with_plan(self.settings_for(sig.get("chat_id")), sig)
+        s = risk_mod.with_plan(self.sig_settings(sig), sig)
         old_tps, new_tps = chosen_tps(s, list(sig.get("tps") or [])), chosen_tps(s, list(r["tps"]))
         # tutte le posizioni del segnale, anche quelle già chiuse: ognuna tiene il SUO TP (le entrate in più il loro)
         own = [t for t in sig["tickets"] if t not in (sig.get("add_tickets") or [])]
@@ -2201,13 +2224,18 @@ class Engine:
 
     def settings_for(self, cid) -> dict:
         """Impostazioni generali con le personalizzazioni del canale."""
-        return for_channel(self.settings.get(), cid)
+        return self.setups.overlay(for_channel(self.settings.get(), cid), cid)
+
+    def sig_settings(self, sig: dict) -> dict:
+        """Impostazioni di un trade: quelle del suo canale, o del setup con cui è nato se nel frattempo l'hai cambiato."""
+        s = self.settings_for(sig.get("chat_id"))
+        return dict(s, **sig["setup"]["sets"]) if sig.get("setup") else s
 
     def pos_settings(self, p) -> dict:
         """Impostazioni del canale da cui è nata una posizione (generali se non si sa)."""
         k = self.db.key_for(p["ticket"], p.get("comment", ""))
         sig = self.db.get(k) if k else None
-        return risk_mod.with_plan(self.settings_for(sig["chat_id"]), sig) if sig else self.settings.get()
+        return risk_mod.with_plan(self.sig_settings(sig), sig) if sig else self.settings.get()
 
     async def _cancel_orphan_adds(self):
         """Ordini pendenti delle entrate in più il cui segnale di partenza si è chiuso (TP, SL, «chiudete»):

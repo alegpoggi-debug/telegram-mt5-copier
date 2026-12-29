@@ -71,6 +71,7 @@ def main():
     refresh_icon_later()
     rc = app.exec()
     engine.replay.close()
+    engine.study.close()
     engine.claude.close()
     engine.buddy.close()
     try:

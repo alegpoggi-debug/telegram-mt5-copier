@@ -587,6 +587,8 @@ class MainWindow(QMainWindow):
         self.lbl_tg, self.lbl_mt5, self.lbl_claude = (_label("", "pill") for _ in range(3))
         self.lbl_mode = _label("", "pill")
         self.btn_pause = _btn("Pausa", self.toggle_pause)
+        self.btn_setup = _btn("Setup", self.pick_setup)
+        self.btn_setup.setToolTip("Il setup in uso: premi per cambiarlo")
         header = QHBoxLayout()
         header.setSpacing(8)
         header.addWidget(logo)
@@ -598,6 +600,7 @@ class MainWindow(QMainWindow):
         header.addStretch(1)
         header.addWidget(self.lbl_mode)
         header.addSpacing(6)
+        header.addWidget(self.btn_setup)
         header.addWidget(self.btn_pause)
         header.addWidget(_btn("Impostazioni", lambda: self.open_settings(None), "primary"))
         load_fonts()
@@ -805,6 +808,9 @@ class MainWindow(QMainWindow):
         else:
             self.lbl_mode.setText(_pill(GREEN, "Attivo"))
         self.btn_pause.setText("Riprendi" if st.get("paused") else "Pausa")
+        su = self.engine.setups.now()
+        name = su["name"] + (f" · {su['hustle']}" if su["hustle"] and su["two"] else "")
+        self.btn_setup.setText((name if len(name) < 27 else name[:25] + "…") + "  ▾")
 
         steps = [
             (st.get("telegram_authorized"), "Accedi a Telegram"),
@@ -902,6 +908,10 @@ class MainWindow(QMainWindow):
         QMessageBox.information(self, "Aggiornamento", f"Aggiornato alla versione {version}. L'app ora si riavvia.")
         updater.restart()
         QApplication.quit()
+
+    def pick_setup(self):
+        from .gui_setup import menu
+        menu(self, self.engine, self.btn_setup)
 
     def toggle_pause(self):
         new = not self.engine.settings["paused"]
@@ -1069,7 +1079,9 @@ class SettingsDialog(QDialog):
     claude_done = Signal(bool, str)
     diary_done = Signal(dict)
     rule_ready = Signal(dict)
-    PAGES = ["Telegram", "MetaTrader", "Claude", "Trading", "Regole", "Prova un messaggio", "Notifiche", "iPhone"]
+    PAGES = ["Telegram", "MetaTrader", "Claude", "Trading", "Regole", "Setup", "Tecnica di Mo", "Prova un messaggio", "Notifiche",
+             "iPhone"]
+    WORDS = ("Regole", "Setup", "Tecnica di Mo")            # lì si conferma con «Sì, va bene»: un «Salva» confonderebbe
 
     def __init__(self, parent, engine, start_page=None, embedded=False):
         super().__init__(parent)
@@ -1091,9 +1103,12 @@ class SettingsDialog(QDialog):
         self.nav.setObjectName("nav")
         self.nav.setFixedWidth(180)
         self.stack = QStackedWidget()
+        from .gui_setup import SetupPage, StudyPage
+        self.setup_page, self.study_page = SetupPage(self), StudyPage(self)
         for name, page in (("Telegram", self._page_telegram()), ("MetaTrader", self._page_mt5()),
                            ("Claude", self._page_claude()),
-                           ("Trading", self._page_trading()), ("Regole", self._page_rules()), ("Prova un messaggio", self._page_test()),
+                           ("Trading", self._page_trading()), ("Regole", self._page_rules()),
+                           ("Setup", self.setup_page.widget), ("Tecnica di Mo", self.study_page.widget), ("Prova un messaggio", self._page_test()),
                            ("Notifiche", self._page_notify()), ("iPhone", self._page_iphone())):
             QListWidgetItem(name, self.nav)
             self.stack.addWidget(self._scroll(page))
@@ -1164,7 +1179,7 @@ class SettingsDialog(QDialog):
     def _go(self, i):
         self.stack.setCurrentIndex(i)
         if hasattr(self, "bottom"):
-            self.bottom.setVisible(self.PAGES[i] != "Regole")      # lì si conferma con «Sì, va bene»: un «Salva» confonderebbe
+            self.bottom.setVisible(self.PAGES[i] not in self.WORDS)
         if self.PAGES[i] == "Telegram" and self.engine.tg_authorized and not self._loaded_chats:
             self._loaded_chats = True
             self.load_channels(quiet=True)
@@ -2163,8 +2178,19 @@ class SettingsDialog(QDialog):
         old.deleteLater()
         self.s = base
 
+    def took_setup(self):
+        """Setup cambiato (da qui, dal bot o dal telefono): la pagina Trading fa vedere quello nuovo."""
+        now = self.engine.settings.get()
+        self._took({k: v for k, v in now.items() if v != self.s.get(k) and not k.startswith("tg_")})
+        self._rules_draw()
+
     def _leave_rule(self) -> bool:
         """Si può uscire? Se c'è una frase non ancora confermata lo chiede."""
+        for name, page in (("Setup", self.setup_page), ("Tecnica di Mo", self.study_page)):
+            if page.words.pending() and QMessageBox.question(self, "Frase non confermata", f"Nella pagina {name} hai scritto una frase che non è ancora "
+                                                             "stata confermata.\n\nUscire lo stesso? La frase si perde.") != QMessageBox.Yes:
+                self.nav.setCurrentRow(self.PAGES.index(name))
+                return False
         if self._rule_data is None and not self._rule_busy and not self.rule_in.toPlainText().strip():
             return True
         if QMessageBox.question(self, "Regola non confermata", "Nella pagina Regole hai scritto una frase che non è ancora stata confermata.\n\n"

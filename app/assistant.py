@@ -43,7 +43,8 @@ MEMORY = DATA_DIR / "assistente.json"   # frasi che l'assistente ha imparato da 
 MENU = {"keyboard": [["📊 Oggi", "📅 Settimana", "🗓 Mese"],
                      ["📂 Aperte", "📈 Ultima operazione", "💰 Conto"],
                      ["🥇 Prezzo oro", "📡 Ultimo segnale", "🏆 Canale migliore"],
-                     ["⏸ Pausa", "▶️ Riprendi", "📸 Screenshot", "❓ Aiuto"]],
+                     ["⏸ Pausa", "▶️ Riprendi", "🎛 Setup"],
+                     ["📸 Screenshot", "❓ Aiuto"]],
         "resize_keyboard": True, "is_persistent": True}
 
 HELP = ("Scrivimi come scriveresti a una persona, anche con errori o abbreviazioni, e anche più domande insieme 🙂 "
@@ -706,6 +707,13 @@ class Assistant:
         """Quello che scrivi al bot: risponde Claude (buddy.py). Pulsanti, comandi, «sì»/«no» e prove dei messaggi restano
         immediati; se Claude non c'è, il bot risponde da solo come sempre."""
         now = time.time()
+        want = self.engine.setups.command(text) if self._test_wait is None else None
+        if want:
+            if want[0] == "list":
+                await self.engine.setups.show()
+            else:
+                await self.engine.setups.ask(want[1], want[2])
+            return
         fast = (text.startswith("/") or text.strip() in {b for row in MENU["keyboard"] for b in row} or self._test_wait is not None
                 or TEST_CMD.match(text) or (understand(text) in ("yes", "no") and any(
                     now - v["t"] < CONFIRM_TTL and not v.get("old") for v in self.pending.values())))
@@ -2606,7 +2614,7 @@ class Assistant:
                                "data": data or {}, "asked": True}
         yes = {"close": "✅ Sì, chiudi", "half": "✅ Sì, chiudi", "breakeven": "✅ Sì, a pareggio",
                "pause": "✅ Sì, metti in pausa", "resume": "✅ Sì, riprendi", "notify": "✅ Sì", "order": "✅ Sì, fallo",
-               "rule": "✅ Sì, va bene"}[action]
+               "rule": "✅ Sì, va bene", "setup": "✅ Sì, cambia"}[action]
         await self.say(f"❓ {question}\n<i>(puoi anche rispondere «sì» o «no»)</i>",
                        {"inline_keyboard": [[{"text": yes, "callback_data": f"y:{nonce}"},
                                              {"text": "Annulla", "callback_data": f"n:{nonce}"}]]})
@@ -2738,6 +2746,10 @@ class Assistant:
         if kind == "s":
             await self.on_screen_button(arg, message_id)
             return
+        if kind == "u":                                   # un setup scelto dall'elenco: fa vedere cosa cambia e chiede conferma
+            i, _, who = arg.partition(":")
+            await self.engine.setups.ask(int(i) if i.isdigit() else 0, "hustle" if who == "hustle" else "mo")
+            return
         if kind == "q":
             await self.on_streak_button(arg, message_id)
             return
@@ -2798,6 +2810,10 @@ class Assistant:
             what = eng.buddy.orders.text(o)
             eng.ui.on_log(f"Da {self._from()}: ordine «{what}»", "info")
             await self.edit(message_id, f"✅ Ricevuto capo: {html.escape(what)}.\n<i>Per toglierlo scrivimi «cancella l'ordine».</i>")
+            return
+        if action == "setup":
+            d = job.get("data") or {}
+            await self.edit(message_id, eng.setups.use(d.get("id") or 0, d.get("who") or "mo"))
             return
         if action == "rule":
             await self.edit(message_id, eng.rules.confirm(job.get("data") or {}))

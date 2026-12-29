@@ -75,6 +75,10 @@ How to choose:
   distance of the TP and the distance of the SL to open its signals. "1:1,4" or "SL 70 e TP 100 sì, SL 80 e TP 100 no" = 1.4; "1:2", "il TP almeno
   il doppio dello SL" = 2; 0 = off. The program computes the ratio of each signal by itself, so this wish is always possible. The other settings
   and the rules are for both channels: if he wants one of those, or the ratio, for a different channel only, say you cannot.
+- When Mo says to take some profits without an amount and there are entries at different prices, the program closes the "take_levels" worst levels (the
+  highest for a buy); when only one level is left it closes "take_percent" % of the lots: divided when the lots allow it, otherwise some whole 0.01
+  positions, first the one chosen by "take_tp_first". So "chiudi le entrate più alte, e se resta un livello solo dividi per due, se non si può chiudine una"
+  = follow_partial true, take_levels 1, take_percent 50; "a caso" needs no setting.
 - Fixed lots of 0.01 cannot be halved: still write the rule he asked for, the program explains it."""
 
 
@@ -232,8 +236,12 @@ class Rules:
         except OSError as e:
             log.warning("regole non salvate: %s", e)
 
-    def active(self, *on) -> list[dict]:
-        return [r for r in list(self.rows) if r.get("active", True) and r["on"] in on]
+    def next_id(self) -> int:
+        """Un numero mai usato, nemmeno negli altri setup."""
+        return max([x["id"] for x in self.eng.setups.all_rules()], default=0) + 1
+
+    def active(self, *on, rows=None) -> list[dict]:
+        return [r for r in list(self.rows if rows is None else rows) if r.get("active", True) and r["on"] in on]
 
     # ---------------------------------------------------------------- in italiano (le scrive il programma)
     def text(self, r: dict) -> str:
@@ -360,17 +368,17 @@ class Rules:
     def prompt(self) -> str:
         """Quello che Claude deve guardare in più mentre legge i messaggi ("" se non serve)."""
         rows = [f"\n{r['id']}: il messaggio {r['if']['says']['meaning']} (for example: {', '.join(r['if']['says']['words'])})"
-                for r in self.active(*ON) if r["if"].get("says")]
+                for r in self.active(*ON, rows=self.eng.setups.asked()) if r["if"].get("says")]
         return "" if not rows else (
             "\n\nQUESTIONS OF THE OWNER. They never change your reading above. Add to your JSON the key \"own\": the list of the numbers that are "
             "true for this message (by its meaning, read together with what he has just written about the same trade), [] if none:" + "".join(rows))
 
     async def on_signal(self, r: dict, s: dict, key, ordered: bool) -> tuple[dict, list[str], str | None]:
         """Un segnale nuovo: (impostazioni, righe per il registro, motivo per non aprirlo)."""
-        rules = self.active("signal")
+        sig = self.eng.db.get(key) or {}
+        rules = self.active("signal", rows=self.eng.setups.rules_for(sig.get("chat_id")))
         if not rules:
             return s, [], None
-        sig = self.eng.db.get(key) or {}
         text = str(sig.get("text") or "")
         entry = None
         if any(x["if"].get("sl_size") for x in rules):
@@ -397,13 +405,13 @@ class Rules:
             told.append("regola tua: solo " + ", ".join(f"TP{x}" for x in tps["tps"]))
         return s, told, None
 
-    async def on_order(self, r: dict, text: str) -> tuple[dict, str | None]:
+    async def on_order(self, r: dict, text: str, rows=None) -> tuple[dict, str | None]:
         """Mo chiede qualcosa sui trade aperti: (lettura, motivo per non farlo)."""
         if r.get("also_breakeven"):                    # «prendete profitto e mettete a pareggio»: sono due richieste
-            for x in self.active("breakeven"):
+            for x in self.active("breakeven", rows=rows):
                 if await self._true(x, r, text):
                     r = dict(r, also_breakeven=False)
-        for x in self.active(KINDS.get(r["kind"], r["kind"])):
+        for x in self.active(KINDS.get(r["kind"], r["kind"]), rows=rows):
             if await self._true(x, r, text):
                 if x["do"] == "skip":
                     return r, f"è una tua regola («{self.text(x)}»)"
@@ -451,9 +459,9 @@ class Rules:
         pt = self.eng._point(sym) if sym else 0
         return round(1 / pt) if pt else 100
 
-    def _ask(self, text: str) -> dict | None:
+    def _ask(self, text: str, base: dict | None = None, hint: str = "") -> dict | None:
         """Bloccante. Claude si apre solo per questa domanda e poi si chiude."""
-        b, s = self.eng.buddy, self.eng.settings.get()
+        b, s = self.eng.buddy, dict(self.eng.settings.get(), **(base["sets"] if base else {}))
         rows = []
         for k, (_k, lab, kind, opts, _h) in SETS.items():
             if k in QUIET:
@@ -461,11 +469,11 @@ class Rules:
             allowed = {"bool": "true/false", "tp_pick": "list of 1-5, [] = all", "str": "text"}.get(kind) or (
                 " | ".join(f"{json.dumps(o)} ({t})" for o, t in opts) if kind == "choice" else f"{opts[0]:g} to {opts[1]:g}")
             rows.append(f"- {k}: {lab}. {allowed}. Now: {json.dumps(s.get(k), ensure_ascii=False)}")
-        mine = "\n".join(f"{r['id']}: {self.text(r)}" for r in self.rows) or "none"
+        mine = "\n".join(f"{r['id']}: {self.text(r)}" for r in (base["rules"] if base else self.rows)) or "none"
         old = "\n".join(f"{w}: {t}" for at, w, t in self.turns if time.time() - at < 600) or "none"
         ses = b.make(b._exe[0], b.model, SYSTEM.replace("{PTS}", str(self._points())))
         try:
-            raw = ses.ask(b._scrub(f"SETTINGS:\n{chr(10).join(rows)}\n\nHIS RULES:\n{mine}\n\nCONVERSATION:\n{old}\n\nHE WRITES:\n{text}"), TIMEOUT)
+            raw = ses.ask(b._scrub(f"SETTINGS:\n{chr(10).join(rows)}\n\nHIS RULES:\n{mine}\n\nCONVERSATION:\n{old}\n\n{hint}HE WRITES:\n{text}"), TIMEOUT)
             m = re.search(r"\{.*\}", raw or "", re.S)
             d = json.loads(m.group(0), strict=False) if m else None
             return d if isinstance(d, dict) else None
@@ -484,13 +492,15 @@ class Rules:
         await a.ask("rule", None, "Capo, ho capito così:\n" + "\n".join(p["lines"]) + "".join(f"\nℹ️ {x}" for x in p["notes"]) + "\nConfermi?",
                     data=p["data"])
 
-    async def plan(self, text: str) -> dict:
-        """Cosa ha capito di una frase: {"say"} se deve chiedere o spiegare qualcosa, altrimenti {"lines", "notes", "data"} da confermare."""
+    async def plan(self, text: str, base: dict | None = None, hint: str = "") -> dict:
+        """base = {"sets", "rules"} di un setup che non è in uso (None = quello di adesso); hint = di quale momento parla.
+        Cosa ha capito di una frase: {"say"} se deve chiedere o spiegare qualcosa, altrimenti {"lines", "notes", "data"} da confermare."""
         b = self.eng.buddy
         text = " ".join(text.split())[:600]
         if not b.on():
             return {"say": "Capo, per capire le regole a parole mi serve Claude, e adesso non è collegato. Riprova tra poco."}
-        d = await asyncio.to_thread(self._ask, text)
+        rows = base["rules"] if base else self.rows
+        d = await asyncio.to_thread(self._ask, text, base, hint)
         if d is None:
             return {"say": "Capo, Claude non mi ha risposto: riscrivimela tra un attimo. Non ho cambiato niente."}
         self.turns.append((time.time(), "owner", text))
@@ -500,6 +510,9 @@ class Rules:
             if isinstance(it, dict) and "set" in it:
                 k = it["set"]
                 v = value(k, it.get("value")) if k in SETS else None
+                if base and k == "hustle_min_rr":
+                    why = "il rapporto minimo di achustle non fa parte dei setup: scrivimelo nella pagina Regole"
+                    break
                 if v is None:
                     why = f"quel valore per «{label(k)}» non va bene" if k in SETS else "questa impostazione da qui non la posso toccare"
                     break
@@ -509,14 +522,14 @@ class Rules:
                 if r is None:
                     break
                 new.append(dict(r, said=text[:200]))
-        gone = [r for r in self.rows if r["id"] in (d.get("remove") if isinstance(d.get("remove"), list) else [])]
-        if not why and len(self.rows) - len(gone) + len(new) > MOST:
+        gone = [r for r in rows if r["id"] in (d.get("remove") if isinstance(d.get("remove"), list) else [])]
+        if not why and len(rows) - len(gone) + len(new) > MOST:
             why = f"hai già {MOST} regole: togline una prima"
         if why:
             say = f"Capo, {why}. Me la ridici con un esempio?"
             self.turns.append((time.time(), "you", say))
             return {"say": say}
-        now = self.eng.settings.get()
+        now = dict(self.eng.settings.get(), **(base["sets"] if base else {}))
         if "tp_pick" in sets:                          # i TP si scelgono in un posto solo: le altre scelte non devono tagliarli
             sets = dict(sets, max_tps=0, multi_tp_mode="split")
         lot = [k for k in ("fixed_lot", "risk_percent", "risk_money") if k in sets]
@@ -534,10 +547,10 @@ class Rules:
         lines += [f"⚙️ {html.escape(label(k), False)}: {shown(k, now.get(k))} → <b>{shown(k, v)}</b>" for k, v in diff.items()]
         lines += [f"📏 <b>{html.escape(self.text(r), False)}</b>" for r in new]
         self.turns.append((time.time(), "you", "asked to confirm: " + re.sub(r"<[^>]+>", "", "; ".join(lines))))
-        return {"lines": lines, "notes": await self._notes(new, after),
+        return {"lines": lines, "notes": await self._notes(new, after, base is None),
                 "data": {"sets": diff, "was": {k: now.get(k) for k in diff}, "new": new, "gone": [r["id"] for r in gone]}}
 
-    async def _notes(self, new: list[dict], s: dict) -> list[str]:
+    async def _notes(self, new: list[dict], s: dict, live: bool = True) -> list[str]:
         out = []
         if s["lot_mode"] == "fixed" and s["fixed_lot"] > s["max_lot_per_trade"]:
             out.append(f"Il tuo lotto massimo per posizione è {num(s['max_lot_per_trade'])}: sopra non vado finché non alzi anche quello.")
@@ -545,13 +558,22 @@ class Rules:
             if r["do"] == "lots" and s["lot_mode"] == "fixed" and s["fixed_lot"] * r["percent"] / 100 < 0.01 - 1e-9:
                 out.append("Il lotto più piccolo è 0,01: con il tuo lotto di adesso questa regola non può ridurre niente. "
                            "Per rischiare meno puoi dirmi «copia solo il TP1».")
-            if r["on"] == "always":
+            if r["on"] == "always" and live:
                 try:
                     if await self._true(r):
                         out.append("⚠️ Ci siamo già adesso: se confermi parte subito.")
                 except Exception as e:      # noqa: BLE001
                     log.info("regola: %s", e)
         return out
+
+    def change(self, base: dict, data: dict) -> dict:
+        """Un setup che non è in uso, con le modifiche confermate."""
+        n = self.next_id()
+        used = max([x["id"] for x in base["rules"]], default=0) + 1        # una bozza ha regole che nessun setup ha ancora
+        n = max(n, used)
+        return {"sets": dict(base["sets"], **(data.get("sets") or {})),
+                "rules": [r for r in base["rules"] if r["id"] not in (data.get("gone") or [])] + [
+                    dict(r, id=n + j, active=True, t=time.time()) for j, r in enumerate(data.get("new") or [])]}
 
     def confirm(self, data: dict) -> str:
         """Il capo ha detto sì. Ritorna cosa scrivergli."""
@@ -566,7 +588,7 @@ class Rules:
             eng.ui.on_status(eng.status_snapshot())
         self.rows = [r for r in self.rows if r["id"] not in (data.get("gone") or [])]
         for r in data.get("new") or []:
-            self.rows.append(dict(r, id=max([x["id"] for x in self.rows], default=0) + 1, active=True, t=time.time()))
+            self.rows.append(dict(r, id=self.next_id(), active=True, t=time.time()))
             eng.ui.on_log(f"Regola nuova: {self.text(r)}", "info")
         self.save()
         self.turns.clear()

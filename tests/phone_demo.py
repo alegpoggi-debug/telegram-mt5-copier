@@ -47,6 +47,8 @@ async def demo(phone_port=0):
     e = L.eng
     await L.reset(4418.5)
     e.settings.update({"iphone": True, "claude_mode": "watch", "buddy": True, "fixed_lot": 0.02})
+    e.setups.create("Prudente", {"fixed_lot": 0.01, "tp_pick": [1]})
+    e.setups.create("Giorno di notizie", {"follow_partial": False})
     e.claude.find = lambda: "/finto"
     e.claude.pause_until = time.time() + 1e6
     e.buddy.make = Demo

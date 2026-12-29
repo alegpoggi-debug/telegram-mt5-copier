@@ -358,7 +358,7 @@ class Phone:
                    "tp": o.get("tp") or 0, "gold": o["symbol"] == gold} for o in st["orders"]] if st["mt5"] else []
         return {"boot": self.feed.boot, "seq": self.feed.seq, "feed": self.feed.since(since if boot == self.feed.boot else 0),
                 "typing": self.typing > 0, "quote": self.quote(gold), "mt5": st["mt5"], "telegram": st["telegram"],
-                "claude": eng.buddy.on(), "read": len(eng.diary.entries) and eng.diary.entries[-1]["id"], "paused": st["paused"], "dry": st["dry_run"],
+                "claude": eng.buddy.on(), "read": len(eng.diary.entries) and eng.diary.entries[-1]["id"], "paused": st["paused"], "dry": st["dry_run"], "setup": st["setup"],
                 "account": {"real": acc.get("trade_mode") == 2, "equity": acc.get("equity"), "ccy": acc.get("currency", "EUR"),
                             "today": st["today_pl"]} if acc and st["mt5"] else None,
                 "positions": rows, "orders": orders}
@@ -473,6 +473,11 @@ class Phone:
             kind, t = str(d.get("do") or ""), d.get("ticket")
             if kind in ("pause", "resume"):
                 return {"ok": self.do(lambda: a.do_pause("") if kind == "pause" else a.do_resume(""))}
+            if kind == "setup":                      # si sceglie soltanto: crearli e cambiarli si fa sul Mac
+                i, who = d.get("id"), "hustle" if d.get("who") == "hustle" else "mo"
+                if not isinstance(i, int) or isinstance(i, bool):
+                    return {"ok": False}
+                return {"ok": self.do(lambda: a.on_button(f"u:{i}:{who}", None))}
             if kind not in ("c", "h", "b") or not (t is None or isinstance(t, int) and not isinstance(t, bool)):
                 return {"ok": False}
             return {"ok": self.do(lambda: a.on_button(f"{kind}:{'all' if t is None else t}", None))}
@@ -586,6 +591,8 @@ class Handler(BaseHTTPRequestHandler):
                 self._json(ph.live(int(since) if since.isdigit() else 0, q.get("boot", "")))
             elif path == "/api/mo":
                 self._json(ph.read_days(q.get("day", ""), q.get("all") == "1"))
+            elif path == "/api/setups":
+                self._json({"rows": ph.eng.setups.view(), **ph.eng.setups.now()})
             elif path == "/api/results":
                 self._json(ph.results())
             elif path == "/api/candles":
