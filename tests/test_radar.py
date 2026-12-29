@@ -80,10 +80,15 @@ async def diary():
         return {"ok": 1, "msg": f, "price": int(time.time()) + off}
     gives = True
     L.ea.handle = handle
-    e.buddy.gold.off = off
-    off = off + 0
+    e.buddy.gold.off = None
     from app import gold
-    gold.usual_offset, keep = (lambda now=None: 7200), gold.usual_offset
+    gold.usual_offset, keep = (lambda now=None: 10800), gold.usual_offset        # questo broker ha un'ora diversa dal solito
+    gold.closed, shut = (lambda now=None: None), gold.closed
+
+    async def read():
+        e.buddy.gold.server = time.time() + off
+        return {"price": 2000}
+    e.buddy.gold.read = read
     dy, rd = e.diary, e.radar
     await L.send(A)
     x = dy.entries[-1]
@@ -96,6 +101,9 @@ async def diary():
     check(len(rd.todo(items)) == 1 and await rd.fill(items) == 1, "lo guarda")
     check(x["radar"]["tp"] == 1 and "TP1 in 2 min · ancora in corso" in x["radar"]["text"], "TP1 preso, ancora in corso", x["radar"])
     check([p["ticket"] for p in L.pos()] == [p["ticket"] for p in pos] and e.settings.get() == before, "guardare non tocca trade e impostazioni")
+    check(e.buddy.gold.off == 7200, "chiede al broker che ore sono, non lo dà per scontato", e.buddy.gold.off)
+    old = [dict(x, id=77, radar={"text": "x", "tp": 0, "sl": True, "end": True}), dict(x, id=78, radar={"text": "x", "tp": 0, "sl": True, "end": True, "v": 1})]
+    check([i["id"] for i in rd.todo(old)] == [77], "i risultati della 3.97 si ricontrollano, quelli nuovi no")
     check(rd.todo(dy.entries) == [], "non lo richiede in continuazione")
     from app.diary import Diary
     check(Diary(dy.path).entries[-2]["radar"] == x["radar"] and "sul grafico: TP1" in dy.export(dy.day(x)), "salvato, e c'è in «Copia per Claude»")
@@ -111,7 +119,7 @@ async def diary():
     rd.at.clear()
     await rd.fill([dict(p)])
     check(not p.get("radar") and len(asked) == n, "niente candele: ci prova tre volte e basta")
-    gold.usual_offset = keep
+    gold.usual_offset, gold.closed = keep, shut
 
     # la pagina
     from PySide6.QtWidgets import QApplication

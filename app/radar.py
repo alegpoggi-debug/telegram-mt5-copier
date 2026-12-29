@@ -110,7 +110,8 @@ class Radar:
 
     def todo(self, items: list[dict]) -> list[dict]:
         now = time.time()
-        return [e for e in items if not (e.get("radar") or {}).get("end") and self.tries.get((e["id"], e["t"]), 0) < TRIES
+        # senza «v»: guardato dalla 3.97, che poteva sbagliare l'ora del broker. Si riguarda
+        return [e for e in items if not ((e.get("radar") or {}).get("end") and e["radar"].get("v")) and self.tries.get((e["id"], e["t"]), 0) < TRIES
                 and now - self.at.get((e["id"], e["t"]), 0) > AGAIN and self.signal(e)][:MOST]
 
     async def fill(self, items: list[dict]) -> int:
@@ -120,9 +121,10 @@ class Radar:
         self.busy, done = True, 0
         try:
             gold = self.eng.buddy.gold
-            if gold.off is None:                       # che ore sono per il broker
-                await gold.read()
-            for e in self.todo(items):
+            todo = self.todo(items)
+            if todo and await gold.read():             # che ore sono per il broker (se non si sa, l'ora che usano quasi tutti)
+                gold.offset(gold.server)
+            for e in todo:
                 self.at[e["id"], e["t"]] = time.time()
                 try:
                     res = await self._look(self.signal(e), e["t"])
@@ -132,7 +134,7 @@ class Radar:
                 if res is None:
                     self.tries[e["id"], e["t"]] = self.tries.get((e["id"], e["t"]), 0) + 1
                 else:
-                    done += self.eng.diary.radar(e["id"], res)
+                    done += self.eng.diary.radar(e["id"], dict(res, v=1))
                 await asyncio.sleep(0.1)               # MetaTrader deve restare libero per gli ordini
             if done:
                 self.eng.diary.past_save()

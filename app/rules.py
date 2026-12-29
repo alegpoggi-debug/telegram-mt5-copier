@@ -15,6 +15,7 @@ import logging
 import re
 import time
 
+from .channels import is_hustle
 from .config import DATA_DIR
 from .notifier import money, num
 from .settings import SCHEMA, one_breakeven
@@ -305,7 +306,8 @@ class Rules:
         c, ccy = r["if"], ((self.eng.state or {}).get("account") or {}).get("currency", "EUR")
         when = []
         if r["on"] != "always":
-            head = ON[r["on"]] + (f" {c['side'].upper()}" if c.get("side") else "")
+            both = any(is_hustle(n) for n in (getattr(self.eng, "channels", None) or {}).values())      # le regole valgono per tutti e due
+            head = ON[r["on"]].replace("Mo ", "Mo o achustle " if both else "Mo ", 1) + (f" {c['side'].upper()}" if c.get("side") else "")
             when.append(head + (f" e il messaggio {c['says']['meaning']}" if c.get("says") else ""))
         if c.get("days"):
             d = c["days"]

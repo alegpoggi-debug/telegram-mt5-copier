@@ -1,5 +1,9 @@
-3.97
-Un piccolo radar dentro il Diario.
+3.98
+Controllo generale: corretto il radar del Diario.
+- Il radar poteva sbagliare l'ora del tuo broker e guardare le candele sbagliate. Adesso la chiede a MetaTrader, e ricontrolla da solo i segnali già guardati.
+- Nelle regole a parole c'è scritto «Mo o achustle» quando segui tutti e due i canali: valgono per entrambi, come prima.
+
+Nella 3.97 (un piccolo radar dentro il Diario):
 - Impostazioni → Claude → Diario: sotto ogni segnale vedi cosa ha fatto l'oro dopo, per esempio «TP1 in 12 min · TP2 in 40 min · massimo +85 pips». Vale anche per i segnali non copiati e per i «Messaggi di prima».
 - In alto c'è il riepilogo del giorno: quanti segnali, quanti al TP1, quanti allo SL.
 - Guarda soltanto: non apre, non chiude e non cambia le impostazioni. Serve MetaTrader aperto.
