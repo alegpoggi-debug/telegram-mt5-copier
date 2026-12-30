@@ -391,7 +391,7 @@ class Moves:
             for key in keys:
                 sig = eng.db.get(key) or {}
                 last = (sig.get("ruled_at") or {}).get(rk)
-                if x["do"] == "add" and last:
+                if x["do"] == "add" and (last or sig.get("rule_added")):      # anche se due regole dicono di aggiungere: mai il doppio
                     out.append(f"segnale #{key}: già aggiunte, lo faccio una volta sola per trade")
                     continue
                 if x["do"] == "part" and last and time.time() - last < 60 * int(s.get("take_again_min", 10)):
@@ -401,6 +401,8 @@ class Moves:
                 if any(y.startswith(("OK", "APERTO", "ERRORE")) for y in got):
                     sig = eng.db.get(key) or sig
                     sig["ruled_at"] = dict(sig.get("ruled_at") or {}, **{rk: time.time()})
+                    if x["do"] == "add":
+                        sig["rule_added"] = True
                     eng.db.save()
                 out += got
         return out

@@ -106,6 +106,7 @@ How to choose:
   {"tp": 1} with "breakeven". If he wants it only at a target, always, the settings be_on_tp1 and be_tp_n are enough.
 - A sentence of Mo that he quotes ("quando dice: at the bottom of the zone use proper risk management") = "message" with "says"; put in "words" his
   quote and close variants of it. Use "add_entry" instead only when he says in general that Mo asks to add entries.
+  Two sentences of Mo with the same consequence ("se scrive A o B aggiungi…") = ONE "message" rule whose meaning covers both.
 - If one part cannot be done, or you had to choose between two readings, write the items you are sure of and use "say" for one short sentence about the rest.
 - Two different wishes are two items. If he asks to change one of his RULES, put its number in "remove" and write the new one.
 - "togli la regola 2", "non serve più quella del venerdì": its number in "remove", no items.

@@ -165,6 +165,23 @@ async def main():
     await L.send("Placed my last entries here")
     check([p["tp"] for p in L.pos()] == [2003, 2006, 2003, 2003], "due tutte e due al TP1, anche con l'impostazione spenta", L.pos())
 
+    await fresh(ADD, {"on": "add_entry", "do": "add", "tps": [1, 2, 3], "lot": 0.01})
+    await L.tick(1996)
+    await L.send("Placed my last entries here at the bottom of the zone")
+    await L.send("And again, last entries placed")
+    check(len(L.pos()) == 5, "due regole che dicono di aggiungere: tre operazioni, non sei", L.pos())
+
+    # --- lo SL un po' sotto l'entrata al TP1, poi il pareggio di Mo
+    for sig, tp, up, back, sl in ((A, 2003, 2003.2, 1999, 1998), (SELL, 1997, 1996.8, 2001, 2002)):
+        await fresh({"on": "price", "at": {"tp": 1}, "do": "sl", "sl": {"entry": -2}}, sig=sig)
+        hit(tp)
+        await L.tick(up)
+        check(sls() == [sl], "al TP1 lo SL va a 2 dollari dall'entrata", L.pos())
+        await L.tick(back)
+        await L.tick(up)
+        await L.send("Set breakeven now")
+        check(sls() == [2000], "torna un po' indietro e resta aperta; poi Mo dice pareggio", L.pos())
+
     # --- gli altri momenti e le altre azioni
     async def one(rule, *prices, **kw):
         await fresh(rule, **kw)

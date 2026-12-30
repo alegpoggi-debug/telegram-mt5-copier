@@ -1,5 +1,9 @@
-3.99
-Le regole a parole adesso gestiscono anche i trade aperti.
+4.00
+Regole a parole: le operazioni aggiunte non si raddoppiano mai.
+- Se due regole dicono di aggiungere operazioni quando Mo scrive qualcosa, per ogni trade se ne segue una sola.
+- Fra gli esempi c'è una via di mezzo per il TP1: lo SL a 2 dollari dall'entrata invece che a pareggio.
+
+Nella 3.99 (le regole a parole gestiscono anche i trade aperti):
 - Impostazioni → Regole: puoi raccontare tutta la tua strategia in un messaggio solo, fino a 10 cose insieme. Claude ti fa vedere cosa ha capito e vale dopo il tuo sì.
 - Quando: il prezzo tocca un TP, va contro o a favore di tot dollari, torna alle prime entrate, è vicino allo SL, dopo tot minuti, a tot euro, o quando Mo scrive una certa cosa.
 - Cosa: chiudere, chiudere una parte, pareggio, spostare SL o TP, aggiungere operazioni, cancellare gli ordini in attesa. Su tutto, sulle prime entrate, su quelle aggiunte o su un TP solo.

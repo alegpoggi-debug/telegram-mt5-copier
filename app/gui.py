@@ -1987,6 +1987,7 @@ class SettingsDialog(QDialog):
 
     # ------------------------------------------------------------ regole scritte a parole
     IDEAS = ["Copia solo TP1 e TP2 con 0,01 lotti", "Quando tocca il TP1 metti a pareggio, se Mo lo dice prima fallo prima",
+             "Quando tocca il TP1 sposta lo SL a 2 dollari dall'entrata, dalla parte della perdita",
              "Se Mo scrive che siamo in fondo alla zona aggiungi 3 operazioni da 0,01 a TP1, TP2 e TP3",
              "Se ho aggiunto entrate e il prezzo torna alle prime, chiudi le prime e metti a pareggio le altre",
              "Se Mo scrive high risk metti metà lotto", "Dopo 2 trade in perdita fermati per oggi",
