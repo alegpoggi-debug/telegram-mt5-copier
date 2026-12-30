@@ -602,10 +602,20 @@ class Engine:
         if skip:
             results = [skip]
         else:
+            reply = getattr(m, "reply_to_msg_id", None)
+            todo, instead = [], False                  # regole del capo su questo messaggio (moves.py)
+            if (age is None or age < LATE_SIGNAL) and not (r["kind"] in ("levels", "move_sl", "move_tp") and cid in self.waiting):
+                try:
+                    r, todo, instead = await self.rules.moves.before(r, text, cid, reply, s)
+                except Exception:       # noqa: BLE001 - si segue Mo come sempre
+                    log.exception("regole sul trade")
             self._show("doing", r, describe(r), who(channel))
             try:
-                results = await self.process(r, s, cid, channel, m.id, getattr(m, "reply_to_msg_id", None), text,
-                                             edited)
+                results = [] if instead else await self.process(r, s, cid, channel, m.id, reply, text, edited)
+                if todo:
+                    if results:
+                        await self.rules.moves.fresh()
+                    results += await self.rules.moves.after(todo, cid, m.id, s)
             except Exception as e:
                 log.exception("errore elaborazione")
                 results = [f"errore: {e}"]
@@ -853,7 +863,7 @@ class Engine:
             return []
         if not (kind in ("levels", "move_sl", "move_tp") and cid in self.waiting):        # quelli completano un segnale, non lo cambiano
             try:
-                r, stop = await self.rules.on_order(r, text)
+                r, stop = await self.rules.on_order(r, text, channel)
             except Exception:       # noqa: BLE001 - qui si segue Mo: sono messaggi che proteggono i trade aperti
                 log.exception("regole")
                 stop = None
@@ -1100,16 +1110,16 @@ class Engine:
             self.db.save()
         return out
 
-    async def _add_now(self, key, s, sl=None) -> list[str]:
+    async def _add_now(self, key, s, sl=None, legs=None) -> list[str]:
         """Il canale scrive che sta aggiungendo entrate («placed my last entries here»), senza prezzo, SL e TP: UNA
         posizione in più per segnale, subito, con lo SL del segnale (o quello nuovo del messaggio), il TP scelto (1 o 2)
         e un lotto più piccolo. Solo se il prezzo è più conveniente della prima entrata (verso lo SL) e almeno a
-        10 pips dallo SL. Il programma non lo fa mai da solo."""
+        10 pips dallo SL. Il programma non lo fa mai da solo. legs = (TP, lotto) di una regola del capo: una posizione per TP."""
         name = "entrata in più"
         if s["reverse"]:
             return [f"{name}: con i segnali al contrario non la metto"]
         sig = self.db.get(key) or {}
-        if sig.get("zone_added"):
+        if sig.get("zone_added") and not legs:
             return [f"{name}: per questo segnale c'è già, non ne aggiungo altre"]
         own = [t for t in (sig.get("tickets") or []) if t not in (sig.get("add_tickets") or [])]
         mine = [p for p in self.my_positions() if p["ticket"] in own]
@@ -1147,6 +1157,11 @@ class Engine:
               "entry2": None, "sl": sl, "tps": [tps[n - 1]], "percent": None, "new_sl": None, "info": "entrata in più"}
         before = set(sig.get("tickets") or [])
         out = [f"{name} chiesta dal canale: {lot:g} lotti a {price:g}, SL {sl:g}, TP{n} {tps[n - 1]:g}"]
+        if legs:
+            ns = [min(len(tps), x) for x in legs[0]]
+            lot = legs[1] or max(p["volume"] for p in mine)
+            r2["tps"], s2["fixed_lot"] = [tps[x - 1] for x in ns], lot
+            out = [f"entrate in più della tua regola: {len(ns)} da {lot:g} lotti a {price:g}, SL {sl:g}, " + ", ".join(f"TP{x} {tps[x - 1]:g}" for x in ns)]
         out += await self.open_signal(r2, s2, key)
         sig = self.db.get(key) or sig
         new_t = [t for t in (sig.get("tickets") or []) if t not in before]
@@ -2300,10 +2315,14 @@ class Engine:
                 if others:
                     self.ui.on_log(f"TP preso su #{t}: sposto a pareggio le altre posizioni del segnale #{k}", "ok")
                     await self._auto_be(k, others)
-        self._prev_positions = positions
+        prev, self._prev_positions = self._prev_positions, positions
+        try:
+            await self.rules.moves.watch(prev or {})          # regole del capo sul prezzo («quando torna all'entrata…»)
+        except Exception:
+            log.exception("regole sui trade aperti")
         # 2) pareggio dopo X punti e trailing stop
         for t, p in positions.items():
-            if time.time() - self._last_modify.get(t, 0) < 5:
+            if time.time() - self._last_modify.get(t, 0) < 5 or time.time() - self._closed_here.get(t, 0) < 5:
                 continue
             s = self.pos_settings(p)
             pt = self._point(p["symbol"])

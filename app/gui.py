@@ -1189,7 +1189,7 @@ class SettingsDialog(QDialog):
         r.setSpacing(16)
         txt = QVBoxLayout()
         txt.setSpacing(2)
-        txt.addWidget(_label(title))
+        txt.addWidget(_label(title, wrap=title.startswith("<span>")))       # le regole scritte a parole possono essere lunghe
         if desc:
             txt.addWidget(_label(desc, "muted", wrap=True))
         r.addLayout(txt, 1)
@@ -1986,16 +1986,19 @@ class SettingsDialog(QDialog):
         }
 
     # ------------------------------------------------------------ regole scritte a parole
-    IDEAS = ["Usa 0,02 lotti", "Se Mo scrive high risk metti metà lotto", "Il venerdì dopo le 18 non aprire niente",
-             "Dopo 2 trade in perdita fermati per oggi", "Copia solo i primi 3 TP", "Per achustle non entrare se il rapporto è sotto 1:1,4"]
+    IDEAS = ["Copia solo TP1 e TP2 con 0,01 lotti", "Quando tocca il TP1 metti a pareggio, se Mo lo dice prima fallo prima",
+             "Se Mo scrive che siamo in fondo alla zona aggiungi 3 operazioni da 0,01 a TP1, TP2 e TP3",
+             "Se ho aggiunto entrate e il prezzo torna alle prime, chiudi le prime e metti a pareggio le altre",
+             "Se Mo scrive high risk metti metà lotto", "Dopo 2 trade in perdita fermati per oggi",
+             "Per achustle non entrare se il rapporto è sotto 1:1,4"]
 
     def _page_rules(self):
         w, lay = self._page("Regole", "Le tue eccezioni alle impostazioni. Scrivi a parole cosa vuoi diverso: Claude ti fa vedere cosa ha capito "
                                       "e vale dopo il tuo sì. Poi la accendi e la spegni da qui.")
         c1, l1 = _card(spacing=12)
         self.rule_in = QPlainTextEdit()
-        self.rule_in.setPlaceholderText("Per esempio: se Mo scrive high risk metti metà lotto")
-        self.rule_in.setFixedHeight(84)
+        self.rule_in.setPlaceholderText("Raccontami come vuoi gestire i trade, anche tutto insieme: cosa fare al TP1, se il prezzo scende, quando Mo scrive qualcosa…")
+        self.rule_in.setFixedHeight(120)
         self.rule_in.setTabChangesFocus(True)
         self.rule_in.setStyleSheet(f"background:{BG}; border:1px solid {BORDER}; border-radius:8px; padding:6px;")
         l1.addWidget(self.rule_in)
@@ -2062,7 +2065,8 @@ class SettingsDialog(QDialog):
             box = QWidget()
             bl = QVBoxLayout(box)
             bl.setContentsMargins(0, 0, 0, 0)
-            hint = (f"Avevi scritto: «{r['said']}»" if r["said"] else "") + (" · Per oggi è già scattata" if r["today"] else "")
+            said = r["said"] if len(r["said"]) <= 90 else r["said"][:90].rsplit(" ", 1)[0] + "…"
+            hint = (f"Avevi scritto: «{said}»" if said else "") + (" · Per oggi è già scattata" if r["today"] else "")
             if r["base"]:
                 hint += (" · " if hint else "") + f"Se la spegni torna: {r['base']}"
             self._row(bl, f"<span>{html.escape(r['text'], False)}</span>", hint and f"<span>{html.escape(hint, False)}</span>", side)

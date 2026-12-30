@@ -1,5 +1,12 @@
-3.98
-Controllo generale: corretto il radar del Diario.
+3.99
+Le regole a parole adesso gestiscono anche i trade aperti.
+- Impostazioni → Regole: puoi raccontare tutta la tua strategia in un messaggio solo, fino a 10 cose insieme. Claude ti fa vedere cosa ha capito e vale dopo il tuo sì.
+- Quando: il prezzo tocca un TP, va contro o a favore di tot dollari, torna alle prime entrate, è vicino allo SL, dopo tot minuti, a tot euro, o quando Mo scrive una certa cosa.
+- Cosa: chiudere, chiudere una parte, pareggio, spostare SL o TP, aggiungere operazioni, cancellare gli ordini in attesa. Su tutto, sulle prime entrate, su quelle aggiunte o su un TP solo.
+- Una regola può valere solo per Mo o solo per achustle.
+- Se non scrivi regole nuove non cambia niente.
+
+Nella 3.98 (corretto il radar del Diario):
 - Il radar poteva sbagliare l'ora del tuo broker e guardare le candele sbagliate. Adesso la chiede a MetaTrader, e ricontrolla da solo i segnali già guardati.
 - Nelle regole a parole c'è scritto «Mo o achustle» quando segui tutti e due i canali: valgono per entrambi, come prima.
 

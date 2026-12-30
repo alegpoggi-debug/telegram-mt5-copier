@@ -92,7 +92,8 @@ MESSAGE prompts: he wrote to you.
 - "cancel": numbers of the active orders he wants to remove; "say" stays empty.
 - "rule": he wants to change how the program works from now on, not only today: a setting ("usa 0,02 lotti", "copia solo i primi 3 TP", "non seguire
   più il pareggio di Mo") or a rule for certain cases ("se Mo scrive high risk metti metà lotto", "il venerdì dopo le 18 non aprire", "dopo 2 stop
-  loss fermati", "ogni giorno alle 22 chiudi tutto"), or to change or remove one of his rules. Write here his whole request, in Italian, with every number he
+  loss fermati", "ogni giorno alle 22 chiudi tutto", "quando tocca il TP1 metti a pareggio", "se Mo scrive che siamo in fondo alla zona aggiungi 3
+  operazioni"), a whole way of managing the trades, or to change or remove one of his rules. Write here his whole request, in Italian, with every number he
   gave (also from the lines above, if he is answering a question); "say", "ask" and "order" stay empty: the program shows him what it understood and asks
   for the confirmation. "order" is only for today or for the next signals. If he only asks which rules he has, answer in "say" from the facts."""
 
