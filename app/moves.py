@@ -14,7 +14,7 @@ import time
 
 log = logging.getLogger(__name__)
 
-WHO = {"all": "tutto", "first": "le prime entrate", "added": "le entrate aggiunte", "worst": "le entrate peggiori"}
+WHO = {"all": "tutto", "first": "le prime entrate", "added": "le entrate aggiunte", "worst": "le entrate peggiori", "far": "l'operazione col TP più lontano"}
 WHO.update({f"tp{i}": f"l'operazione del TP{i}" for i in range(1, 6)})
 DO = ("close", "part", "breakeven", "sl", "tp", "add", "cancel")
 RETRY, EVERY = 24, 5           # MetaTrader non risponde: si riprova per due minuti, come il pareggio automatico
@@ -104,7 +104,7 @@ def when_text(at: dict, ccy: str) -> str:
 def do_text(r: dict) -> str:
     do, who = r["do"], WHO.get(r.get("who", "all"), "tutto")
     if do == "close":
-        return "chiudo tutto il trade" if who == "tutto" else f"chiudo {who}"
+        return "chiudo tutto il trade" if who == "tutto" else f"chiudo {who}" + (" (mai l'ultima)" if r["who"] == "far" else "")
     if do == "part":
         return f"chiudo il {_g(r['percent'])}% " + ("del trade" if who == "tutto" else "del" + who if who.startswith("l'") else "delle " + who[3:])
     if do == "breakeven":
@@ -296,6 +296,8 @@ class Moves:
         if who == "worst":
             groups = self.eng._level_groups(items)
             return groups[0] if len(groups) > 1 else []
+        if who == "far":                                      # senza TP = il più lontano
+            return sorted(items, key=lambda p: abs(p["tp"] - p["price_open"]) if p.get("tp") else float("inf"))[-1:]
         if who.startswith("tp"):
             return [p for p in items if self.eng._tp_slot(p, sig) == int(who[2:])]
         return items
@@ -313,6 +315,10 @@ class Moves:
         if not items:
             return [f"segnale #{key}: niente da fare, non ho aperte {WHO[r.get('who', 'all')]}" if r.get("who", "all") != "all" else f"segnale #{key}: niente di aperto"]
         tickets = [p["ticket"] for p in items]
+        if do == "close" and r.get("who") == "far" and len(self._pick("all", key, gone)) == 1:
+            if eng._cents(items[0]) < 2:
+                return [f"segnale #{key}: resta una sola operazione da 0,01, la lascio aperta"]
+            return await eng._take_one(key, items, eng.pos_settings(items[0]), 50)      # una sola ma più grande: si divide
         if do == "close":
             out = await eng.close(tickets, 100)
             gone.update(t for t, x in zip(tickets, out) if x.startswith("OK"))

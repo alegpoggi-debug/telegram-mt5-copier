@@ -1,5 +1,10 @@
-4.00
-Regole a parole: le operazioni aggiunte non si raddoppiano mai.
+4.01
+Regole a parole: scegli cosa chiudere quando Mo dice «close half» o «take some profits».
+- Puoi dire: con due livelli chiudi quello sopra, con uno solo chiudi l'operazione col TP più lontano e lasciane sempre almeno una.
+- «I'm out of all trades», «close all», «close everything»: chiude tutti i segnali aperti di quel canale, non solo l'ultimo.
+- Vale ogni volta che Mo lo scrive, anche due volte di fila. Se nello stesso messaggio dice anche pareggio o un nuovo SL, si fa anche quello.
+
+Nella 4.00 (le operazioni aggiunte non si raddoppiano mai):
 - Se due regole dicono di aggiungere operazioni quando Mo scrive qualcosa, per ogni trade se ne segue una sola.
 - Fra gli esempi c'è una via di mezzo per il TP1: lo SL a 2 dollari dall'entrata invece che a pareggio.
 

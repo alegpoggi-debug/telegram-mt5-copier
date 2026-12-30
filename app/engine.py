@@ -30,6 +30,8 @@ log = logging.getLogger("engine")
 NO_SLIPPAGE_LIMIT = 100000
 # segnale arrivato con più di 15 minuti di ritardo (Mac in stop, connessione caduta): il prezzo è già andato,
 # non si apre più. Messaggio vecchio modificato dal canale dopo 30 minuti: non si esegue come nuovo
+ALL_OUT = re.compile(r"\b(?:all|every)\s+(?:of\s+)?(?:(?:my|the|our|your|open|running|remaining)\s+)*(?:trades?|positions?|entries)\b|\beverything\b"
+                     r"|\bclos(?:e|ed|ing)\s+(?:it\s+)?all\b", re.I)
 LATE_SIGNAL = 15 * 60
 CLAUDE_OLD = 10 * 60        # messaggi recuperati in ritardo (Mac in stop): li legge subito il programma
 FIX_TIME = 30 * 60              # un segnale rimandato con un numero corretto vale come correzione entro questo tempo
@@ -616,6 +618,11 @@ class Engine:
                     if results:
                         await self.rules.moves.fresh()
                     results += await self.rules.moves.after(todo, cid, m.id, s)
+                rest = [dict(r, kind="breakeven", also_breakeven=False)] if r.get("also_breakeven") else \
+                    [dict(r, kind="move_sl", new_sl=r["also_new_sl"], also_new_sl=None)] if r.get("also_new_sl") is not None else []
+                if instead and rest:                   # «close half and set breakeven»: la regola ha chiuso, il resto lo dice Mo
+                    await self.rules.moves.fresh()
+                    results += await self.process(rest[0], s, cid, channel, m.id, reply, text, edited)
             except Exception as e:
                 log.exception("errore elaborazione")
                 results = [f"errore: {e}"]
@@ -909,6 +916,8 @@ class Engine:
         dup = None if again else self._duplicate(fingerprint(r, cid, reply_id), s, edited, r.get("rep"))
         if dup:
             return [dup]
+        if kind == "close" and ALL_OUT.search(text) and not re.search(r"\b(?:buys?|sells?|longs?|shorts?)\b", text, re.I):
+            r = dict(r, _ai_keys=["all"])                # «I'm out of all trades»: tutti i segnali aperti del canale, non solo l'ultimo
         targets = self._targets(cid, reply_id, r.get("symbol"), s, before=r.get("_t"), keys=r.get("_ai_keys"))
         pos = [t for t in targets if t[0] == "pos"]
         ords = [t for t in targets if t[0] == "ord"]

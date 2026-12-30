@@ -43,7 +43,7 @@ QUIET = ("max_tps", "multi_tp_mode", "tp_index")       # si sistemano da sole qu
 ON = {"signal": "Mo manda un segnale", "take": "Mo dice di prendere profitto", "close": "Mo dice di chiudere tutto",
       "close_worst": "Mo dice di chiudere le entrate peggiori", "breakeven": "Mo dice di mettere a pareggio",
       "move_sl": "Mo sposta lo SL", "move_tp": "Mo sposta il TP", "add_entry": "Mo dice di aggiungere un'entrata", "message": "Mo scrive un messaggio", "price": "", "always": ""}
-ON_TRADE = ("added", "touched", "untouched", "result")    # condizioni che guardano il trade aperto
+ON_TRADE = ("added", "levels", "touched", "untouched", "result")    # condizioni che guardano il trade aperto
 # impostazioni che vanno insieme: un'eccezione nuova prende il posto di quella vecchia dello stesso gruppo
 GROUPS = [{"lot_mode", "fixed_lot", "risk_percent", "risk_money"}, {"tp_pick", "max_tps", "multi_tp_mode", "tp_index"},
           {"be_on_tp1", "be_tp_n", "be_after_points", "follow_breakeven"}]
@@ -79,8 +79,9 @@ An item is one of these:
    (stop 3 dollars better than the entry; -3 = 3 dollars worse; the stop only comes closer, never further), "tp" with "tp": 3 (move the target to target
    3), "add" (open more positions now, in the same direction and with the stop of the trade) with "tps": one number for each new position, for example
    three positions [1, 2, 3] or two both at TP1 [1, 1], and "lot": 0.01 for each one; "cancel" (delete the pending orders of the trade)
- "who": "all" (default), "first" (the positions opened with the signal), "added" (those added later), "worst" (the worst price level), "tp1".."tp5"
-   (the position that has that target)
+ "who": "all" (default), "first" (the positions opened with the signal), "added" (those added later), "worst" (all the positions of the worst
+   price level: the highest for a buy), "far" (only the ONE position with the farthest target; with "close" it never closes the last one), "tp1".."tp5" (the
+   position that has that target)
  "add" works only while the price is better than the first entries, once for each trade.
 
  "if", for 2 and 3: all of these must be true; leave out the ones he did not mention:
@@ -92,7 +93,8 @@ An item is one of these:
    "losses": number of trades of today closed at a loss ("dopo 2 stop loss" = 2); "wins": the same for a gain
    "sl_size": {"dir": "more"|"less", "value": dollars of the gold price between entry and stop} (only with "signal")
    "open": number of signals already open (only with "signal")
-   Only for the open trade (3, or 2 when Mo asks for something): "added": true|false (are there added entries open), "touched": 1 (it has already
+   Only for the open trade (3, or 2 when Mo asks for something): "added": true|false (are there added entries open), "levels":
+   true|false (are the open entries at different price levels), "touched": 1 (it has already
    touched target 1), "untouched": 1 (it has not touched it yet), "result": "gain"|"loss" (how the open positions are now)
 
 How to choose:
@@ -118,6 +120,11 @@ How to choose:
   highest for a buy); when only one level is left it closes "take_percent" % of the lots: divided when the lots allow it, otherwise some whole 0.01
   positions, first the one chosen by "take_tp_first". So "chiudi le entrate più alte, e se resta un livello solo dividi per due, se non si può chiudine una"
   = follow_partial true, take_levels 1, take_percent 50; "a caso" needs no setting.
+- Those settings are only for messages without an amount. When he describes himself what to close at "close half" / "take some profits", also with an
+  amount, write rules on "take" (they are for both messages): "se ci sono due livelli chiudi quello sopra, se il livello è uno solo chiudi quella col TP più
+  lontano ma lasciane sempre una" = {"on": "take", "if": {"levels": true}, "do": "close", "who": "worst"} and {"on": "take", "if": {"levels": false}, "do":
+  "close", "who": "far"}. They act every time Mo says it. If in the same message Mo also says breakeven the program does that too, no rule is needed.
+- "Se Mo dice di chiudere tutto / che è fuori da tutto, chiudi tutto" = the setting follow_close true. "Se Mo dice pareggio mettilo" = follow_breakeven true.
 - What cannot be written like this: "items" empty and in "say", in Italian, what you cannot do and the closest thing you can.
   Never replace his wish with a different one in silence.
 - One dollar of the gold price is {PTS} points; Mo's "pip" is a tenth of a dollar. Decimal comma in Italian: "0,02" is 0.02.
@@ -175,10 +182,11 @@ def make(d) -> tuple[dict | None, str]:
         out["channel"] = c["channel"]
     if set(c) & set(ON_TRADE) and on in ("signal", "always"):
         return None, "quella condizione la posso guardare solo su un trade aperto"
-    if "added" in c:
-        if not isinstance(c["added"], bool):
-            return None, "non ho capito la condizione sulle entrate aggiunte"
-        out["added"] = c["added"]
+    for k in ("added", "levels"):
+        if k in c:
+            if not isinstance(c[k], bool):
+                return None, "non ho capito la condizione sulle entrate"
+            out[k] = c[k]
     for k in ("touched", "untouched"):
         if k in c:
             if not _n(c[k], 1, 10) or c[k] != int(c[k]):
@@ -395,6 +403,8 @@ class Rules:
             when.append("il trade è di " + ("achustle" if c["channel"] == "achustle" else "Mo"))
         if "added" in c:
             when.append("ci sono entrate aggiunte" if c["added"] else "non ci sono entrate aggiunte")
+        if "levels" in c:
+            when.append("le entrate sono " + ("a livelli diversi" if c["levels"] else "tutte allo stesso livello"))
         if c.get("touched"):
             when.append(f"il TP{c['touched']} è già stato toccato")
         if c.get("untouched"):
@@ -484,6 +494,8 @@ class Rules:
             adds = set(mine.get("add_tickets") or [])
             if "added" in c and any(p["ticket"] in adds for p in items) != c["added"]:
                 return False
+            if "levels" in c and (len(self.eng._level_groups(items)) > 1) != c["levels"]:
+                return False
             seen = int(mine.get("tp_seen") or 0)
             if c.get("touched") and seen < c["touched"] or c.get("untouched") and seen >= c["untouched"]:
                 return False
@@ -543,7 +555,12 @@ class Rules:
         """Quello che Claude deve guardare in più mentre legge i messaggi ("" se non serve)."""
         rows = [f"\n{r['id']}: il messaggio {r['if']['says']['meaning']} (for example: {', '.join(r['if']['says']['words'])})"
                 for r in self.active(*ON) if r["if"].get("says")]
-        return "" if not rows else (
+        # «ogni volta che dice close half»: senza dirglielo, la seconda volta la prenderebbe per un doppione
+        again = "" if not any("who" in r for r in self.active("take")) else (
+            "\n\nTHE OWNER'S CHOICE ABOUT TAKING PROFITS: he counts every message that tells followers to take profits or close a part as a new order, also "
+            "when it only repeats one just done, with the same words or not. Answer \"close_part\" again, not \"none\"; the program knows how much is "
+            "left and never closes too much. Comments, results, hype about targets already hit, members and \"later\" are still \"none\".")
+        return again if not rows else again + (
             "\n\nQUESTIONS OF THE OWNER. They never change your reading above. Add to your JSON the key \"own\": the list of the numbers that are "
             "true for this message (by its meaning, read together with what he has just written about the same trade), [] if none:" + "".join(rows))
 

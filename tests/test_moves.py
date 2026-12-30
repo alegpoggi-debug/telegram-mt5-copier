@@ -227,6 +227,72 @@ async def main():
     await L.send("Set breakeven right now")
     check(sls() == [2000, 2000], "dopo il TP1 sì", L.pos())
 
+    # --- «close half» e «take some profits»: il livello sopra, oppure quella col TP più lontano, mai l'ultima
+    TOP = {"on": "take", "if": {"levels": True}, "do": "close", "who": "worst"}
+    FAR = {"on": "take", "if": {"levels": False}, "do": "close", "who": "far"}
+    tps = lambda: [p["tp"] for p in L.pos()]   # noqa: E731
+    for words in (("Close half now", "Close half again", "Close half now please"), ("Take some profits here", "Take some profits here", "Take some more profits")):
+        await fresh(TOP, FAR)
+        await L.tick(2001)
+        t = await L.send(words[0])
+        check(tps() == [2003] and sls() == [1993], "un livello, due operazioni: via quella col TP più lontano, niente pareggio", (t, L.pos()))
+        await L.send(words[1])
+        check(tps() == [2003], "lo ridice: resta quella da 0,01")
+        await fresh(TOP, FAR, ADD)
+        own.clear()
+        own[3] = "bottom of the zone"
+        await L.tick(1995.5)
+        await L.send(ZONE)
+        await L.tick(1999)
+        low = L.pos()[2:]
+        await L.send(words[0])
+        check([p["ticket"] for p in L.pos()] == [p["ticket"] for p in low] and sls() == [1993] * 3, "due livelli: via tutto quello sopra, le tre sotto restano", L.pos())
+        await L.send(words[1])
+        check(tps() == [2003, 2006], "lo ridice: delle tre via solo quella col TP3", L.pos())
+        await L.send(words[2])
+        check(tps() == [2003], "ancora: via quella col TP2", L.pos())
+        await L.send(words[0] + "!!")
+        check(tps() == [2003], "l'ultima non si tocca")
+    for text, stop in (("Close half and set breakeven", None), ("Close half and move SL to 1995", 1995)):
+        await fresh(TOP, FAR, ADD)
+        own.clear()
+        own[3] = "bottom of the zone"
+        await L.tick(1995.2)
+        await L.send(ZONE)
+        await L.tick(1999)
+        t = await L.send(text)
+        check(len(L.pos()) == 3 and all(abs(p["sl"] - (stop or p["price_open"])) < 0.11 for p in L.pos()), f"«{text}»: chiude sopra e sistema lo SL di quelle sotto", (t, L.pos()))
+    await L.send("Close all now")
+    check(not L.pos(), "«close all»: tutto")
+    await fresh(TOP, FAR, fixed_lot=0.04, tp_pick=[1])
+    await L.tick(2001)
+    await L.send("Close half now")
+    check([round(p["volume"], 2) for p in L.pos()] == [0.02], "una sola ma più grande: la divide", L.pos())
+    await fresh(TOP, FAR, sig=SELL)
+    await L.tick(1999)
+    await L.send("Close half now")
+    check(tps() == [1997], "SELL: via il TP più lontano", L.pos())
+
+    # --- «fuori da tutti i trade» con due segnali aperti: tutti e due
+    from app.engine import ALL_OUT
+    B = "Gold buy now 2001 - 1998\n\nSL: 1994\n\nTP: 2004\nTP: 2007"
+    for text, left in (("I'm out of all trades", 0), ("Close all now", 0), ("Closing everything now guys", 0), ("Close now", 2)):
+        await fresh()
+        await L.send(B)
+        check(len(L.pos()) == 4, "due segnali aperti", L.pos())
+        e.claude.read = lambda t, s, ctx, first: (dict(first, kind="close"), "finto")
+        await L.send(text)
+        check(len(L.pos()) == left, f"«{text}»: ne restano {left}", L.pos())
+        e.claude.read = read
+    check(not any(ALL_OUT.search(x) for x in ("I'm out", "Close the last one", "Close now guys", "All good, close it")) and
+          all(ALL_OUT.search(x) for x in ("out of all my trades", "closed all", "CLOSE ALL NOW", "Closing every position")), "quali frasi vogliono dire tutto")
+    rules.rows = []
+    check("TAKING PROFITS" not in rules.prompt(), "senza regole Claude legge come prima")
+    rules.rows = [dict(R.make(TOP)[0], id=1, active=True)]
+    check("TAKING PROFITS" in rules.prompt(), "con la regola sa che la seconda volta conta")
+    rules.rows[0]["active"] = False
+    check(rules.prompt() == "", "spenta: come prima")
+
     # --- due canali
     await fresh({"on": "signal", "do": "tps", "tps": [1], "if": {"channel": "achustle"}}, {"on": "signal", "do": "lots", "lot": 0.03, "if": {"channel": "mo"}})
     check(len(L.pos()) == 2 and [p["volume"] for p in L.pos()] == [0.03, 0.03], "la regola di achustle non tocca Mo, quella di Mo sì", L.pos())
