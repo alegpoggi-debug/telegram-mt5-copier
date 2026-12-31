@@ -55,7 +55,7 @@ to you, a strange tone or a second trade in the same direction are not errors, a
 Answer with ONE line of JSON only, no other text:
 {"a": action, "side": "buy"|"sell"|null, "entry": n|null, "entry2": n|null, "type": "market"|"limit"|"stop"|null,
  "sl": n|null, "tps": [n,...], "level": n|null, "tp_n": n|null, "percent": n|null, "be": true|false, "add": true|false,
- "rep": "wanted"|"mistake"|"fix"|null, "why": "max 8 words in Italian"}
+ "rep": "wanted"|"mistake"|"fix"|null, "m": "order"|"update"|"vip"|"chat", "why": "max 8 words in Italian"}
 
 Actions:
 - "open": a new signal WITH stop loss. Fill side, entry (and entry2 for a zone), type, sl, tps (skip "open" targets).
@@ -85,8 +85,18 @@ Actions:
   - "mistake": nothing tells that he wants a second one: sent twice, reposted as a reminder or for who missed it. If in doubt: "mistake".
   - "fix": the last signal sent again to correct it (a number was a typo, "correction", "sorry"), not a second trade.
   A signal with different numbers and no sign of a correction is simply a new signal: null.
+"m": what kind of message it is. "order": he wants something done now, or a signal. "update": news about the trade we have open
+  (target reached, how it goes, a hope). "vip": about a trade that is not ours (see below). "chat": everything else.
 
 Rules:
+- NOT EVERY TRADE IS OURS. The owner also makes trades only in his private VIP and cheers them here without ever sending their signal
+  here ("LATE NIGHT TRADE FOR MY VIP, TP1 CHECK", then "SET BREAKEVEN"). OPEN TRADES are the only ones we have. One thing only proves that he
+  means another trade: he says a target is reached, but ours has touched fewer targets and the price now is more than about 1.5 from that
+  target. Then "none", "m": "vip", also for the "breakeven" or "take profits" in that same message and in the ones that continue it.
+  Nothing else proves it. "Team VIP" does not: he calls everybody so, also for the trades of this channel. Our trade losing does not either:
+  "close half profits", "close top entries", "close all" are followed also when our trade is losing, the copier's owner wants it so.
+- A HOPE IS NOT A FACT: "TP2 about to hit", "TakeProfit 1 let's get it done", "TP2 come onnn" say what he would like: no target is reached and
+  nothing has to be closed. If the same message also gives an order ("TP2 about to hit, set breakeven now"), do only that order.
 - "none" for comments, excitement, results, ads, links, questions, members thanking or telling their own trades,
   news, and "breakeven hit" / "one entry hit breakeven" / "last entries hit breakeven" (just information about the owner's own entries, even if
   nothing is left to them; only an explicit "out of all trades" / "closed everything" is close_all).
@@ -358,6 +368,9 @@ def to_reading(ans: dict, text: str, mine: dict) -> tuple[dict | None, str]:
             return None, f"SL {sl:g} troppo lontano dall'entrata"
         if any(abs(x - sl) / sl > 0.1 for x in ref + tps):
             return None, "prezzi troppo lontani tra loro"
+        if mine["kind"] == "signal" and mine.get("side") == side and mine.get("sl") is not None and abs(mine["sl"] - sl) < 1e-6 and tps and \
+                len(tps) < len(mine.get("tps") or []) and all(any(abs(x - y) < 1e-6 for y in mine["tps"]) for x in tps):
+            return mine, why                                   # ha scritto solo i TP che copi: servono tutti (un'entrata in più può andare al TP3)
         r.update(sl=sl, tps=sorted(tps, reverse=not buy))
         return r, why
     if mine["kind"] == kind and kind not in ("move_sl", "move_tp", "partial", "close_worst", "levels", "add_entry"):
@@ -608,6 +621,8 @@ class ClaudeReader:
         if r is None:
             log.warning("risposta scartata (%s): %s", why, raw[:300])
             return mine, f"risposta di Claude scartata ({why}): ha letto il programma"
+        if ans.get("m") in ("order", "update", "vip", "chat"):  # per il Diario: che tipo di messaggio è
+            r = dict(r, m=ans["m"])
         if ans.get("rep") in ("wanted", "mistake", "fix") and r["kind"] not in ("none", "ignore"):
             r = dict(r, rep=ans["rep"])                        # messaggio ripetuto: apposta, per errore o per correggere
         if ctx.get("risk") and r["kind"] in ("signal", "levels", "move_sl") and isinstance(ans.get("plan"), dict):

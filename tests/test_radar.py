@@ -129,7 +129,7 @@ async def diary():
     app.processEvents()
     check("1 segnale · 1 al TP1 · 0 allo SL" in dlg.lbl_radar.text() and not dlg.lbl_radar.isHidden(), "il riepilogo del giorno" , dlg.lbl_radar.text())
     row = next(r for r in dlg.diary_rows if r.e["id"] == x["id"])
-    check(any("Radar" in w.text() and "TP1 in 2 min" in w.text() for w in row.findChildren(gui.QLabel)), "e la riga sotto il segnale")
+    check(any("Il prezzo dopo il segnale" in w.text() and "TP1 in 2 min" in w.text() for w in row.findChildren(gui.QLabel)), "e la riga sotto il segnale")
     dlg.close()
 
 

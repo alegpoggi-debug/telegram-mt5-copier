@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import datetime as dt
 import json
+import re
 import logging
 import threading
 import time
@@ -28,6 +29,47 @@ RULES WRITTEN BY THE OWNER, in Italian. They win over the rules above. Each one 
 quoted message: apply it to similar messages too, looking at the lots, entries and gains of the open positions. They may
 only turn an order of the channel into "none" or into another action; they never turn chatter into an order and never
 open a trade the channel has not given. If one of them decided your answer, start "why" with "regola N:"."""
+
+
+WHAT = {"breakeven": "SL a pareggio", "partial": "prendere profitto", "close": "chiudere tutto", "close_worst": "chiudere le entrate peggiori",
+        "add_entry": "aggiungere entrate", "move_sl": "spostare lo SL", "move_tp": "spostare il TP", "cancel": "cancellare gli ordini", "levels": "SL e TP"}
+
+
+def tag(e: dict) -> tuple[str, str]:
+    """(tipo, etichetta) di un messaggio: "signal", "order", "update", "vip" o "chat"."""
+    k = e.get("kind")
+    if k == "signal":
+        return "signal", "SEGNALE" if "SL nessuno" not in str(e.get("read")) else "SEGNALE IN ARRIVO"
+    if k in WHAT:
+        pct = re.search(r"parziale\s+(\d+)%", str(e.get("read") or ""))
+        return "order", "ORDINE · " + WHAT[k] + (f" ({pct.group(1)}%)" if pct else "")
+    if any(str(x).startswith(("Avrebbe fatto", "regola tua")) and "Si chiude in guadagno" not in str(x) for x in e.get("did") or []):
+        return "order", "LA TUA REGOLA"
+    if e.get("m") == "vip":
+        return "vip", "TRADE SOLO DEL VIP"
+    if k == "tp_hit" or e.get("m") == "update":
+        return "update", "AGGIORNAMENTO"
+    return "chat", "COMMENTO"
+
+
+def results(e: dict) -> list[str]:
+    """Cosa ha fatto (o avrebbe fatto), senza parole da macchina."""
+    out = []
+    for x in e.get("did") or []:
+        x = re.sub(r"\s*#\d+", "", re.sub(r"^Avrebbe fatto:\s*", "", str(x))).strip()
+        for a, b in (("Avrebbe aperto", "Apre"), ("Avrebbe chiuso", "Chiude"), ("Avrebbe aspettato", "Aspetta"), ("Avrebbe corretto", "Corregge")):
+            x = x.replace(a, b)
+        x = re.sub(r"\bXAUUSD\S*\s*", "", x).strip()
+        x = x[:1].upper() + x[1:]
+        if x and x not in out:
+            out.append(x)
+    return out
+
+
+def reason(e: dict) -> str:
+    """Il perché di Claude, senza i secondi e senza cosa avrebbe letto il programma."""
+    parts = [x for x in str(e.get("why") or "").split(" · ") if not re.fullmatch(r"\d+(?:\.\d+)? s", x) and not x.startswith("il programma avrebbe letto")]
+    return " · ".join(parts)
 
 
 class Diary:
@@ -112,8 +154,9 @@ class Diary:
             return [dict(e) for e in reversed(self.entries) if self.day(e) == day
                     and (not orders_only or e.get("kind") not in ("none", "ignore", "tp_hit"))]
 
-    def judge(self, eid: int, ok: bool, note: str = "") -> dict | None:
-        """«Giusto» o «Sbagliato». Con una nota, la correzione diventa (o aggiorna) la sua regola; ritorna la regola."""
+    def judge(self, eid: int, ok: bool, note: str = "", teach: bool = True) -> dict | None:
+        """«Giusto» o «Sbagliato». Con una nota, la correzione diventa (o aggiorna) la sua regola; ritorna la regola.
+        teach=False: resta solo una nota per «Copia per Claude», Claude non la segue."""
         note = " ".join((note or "").split())[:MAX_TEXT]
         with self.lock:
             e = next((x for x in self.entries + self.past if x["id"] == eid), None)
@@ -121,7 +164,7 @@ class Diary:
                 return None
             e["ok"], e["note"] = bool(ok), "" if ok else note
             rule = next((r for r in self.rules if r.get("entry") == eid), None)
-            if ok or not note:
+            if ok or not note or not teach:
                 if rule:
                     self.rules.remove(rule)
                     rule = None
@@ -162,10 +205,11 @@ class Diary:
         """La giornata in testo, da incollare nella chat dove si modifica il programma. Mai conto, nome o saldo."""
         out = ["MESSAGGI DI PRIMA riletti da Claude (prova: niente è stato eseguito, operazioni ricostruite)" if day == PAST else
                f"DIARIO DEL COPIATORE · {day}"]
-        items = [e for e in reversed(self.of_day(day)) if e.get("ok") is not None
-                 or e.get("kind") not in ("none", "ignore", "tp_hit")]
+        every = list(reversed(self.of_day(day)))
+        items = [e for e in every if e.get("ok") is not None or e.get("kind") not in ("none", "ignore", "tp_hit")
+                 or day == PAST and any(str(x).startswith("Avrebbe") for x in e.get("did") or [])]
         for e in items:
-            out.append(f"\n[{dt.datetime.fromtimestamp(e['t']):{'%d/%m %H:%M' if day == PAST else '%H:%M'}}] «{e['text'][:400]}»\n  capito: {e.get('read')}"
+            out.append(f"\n[{dt.datetime.fromtimestamp(e['t']):{'%d/%m %H:%M' if day == PAST else '%H:%M'}}] {tag(e)[1]} «{e['text'][:400]}»\n  capito: {e.get('read')}"
                        + (f" ({e['why']})" if e.get("why") else ""))
             if e.get("trades"):
                 out.append("  operazioni: " + " | ".join(e["trades"]))
@@ -180,6 +224,9 @@ class Diary:
                 out.append("  VOTO: " + ("giusto" if e["ok"] else "SBAGLIATO" + (f" → {e['note']}" if e.get("note") else "")))
         if len(out) == 1:
             out.append("nessuna istruzione e nessun voto")
+        rest = [e for e in every if e not in items and e.get("why")] if day == PAST else []
+        if rest:                                              # per capire se manca un segnale: quelli che Claude ha letto e lasciato stare
+            out.append("\nLETTI E LASCIATI STARE\n" + "\n".join(f"{dt.datetime.fromtimestamp(e['t']):%d/%m %H:%M} {' '.join(e['text'].split())[:90]}" for e in rest))
         with self.lock:
             if self.rules:
                 out.append("\nREGOLE ATTIVE\n" + "\n".join(f"{i}. {r['text']}" for i, r in enumerate(self.rules, 1)))

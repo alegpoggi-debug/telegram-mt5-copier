@@ -120,10 +120,9 @@ class Radar:
             return 0
         self.busy, done = True, 0
         try:
-            gold = self.eng.buddy.gold
             todo = self.todo(items)
-            if todo and await gold.read():             # che ore sono per il broker (se non si sa, l'ora che usano quasi tutti)
-                gold.offset(gold.server)
+            if todo:                                   # che ore sono per il broker (se non si sa, l'ora che usano quasi tutti)
+                await self.clock()
             for e in todo:
                 self.at[e["id"], e["t"]] = time.time()
                 try:
@@ -143,17 +142,35 @@ class Radar:
         return done
 
     async def _look(self, sig: dict, t: float) -> dict | None:
+        async for bars, step, now in self._rates(sig["symbol"], t):
+            res = run(sig, t, bars, step, now)
+            if res:
+                return res
+        return None
+
+    async def bars(self, symbol: str, t: float) -> tuple[list, int]:
+        """Le candele del giorno dopo un segnale (replay.py), con l'ora vera: ([(ora, apertura, massimo, minimo, chiusura)], secondi)."""
+        async for bars, step, _now in self._rates(symbol, t):
+            if any(t - 1800 <= b[0] <= t for b in bars):
+                return bars, step
+        return [], 60
+
+    async def clock(self):
+        """Che ore sono per il broker."""
+        gold = self.eng.buddy.gold
+        if await gold.read():
+            gold.offset(gold.server)
+
+    async def _rates(self, symbol: str, t: float):
         from .chart import fetch, parse_rates
         from .gold import usual_offset
-        sym = self.eng.resolve_symbol(sig["symbol"])
+        sym = self.eng.resolve_symbol(symbol)
         if not sym:
-            return None
+            return
         off, now = self.eng.buddy.gold.off, time.time()
         # l'ora legale di quel giorno può essere diversa da quella di adesso
         off = (usual_offset() if off is None else off) + usual_offset(dt.datetime.fromtimestamp(t, dt.timezone.utc)) - usual_offset()
         for tf, step in (("M1", 60), ("M5", 300)):
             text, err, _n = await fetch(self.eng.bridge, {"action": "RATES", "symbol": sym, "tf": tf, "from": int(t + off - 1800), "to": int(min(now, t + LIFE) + off + 60)})
-            res = run(sig, t, [(b[0] - off, *b[1:5]) for b in parse_rates(text or "")], step, now) if not err else None
-            if res:
-                return res
-        return None
+            if not err:
+                yield [(b[0] - off, *b[1:5]) for b in parse_rates(text or "")], step, now

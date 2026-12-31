@@ -1000,22 +1000,26 @@ def _clean_spin(sp, width=130):
 
 
 class DiaryRow(QFrame):
-    """Un messaggio del diario di Claude: cosa ha capito, cosa ha fatto, «Giusto» / «Sbagliato» con la correzione."""
+    """Un messaggio del diario: che tipo è, cosa ha scritto il canale, cosa ha fatto il programma, «Giusto» / «Sbagliato» con la correzione."""
 
     def __init__(self, e, result, on_judge):
         super().__init__()
+        from .diary import reason, results, tag
         self.e, self.on_judge = e, on_judge
+        kind, name = tag(e)
+        past, quiet = bool(e.get("past")), kind in ("update", "vip", "chat")
+        color = {"signal": GOLD_DK, "order": GREEN, "vip": AMBER}.get(kind, FAINT)
         self.setObjectName("diaryRow")
-        self.setStyleSheet(f"QFrame#diaryRow {{ background: {BG}; border: 1px solid {BORDER}; border-radius: 14px; }}")
+        self.setStyleSheet(f"QFrame#diaryRow {{ background: {BG}; border: 1px solid {BORDER}; border-left: 3px solid {color}; border-radius: 10px; }}")
         lay = QVBoxLayout(self)
-        lay.setContentsMargins(14, 10, 14, 10)
-        lay.setSpacing(4)
-        quiet = e.get("kind") in ("none", "ignore", "tp_hit")
+        lay.setContentsMargins(14, 10, 14, 12)
+        lay.setSpacing(6)
         top = QHBoxLayout()
-        past = bool(e.get("past"))
-        when = dt.datetime.fromtimestamp(e["t"]).strftime("%d/%m · %H:%M" if past else "%H:%M") \
-            + (" · modificato" if e.get("edited") else "")
-        top.addWidget(_label(when, "muted"))
+        self.lbl_kind = _label("", "muted")
+        self.lbl_kind.setTextFormat(Qt.RichText)
+        when = dt.datetime.fromtimestamp(e["t"]).strftime("%d/%m · %H:%M" if past else "%H:%M") + (" · modificato" if e.get("edited") else "")
+        self.lbl_kind.setText(f'{when}&nbsp;&nbsp; <span style="color:{color}"><b>{html.escape(name)}</b></span>')
+        top.addWidget(self.lbl_kind)
         top.addStretch(1)
         self.b_ok = _btn("Giusto", lambda: self._vote(True), "small")
         self.b_no = _btn("Sbagliato", self._open_note, "small")
@@ -1023,34 +1027,45 @@ class DiaryRow(QFrame):
         top.addWidget(self.b_no)
         lay.addLayout(top)
 
-        def line(title, text, color=None):
+        def line(text, col=TEXT):
             t = _label("", wrap=True)
             t.setTextFormat(Qt.RichText)
             t.setTextInteractionFlags(Qt.TextSelectableByMouse)
-            t.setText(f'<span style="color:{MUTED}">{title}</span>&nbsp; '
-                      + f'<span style="color:{color or TEXT}">{html.escape(text)}</span>'.replace("\n", "<br>"))
+            t.setText(f'<span style="color:{col}">{text}</span>')
             lay.addWidget(t)
-        line("Canale", e["text"])
-        line("Ha capito", e.get("read") or "—", FAINT if quiet else GOLD_DK)
-        if e.get("why"):
-            line("Perché", e["why"], MUTED)
-        if e.get("trades") and not quiet:
-            line("Era aperto (ricostruito)" if past else "Operazioni in quel momento", " · ".join(e["trades"]), MUTED)
-        if e.get("did"):
-            line("Con le tue impostazioni" if past else "Ha fatto", "\n".join(e["did"]))
+            return t
+        said = "\n".join(x.strip() for x in e["text"].splitlines() if x.strip())
+        line(html.escape("«" + said + "»", False).replace("\n", " · " if kind == "signal" else "<br>"))
+        did = [html.escape(x, False) for x in results(e)]
+        self.lbl_did = line(f'<span style="color:{MUTED}">{"Avrebbe fatto" if past else "Ha fatto"}</span><br>' + "<br>".join(
+            f"<b>→ {x}</b>" if i == 0 and not x.startswith("Niente") else f"→ {x}" for i, x in enumerate(did))) if did and (not quiet or did != ["Niente"]) else None
+        small = []
+        if reason(e):
+            small.append("Perché: " + html.escape(reason(e), False))
+        if e.get("trades") and (not quiet or self.lbl_did is not None):
+            small.append("Era aperto: " + html.escape(" · ".join(e["trades"]), False))
+        if small:
+            line("<br>".join(small), MUTED)
         if result and not quiet:
-            line("Il segnale", result, RED if result.startswith("-") else GREEN)
+            line("Finito: " + html.escape(result, False), RED if result.startswith("-") else GREEN)
         rad = e.get("radar")
         if rad:
-            line("Radar", rad["text"], GREEN if rad["tp"] else RED if rad["sl"] else MUTED)
+            told = past and len(e.get("did") or []) > 1          # com'è finita con le tue impostazioni è già scritto sopra
+            line(("Solo il prezzo, senza contare il pareggio: " if told else "Il prezzo dopo il segnale: ") + html.escape(rad["text"], False),
+                 MUTED if told else GREEN if rad["tp"] else RED if rad["sl"] else MUTED)
         self.note_box = QWidget()
         nb = QHBoxLayout(self.note_box)
         nb.setContentsMargins(0, 4, 0, 0)
         self.note = QLineEdit(e.get("note") or "")
-        self.note.setPlaceholderText("Cosa doveva fare, e perché? Es. non chiudere se il guadagno è meno di 2 $")
+        self.note.setPlaceholderText("Cosa doveva fare?")
         self.note.returnPressed.connect(lambda: self._vote(False))
         nb.addWidget(self.note, 1)
-        nb.addWidget(_btn("Insegna", lambda: self._vote(False), "primary"))
+        b = _btn("Solo nota", lambda: self._vote(False, False), "small")
+        b.setToolTip("Resta scritta in «Copia per Claude», ma Claude non la segue nei messaggi nuovi.")
+        nb.addWidget(b)
+        b = _btn("Insegna a Claude", lambda: self._vote(False), "primary")
+        b.setToolTip("Claude la segue da adesso, a ogni messaggio.")
+        nb.addWidget(b)
         lay.addWidget(self.note_box)
         self.note_box.setVisible(e.get("ok") is False)
         self._paint()
@@ -1064,11 +1079,11 @@ class DiaryRow(QFrame):
         self.e["ok"] = False
         self._paint()
 
-    def _vote(self, ok):
+    def _vote(self, ok, teach=True):
         self.e["ok"], self.e["note"] = ok, "" if ok else self.note.text().strip()
         self.note_box.setVisible(not ok)
         self._paint()
-        self.on_judge(self.e["id"], ok, self.e["note"])
+        self.on_judge(self.e["id"], ok, self.e["note"], teach)
 
     def _paint(self):
         for b, on, col in ((self.b_ok, self.e.get("ok") is True, GREEN), (self.b_no, self.e.get("ok") is False, RED)):
@@ -2761,8 +2776,8 @@ class SettingsDialog(QDialog):
         head.addWidget(self.cb_day)
         head.addWidget(_btn("Copia per Claude", self.diary_copy))
         cl.addLayout(head)
-        self.lbl_diary = _label("Ogni messaggio del canale: cosa ha capito e cosa ha fatto. Con «Sbagliato» scrivi cosa doveva "
-                                "fare: vale dal messaggio dopo.", "muted", wrap=True)
+        self.lbl_diary = _label("Cosa ha scritto il canale e cosa ha fatto il programma. Con «Sbagliato» scrivi cosa doveva "
+                                "fare: «Insegna a Claude» vale dal messaggio dopo, «Solo nota» no.", "muted", wrap=True)
         cl.addWidget(self.lbl_diary)
         self.sw_diary = Switch(False)
         self.sw_diary.toggled.connect(lambda _on: self._diary_show(reset=True))
@@ -2828,11 +2843,11 @@ class SettingsDialog(QDialog):
             self.engine.diary.set_rule(i, text)
             QTimer.singleShot(0, self._rules_show)
 
-    def _diary_judge(self, eid, ok, note):
-        self.engine.diary.judge(eid, ok, note)
+    def _diary_judge(self, eid, ok, note, teach=True):
+        self.engine.diary.judge(eid, ok, note, teach)
         self._rules_show()
         if not ok and note:
-            self.lbl_diary.setText(_pill(GREEN, "Imparato: vale dal prossimo messaggio."))
+            self.lbl_diary.setText(_pill(GREEN, "Imparato: vale dal prossimo messaggio." if teach else "Segnato: lo trovo in «Copia per Claude»."))
 
     def _diary_tick(self):
         """Ogni 2 secondi: giorni nuovi e messaggi nuovi (mai mentre stai scrivendo una correzione)."""
@@ -2840,7 +2855,8 @@ class SettingsDialog(QDialog):
         self._past_tick()
         self._radar_go()
         dy = self.engine.diary
-        seen = (len(dy.entries), dy.entries[-1]["id"] if dy.entries else 0, len(dy.past), dy.past[-1]["id"] if dy.past else 0)
+        seen = (len(dy.entries), dy.entries[-1]["id"] if dy.entries else 0, len(dy.past), dy.past[-1]["id"] if dy.past else 0,
+                self.engine.replay.running)
         if seen == self._diary_seen or any(r.editing() for r in self.diary_rows):
             return
         self._diary_seen = seen
@@ -2886,7 +2902,8 @@ class SettingsDialog(QDialog):
             self._past_on = False
             self.lbl_past.setText(_pill(AMBER, html.escape(rp.error)) if rp.error else
                                   _pill(GREEN, f"Riletti {rp.done} messaggi. Segna quelli sbagliati e scrivi cosa doveva fare, "
-                                               "poi premi di nuovo «Rivedi» per vedere se ha imparato."))
+                                               "poi premi di nuovo «Rivedi» per vedere se ha imparato."
+                                               + (f" Per {rp.blind} segnali MetaTrader non mi ha dato il grafico: lì valgono i TP scritti dal canale." if rp.blind else "")))
             self.lbl_past.show()
 
     def _diary_more(self):

@@ -640,7 +640,7 @@ class Engine:
                              "results": list(results), "edited": edited, "cid": cid, "msg_id": m.id})
         try:
             key = self.db.by_message(cid, m.id)[0] or (before[0][0] if before else None)
-            self.diary.add(text=text, kind=r.get("kind"), read=describe(r), why=note, did=[str(x)[:300] for x in results][:12],
+            self.diary.add(text=text, m=r.get("m"), kind=r.get("kind"), read=describe(r), why=note, did=[str(x)[:300] for x in results][:12],
                            trades=[x[1] for x in before], key=key, edited=edited, chan=who(channel), cid=cid, mid=m.id,
                            sig=radar_mod.levels(r) if r.get("kind") == "signal" else None)
         except Exception:       # noqa: BLE001 - il diario non deve mai fermare la copia

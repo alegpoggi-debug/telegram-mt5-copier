@@ -91,6 +91,65 @@ class TG:
             yield m
 
 
+def prices(eng):
+    """Con le candele vere: i messaggi che il capo ha segnato sbagliati il 31/12."""
+    from app.settings import for_channel
+    from app.story import Story
+    s = dict(for_channel(eng.settings.get(), -5), ignore_duplicates=False)
+    t0 = 1_800_000_000
+    zone = next(x["id"] for x in eng.rules.rows if x["on"] == "message")
+    sig = "Gold sell now 3650 - 3654\n\nSL: 3660\n\nTP: 3648\nTP: 3646\nTP: 3644"
+
+    def go(closes, talk, graph=True):
+        bars, o = [], 3650.0
+        for i, c in enumerate([3650.0] + closes):
+            bars.append((t0 - 30 + i * 60, o, max(o, c), min(o, c), c))
+            o = c
+        t = Tape(s, lambda x: Story(eng, -5, "GTMoFx", trade=x), candles=lambda _x: (bars, 60) if graph else ([], 60))
+        t.apply(parse_message(sig, s, ["XAUUSD"]), sig, t0)
+        log, out = t.trades[0]["log"], []
+        for mins, text, kw in talk:
+            now = t0 + mins * 60
+            t.context(now, None)
+            seen = t.describe()
+            out.append((t.apply(dict(parse_message(text, s, ["XAUUSD"]), **kw), text, now), seen))
+        t.advance(t0 + 86000)
+        return log, out, t
+    hope = ("TP2 about to hit, set breakeven now everyone", "TakeProfit 1 lets get ittt done", "TP2 COME ONNN hit it")
+    for graph in (True, False):
+        for x in hope:
+            _l, out, t = go([3649.5] * 9, [(5, x, {"kind": "none"})], graph)
+            check(out[0][0] == "Niente" and len(out[0][1]) == 1 and "TP1 preso" not in out[0][1][0], f"«{x[:24]}»: non è preso, non chiude niente (grafico {graph})", out)
+    _l, out, _t = go([3649.5] * 9, [(5, "TP1 checkk", {"kind": "none"})], False)
+    check("operazione al TP1" in out[0][0], "senza grafico vale quello che scrive il canale", out)
+    log, out, t = go([3649, 3647.5, 3649, 3651, 3645], [(9, "Full zone filled am so ready", {"kind": "none", "own": [zone]})])
+    check("tocca il TP1" in log[0] and "pareggio" in log[0] and "torna al pareggio" in log[1] and len(log) == 2 and not t.trades,
+          "TP1, poi pareggio: il TP2 non si conta", log)
+    check(out[0][0].startswith("Niente") and not out[0][1], "trade finito: «full zone filled» non apre niente", out)
+    log, out, _t = go([3649] * 8, [(5, "Full zone filled", {"kind": "none", "own": [zone]})])
+    check("non è più conveniente" in out[0][0], "prezzo non sceso verso lo SL: non aggiunge", out)
+    log, out, t = go([3652, 3654, 3654, 3652, 3650, 3648, 3646, 3644], [(3, "bottom of our zone", {"kind": "add_entry", "own": [zone]})])
+    check("Apro altre 3 da 0,01 a 3654: TP1, TP2, TP3" in out[0][0], "vicino allo SL: ne aggiunge 3, una al TP3", out)
+    check("torna alle prime entrate" in log[0] and "Chiudo le 2 aperte a 3650" in log[0] and "TP3" in log[-1] and not t.trades, "tornato all'entrata: via le prime 2, poi i TP", log)
+    log, out, _t = go([3652, 3654, 3654] + [3653] * 6, [(3, "bottom of our zone", {"kind": "add_entry", "own": [zone]}), (5, "CLOSE TOP ENTRIES", {"kind": "close_worst"}),
+                                                       (6, "CLOSE TOP ENTRIES", {"kind": "close_worst"})])
+    if s["follow_close_worst"]:
+        check("Chiudo le 2 aperte a 3650" in out[1][0] and "stesso prezzo" in out[2][0], "«close top entries» due volte", out)
+    log, out, _t = go([3656, 3661, 3661], [])
+    check("torna allo SL" in log[0] and "in perdita" in log[0], "preso lo SL", log)
+    log, out, _t = go([3652] * 5, [(3, "Set breakeven now", {"kind": "breakeven"})])
+    check("Non riesco" in out[0][0], "in perdita il pareggio non si può mettere", out)
+    ctx = Tape(s, lambda x: Story(eng, -5, "GTMoFx", trade=x), candles=lambda _x: ([(t0 - 30, 3650, 3650, 3650, 3650), (t0 + 30, 3650, 3650, 3649, 3649)], 60))
+    ctx.apply(parse_message(sig, s, ["XAUUSD"]), sig, t0)
+    c = ctx.context(t0 + 120, None)["trades"][0]
+    check(c["price"] == 3649 and len(c["each"]) == 2 and c["each"][0]["gain"] == 1.0, "a Claude arriva il prezzo di allora", c)
+    # Claude scrive solo i TP che si copiano: restano tutti
+    from app.claude_reader import to_reading
+    mine = parse_message(sig, s, ["XAUUSD"])
+    r, _w = to_reading({"a": "open", "side": "sell", "entry": 3650, "entry2": 3654, "sl": 3660, "tps": [3648, 3646]}, sig, mine)
+    check(r["tps"] == [3648, 3646, 3644], "i TP restano tutti", r)
+
+
 def run_tests():
     from app.engine import Engine
     common = Path(tempfile.mkdtemp()) / "Common/Files"
@@ -105,6 +164,7 @@ def run_tests():
     rp = eng.replay
     check("collega Telegram" in rp.start(20) and not rp.running, "senza Telegram: lo dice")
     eng.channels, eng.tg_authorized = {-5: "Oro"}, True
+    linked, eng.mt5_connected = eng.mt5_connected, lambda: False        # queste prove sono senza grafico; con le candele: prices()
     filler = [f"Keep holding {i}" for i in range(BEFORE + 10)]
     eng.tg = TG(filler + [FULL, None, "", "TP1 checkk take profitsss 🤑", "Set breakeven now", "Closing all now"])
 
@@ -202,6 +262,28 @@ def run_tests():
     for x in ("Take profitsss", "BE now", "I'm out", "Closed", "re-entry", "4412", "Let it run", "hold", "All out", "Buyyy", "milking the cow", "set sl 4405", "adding more"):
         check(not small_talk(x), f"a Claude ci va: {x}")
     check(small_talk("Boooom guys 🚀") and not small_talk("fondo della casa", ["fondo"]), "saluti saltati, ma mai le parole delle tue regole")
+    # MetaTrader collegato: le candele arrivano dal ponte, e quello che fa il prezzo si aggiunge alla riga del segnale
+    eng.mt5_connected = lambda: True
+    t1 = time.time() - 6000
+    eng.tg = TG([FULL])
+
+    async def clock():
+        return None
+
+    async def candles(symbol, t):
+        return [(t - 30 + i * 60, *([x] * 4)) for i, x in enumerate([2000, 2001, 2003.2, 2004, 1999.9, 1999])], 60
+    eng.radar.clock, eng.radar.bars = clock, candles
+    go(20)
+    row = eng.diary.of_day(PAST)[0]["did"]
+    check(not rp.error and rp.blind == 0 and len(row) == 3 and "TP1" in row[1] and "pareggio" in row[2], "la storia del trade sotto il segnale", (rp.error, row, t1))
+
+    async def broken(symbol, t):
+        raise RuntimeError("niente candele")
+    eng.radar.bars = broken
+    go(20)
+    check(not rp.error and rp.blind == 1 and len(eng.diary.of_day(PAST)[0]["did"]) == 1, "senza candele va avanti e lo conta", (rp.error, rp.blind))
+    eng.mt5_connected = linked
+    prices(eng)
     sell = Tape(dict(DEFAULTS, direction_filter="sell", ignore_duplicates=False))
     check("copi solo i SELL" in sell.apply(parse_message(FULL, DEFAULTS, ["XAUUSD"]), FULL, 1000.0) and not sell.trades, "solo SELL: il BUY non si apre")
     bad = Tape(dict(DEFAULTS, hustle_min_rr=1.4, tp_pick=[1]), hustle=True).apply(parse_message(FULL, DEFAULTS, ["XAUUSD"]), FULL, 1000.0)

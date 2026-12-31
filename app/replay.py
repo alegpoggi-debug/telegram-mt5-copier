@@ -2,10 +2,12 @@
 leggere a Claude come se arrivassero adesso, uno alla volta e in ordine. NON esegue niente e non tocca MetaTrader.
 
 Usa un Claude separato da quello che copia i segnali. Le operazioni aperte in quel momento sono ricostruite dai messaggi
-(segnale → pareggio → chiuso): i prezzi di allora non si conoscono, quindi i TP presi sono quelli che dice il canale.
+(segnale → pareggio → chiuso) e, se MetaTrader è collegato, dal prezzo di allora candela per candela (4.05): TP, SL e ritorno
+all'entrata sono quelli veri, anche se il canale scrive «TP2 about to hit». Senza grafico valgono i TP che dice il canale.
 """
 from __future__ import annotations
 
+import datetime as dt
 import logging
 import re
 import threading
@@ -22,6 +24,9 @@ log = logging.getLogger(__name__)
 QUIET = ("none", "ignore", "tp_hit")
 BEFORE = 30                 # messaggi ancora più vecchi, solo per sapere cosa c'era aperto (li legge il programma)
 TRADE_LIFE = 6 * 3600       # un segnale senza più notizie dopo 6 ore si considera finito
+PRICED_LIFE = 24 * 3600     # con il prezzo si sa quando finisce davvero
+# «TP2 about to hit», «TakeProfit 1 let's get it done», «TP2 COME ONNN»: lo spera, non è preso
+_TP_HOPE = re.compile(r"\b(?:about\s+to|let'?s?|lets|come\s+on+|almost|soon|close\s+to|near\w*|next|waiting|wait|going\s+to|gonna|will|ready|quasi|manca\w*)\b", re.I)
 _TP_DONE = re.compile(r"(?:\btp|take\s*profits?)\s*(\d)\b[^\n]{0,25}?(?:check|hit|done|smash|✅|✔|preso)", re.I)
 
 
@@ -51,19 +56,22 @@ def tps_of(r: dict, s: dict) -> list:
 class Tape:
     """Le operazioni del canale ricostruite dai messaggi."""
 
-    def __init__(self, s: dict, story=None, hustle: bool = False):
-        """story(trade) → Story: con quella si vede cosa avrebbero fatto anche le regole, posizione per posizione."""
+    def __init__(self, s: dict, story=None, hustle: bool = False, candles=None):
+        """story(trade) → Story: con quella si vede cosa avrebbero fatto anche le regole, posizione per posizione.
+        candles(trade) → ([(ora, apertura, massimo, minimo, chiusura)], secondi): il prezzo vero di allora, se c'è."""
+        self.candles = candles or (lambda _t: ([], 60))
         self.story, self.hustle = story or (lambda _t: None), hustle
         self.s, self.trades, self.waiting, self.recent = s, [], None, []
 
     def context(self, now: float, reply: str | None) -> dict:
-        self.trades = [t for t in self.trades if now - t["t"] < TRADE_LIFE]
+        self.advance(now)
+        self.trades = [t for t in self.trades if now - t["t"] < (PRICED_LIFE if t.get("bars") else TRADE_LIFE)]
         if self.waiting and now - self.waiting["t"] > LEVELS_WAIT:
             self.waiting = None
         ctx = {"trades": [{"side": t["side"], "symbol": t["symbol"], "entry": t["entry"], "sl": t["sl"], "tps": t["tps"],
                            "positions": len(t["st"].pos) if t.get("st") else max(1, len(tps_of(t, self.s)) - t["seen"]), "pending": 0,
                            "age": int((now - t["t"]) / 60), "tp_seen": t["seen"],
-                           "took": None if t["took"] is None else int((now - t["took"]) / 60)}
+                           "took": None if t["took"] is None else int((now - t["took"]) / 60), **self._now(t)}
                           for t in reversed(self.trades[-4:])],
                "recent": [{"ago": int((now - j["t"]) / 60), "text": j["text"], "kind": j["kind"], "done": j["done"]}
                           for j in self.recent if now - j["t"] < RECENT_HOURS * 3600][-RECENT:]}
@@ -76,8 +84,77 @@ class Tape:
     def describe(self) -> list[str]:
         def num(x):
             return f"{x:g}" if isinstance(x, (int, float)) else "?"
-        return [f"{str(t['side']).upper()} da {num(t['entry'])}, SL {num(t['sl'])}"
-                + (f", TP{t['seen']} preso" if t["seen"] else "") for t in reversed(self.trades[-4:])]
+
+        def rest(t):
+            st = t.get("st")
+            if not st:
+                return f", SL {num(t['sl'])}" + (f", TP{t['seen']} preso" if t["seen"] else "")
+            return (f": {'resta' if len(st.pos) == 1 else 'restano'} {st._names(st.pos)}, SL {num(t['sl'])}" + (f", TP{t['seen']} preso" if t["seen"] else "")
+                    + (f", prezzo {num(st.price)}" if st.price is not None else ""))
+        return [f"{str(t['side']).upper()} da {num(t['entry'])}{rest(t)}" for t in reversed(self.trades[-4:])]
+
+    @staticmethod
+    def _now(t: dict) -> dict:
+        """Prezzo e posizioni di quel momento, come li vede Claude quando copia davvero."""
+        st = t.get("st")
+        if not st or st.price is None:
+            return {}
+        return {"price": st.price, "each": [{"lots": p["volume"], "open": p["price_open"], "tp": p["tp"],
+                                             "gain": round(st.sgn * (st.price - p["price_open"]) * p["volume"] * 100, 2)} for p in st.pos]}
+
+    # ---------------------------------------------------------------- il prezzo di allora
+    def advance(self, now: float):
+        """Porta avanti le operazioni con le candele finite prima di adesso; quello che succede si scrive sulla riga del segnale."""
+        for t in list(self.trades):
+            while t.get("bars") and t["st"].pos and t["i"] < len(t["bars"]) and t["bars"][t["i"]][0] + t["step"] <= now:
+                b = t["bars"][t["i"]]
+                t["i"] += 1
+                for text in self._candle(t, b):
+                    when = dt.datetime.fromtimestamp(b[0] + t["step"])
+                    day = when.date() != dt.datetime.fromtimestamp(t["t"]).date()
+                    t["log"].append(f"{when:%d/%m %H:%M}" if day else f"{when:%H:%M}")
+                    t["log"][-1] += f" · {text}"
+            if t.get("bars"):
+                self._settle(t)
+
+    def _candle(self, t: dict, b: tuple) -> list[str]:
+        """Una candela: prima lo SL (come nel radar), poi i TP, poi il ritorno all'entrata e le regole sul prezzo."""
+        st, s, out = t["st"], self.s, []
+        g = st.sgn
+        hi, lo = (b[2], b[3]) if g > 0 else (b[3], b[2])
+        hit = [p for p in st.pos if g * (lo - p["sl"]) <= 0]
+        if hit:
+            even = all(g * (p["sl"] - p["price_open"]) >= -0.5 for p in hit)
+            names = st._names(hit)
+            st.pos = [p for p in st.pos if p not in hit]
+            out.append(f"il prezzo torna {'al pareggio' if even else 'allo SL'}: si chiude {names}" + (" in perdita." if not even else ".") + (st._left() if st.pos else ""))
+        for n in range(st.seen + 1, len(st.tps) + 1):
+            if st.pos and g * (hi - st.tps[n - 1]) >= 0:
+                st.price = st.tps[n - 1]
+                text = st.touch(n)
+                t["seen"] = max(t["seen"], n)
+                out.append(f"tocca il TP{n}" + (f": {text}" if text else "."))
+        arm = 0.15 * abs(st.entry - st.sl0)
+        if st.pos and t["dip"] >= arm and g * (hi - st.entry) >= 0:
+            st.price, t["dip"] = st.entry, 0.0
+            text = st.back()
+            if text:
+                out.append(f"torna alle prime entrate ({st.entry:g}): {text}")
+        t["dip"] = max(t["dip"], g * (st.entry - lo))
+        if st.pos and s.get("be_after_points") and "after" not in t["once"] and g * (hi - st.entry) >= s["be_after_points"] * 0.01:
+            t["once"].add("after")
+            st.price = hi
+            out.append(st._even(st.pos))
+        for r in st.rules if st.pos else ():
+            k, v = next(iter((r.get("at") or {"": 0}).items()))
+            far = {"gain": g * (hi - st.entry) >= v, "loss": g * (st.entry - lo) >= v, "near_sl": g * (lo - st.pos[0]["sl"]) <= v if st.pos else False,
+                   "minutes": b[0] - t["t"] >= v * 60}.get(k) if r["on"] == "price" else None
+            if far and r["id"] not in t["once"] and st.pos:
+                t["once"].add(r["id"])
+                st.price = b[4]
+                out += st._fire([r], better=True)
+        st.price = b[4]
+        return [x for x in out if x]
 
     def apply(self, r: dict, text: str, now: float) -> str:
         """Aggiorna le operazioni ricostruite e dice cosa avrebbe fatto il programma con le impostazioni di adesso."""
@@ -87,12 +164,23 @@ class Tape:
 
     def _begin(self, t: dict):
         """Le posizioni del trade, se il segnale è completo."""
-        t["st"] = None
+        t.update(st=None, bars=[], i=0, step=60, dip=0.0, once=set())
+        t.setdefault("log", [])
+        if t["sl"] and t["tps"]:
+            bars, t["step"] = self.candles(t)
+            first = next((i for i in reversed(range(len(bars))) if bars[i][0] <= t["t"]), None)
+            if first is not None and len(bars) > first:
+                t["bars"], t["i"] = bars, first + 1
+                t["entry"] = t["entry"] or bars[first][4]
         if t["entry"] and t["sl"] and t["tps"] and t["side"] in ("buy", "sell"):
             st = self.story(t)
             if st is not None:
                 st.open()
                 t["st"] = st if st.pos else None
+                if t["bars"] and st.pos:
+                    st.price = t["bars"][t["i"] - 1][4]
+        if not t["st"]:
+            t["bars"] = []
 
     def _settle(self, t: dict):
         if not t["st"].pos:
@@ -125,6 +213,12 @@ class Tape:
                 out.append(st._take(st.pos, s.get("tp_hit_partial_percent", 50)))
             if s["tp_hit_action"] != "partial" and st.pos:
                 out.append(st._even(st.pos))
+        elif st.pos and k == "close_worst" and s.get("follow_close_worst") and not done:
+            g = st._groups(st.pos)
+            out.append(st._close([p for x in g[:max(1, min(int(s.get("take_levels", 1)), len(g) - 1))] for p in x]) if len(g) > 1 else
+                       "Niente: le operazioni aperte sono tutte allo stesso prezzo.")
+            if r.get("also_breakeven") and st.pos:
+                out.append(st.message("breakeven"))
         elif not mine and k not in ("tp_hit", "none", "ignore") and not on:
             return " ".join(x for x in out if x), None        # nuovo SL, nuovo TP, cancella…
         self._settle(last)
@@ -163,7 +257,9 @@ class Tape:
     def _apply(self, r, text, now) -> tuple[str, bool]:
         s, k = self.s, r["kind"]
         last, out = self.trades[-1] if self.trades else None, []
-        m = _TP_DONE.search(text)
+        m = _TP_DONE.search(text) if not (last and last.get("bars")) else None      # con il prezzo si sa: le parole non servono
+        if m and _TP_HOPE.search(m.group(0)):
+            m = None
         if last and m:
             last["seen"] = max(last["seen"], min(len(last["tps"]), int(m.group(1))))
         if k == "signal":
@@ -279,6 +375,7 @@ class Replay:
         self.running = False
         self.done, self.total, self.left, self.error = 0, 0, 0, ""      # left = quanti ne deve ancora leggere Claude
         self._stop = threading.Event()
+        self.blind = 0
         self.make = None                       # sostituibile nelle prove
         self.claude = None
 
@@ -334,10 +431,30 @@ class Replay:
             symbols = eng.broker_symbols()
             tapes = {}
 
+            self.blind = 0                                    # segnali senza grafico
+            chart = eng.mt5_connected()
+            if chart:
+                try:
+                    eng.call(eng.radar.clock(), timeout=20)
+                except Exception:      # noqa: BLE001 - vale l'ora che usano quasi tutti i broker
+                    log.info("ora del broker non letta")
+
+            def candles(t):
+                bars = []
+                if chart and not self._stop.is_set():
+                    try:
+                        bars, step = eng.call(eng.radar.bars(t["symbol"], t["t"]), timeout=45)
+                    except Exception as e:      # noqa: BLE001 - senza candele valgono le parole del canale
+                        log.info("rivedi, candele: %s", e)
+                if not bars:
+                    self.blind += 1
+                    return [], 60
+                return bars, step
+
             def tape_of(cid):
                 if cid not in tapes:                          # le impostazioni della cartella del canale e le regole accese adesso
                     tapes[cid] = Tape(for_channel(s, cid), lambda t: Story(eng, cid, eng.channels.get(cid) or "", trade=t),
-                                      is_hustle(eng.channels.get(cid)))
+                                      is_hustle(eng.channels.get(cid)), candles)
                 return tapes[cid]
             words = [w for x in eng.rules.active("message") for w in ((x["if"].get("says") or {}).get("words") or [])]
             waits = [m for m in new if not small_talk(m["text"], words)]
@@ -378,14 +495,19 @@ class Replay:
                                        why="", did=[], trades=trades)
                 else:
                     missed = 0
-                    did = tape.apply(r, m["text"], m["t"])
-                    eng.diary.past_add(t=m["t"], text=m["text"], kind=r["kind"], read=describe(r), why=note, did=[did],
+                    was = tape.trades[-1] if tape.trades else None
+                    did = [tape.apply(r, m["text"], m["t"])]
+                    if tape.trades and tape.trades[-1] is not was and tape.trades[-1]["t"] == m["t"]:
+                        tape.trades[-1]["log"] = did          # quello che fa il prezzo dopo si aggiunge a questa riga
+                    eng.diary.past_add(t=m["t"], text=m["text"], m=r.get("m"), kind=r["kind"], read=describe(r), why=note, did=did,
                                        trades=trades, sig=levels(dict(tape.trades[-1], order_type=r.get("order_type")))
                                        if tape.trades and tape.trades[-1]["t"] == m["t"] else None)
                 self.done += 1
                 self.left -= 1
                 if self.done % 25 == 0:
                     eng.diary.past_save()                     # se chiudi l'app a metà, quelli già letti restano
+            for tape in tapes.values():                       # come sono finite le ultime
+                tape.advance(time.time())
         except Exception as e:      # noqa: BLE001 - una prova non deve mai disturbare la copia
             log.exception("rivedi messaggi")
             self.error = f"Non ci sono riuscito ({type(e).__name__}: {e})"[:200]

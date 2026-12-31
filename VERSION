@@ -1,5 +1,14 @@
-4.04
-Vedi cosa farebbe il programma, e rivedi gli ultimi 500 messaggi.
+4.05
+Il Diario è rifatto, e «Rivedi» guarda il prezzo vero di allora.
+- «Rivedi» segue le candele di MetaTrader: TP, SL e pareggio sono quelli veri. Prima bastava che il canale scrivesse «TP2 about to hit» e lo contava come preso.
+- Sotto ogni segnale c'è la storia del trade con l'ora: TP preso, pareggio, ritorno all'entrata.
+- Ogni messaggio ha un'etichetta: segnale, ordine, aggiornamento, trade solo del VIP, commento, la tua regola.
+- Claude sa che Mo a volte festeggia trade fatti solo nel VIP: se scrive «TP1 check» ma il tuo trade al TP1 non ci è arrivato, non tocca il tuo.
+- «TP2 about to hit» o «let's get it done» sono speranze, non ordini.
+- Entrate in più: potevano finire al TP2 invece che al TP3. Corretto.
+- Con «Sbagliato» scegli: «Insegna a Claude» oppure «Solo nota».
+
+Nella 4.04 (cosa farebbe, e gli ultimi 500 messaggi):
 - Nella pagina Regole, al posto degli esempi, «Cosa farebbe» racconta un trade inventato con i numeri: se va subito bene, se prima va contro, e cosa succede quando Mo scrive «close half», «set breakeven» o che è fuori.
 - Usa le impostazioni salvate e le regole accese: se ne cambi una, cambia anche il racconto. Con più canali c'è una cartella per ognuno.
 - È solo una spiegazione: non apre niente e non usa Claude.

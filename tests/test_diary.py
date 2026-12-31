@@ -40,6 +40,17 @@ def main():
     check("1. non chiudere sotto 3 $" in t and "Keep taking profits" in t and "never\nopen a trade" in t, "testo per Claude", t)
     d2 = Diary(p)
     check(d2.rules == d.rules and len(d2.entries) == 2, "resta salvato dopo il riavvio")
+    from app.diary import reason, results, tag
+    check([tag(k)[1] for k in ({"kind": "signal", "read": "SEGNALE SELL"}, {"kind": "partial", "read": "Gestione: chiusura parziale 50%"}, {"kind": "ignore", "m": "vip"},
+                               {"kind": "none", "m": "update"}, {"kind": "tp_hit"}, {"kind": "none"}, {"kind": "none", "m": "update", "did": ["Avrebbe fatto: Apro altre 3"]})]
+          == ["SEGNALE", "ORDINE · prendere profitto (50%)", "TRADE SOLO DEL VIP", "AGGIORNAMENTO", "AGGIORNAMENTO", "COMMENTO", "LA TUA REGOLA"], "che tipo di messaggio è")
+    check(results({"did": ["Avrebbe aperto SELL con SL 3660", "OK chiusura 100% XAUUSD.m #1051"]}) == ["Apre SELL con SL 3660", "OK chiusura 100%"]
+          and reason({"why": "1.9 s · stop già lì · il programma avrebbe letto: Info"}) == "stop già lì", "senza parole da macchina")
+    e9 = d.add(text="prova nota", kind="none", read="x")
+    n9 = len(d.rules)
+    d.judge(e9["id"], False, "mancano dei messaggi", False)
+    check(len(d.rules) == n9 and "mancano dei messaggi" in d.export(day) and "mancano dei messaggi" not in d.rules_text(), "«Solo nota»: Claude non la segue")
+    d.entries.remove(next(x for x in d.entries if x["id"] == e9["id"]))
     x = d.export(day, {"7": "+4.20 (chiuso)"})
     check("SBAGLIATO → non chiudere sotto 3 $" in x and "+4.20 (chiuso)" in x and "REGOLE ATTIVE" in x, "copia", x)
     d.set_rule(0, "non chiudere sotto 5 $")

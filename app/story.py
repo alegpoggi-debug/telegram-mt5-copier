@@ -51,6 +51,7 @@ class Story:
         self.shown: set = set()
         self.pos: list = []
         self.n = self.seen = 0
+        self.price = None                        # il prezzo del momento, se si sa (replay.py)
         self.added = False
 
     # ---------------------------------------------------------------- il trade finto
@@ -146,6 +147,9 @@ class Story:
 
     def _stop(self, todo: list, word: str = "") -> str:
         done = [(p, round(x, 2)) for p, x in todo if self.sgn * (x - p["sl"]) > 0]
+        if done and self.price is not None and not any(self.sgn * (self.price - x) > 0 for _p1, x in done):
+            return f"Non riesco a spostare lo SL: il prezzo ({_p(self.price)}) non è ancora oltre quel punto."
+        done = [(p, x) for p, x in done if self.price is None or self.sgn * (self.price - x) > 0]
         for p, x in done:
             p["sl"] = x
         if not done:
@@ -205,6 +209,13 @@ class Story:
     def _add(self, tpns: list, lot: float) -> str:
         if self.added:
             return "Non ne aggiungo altre: una volta sola per trade."
+        if self.price is not None and self.pos:             # come engine._add_now: solo se conviene davvero
+            best, sl = min((p["price_open"] for p in self.pos), key=lambda x: self.sgn * x), self.pos[0]["sl"]
+            if self.sgn * (best - self.price) < max(abs(best - self.sl0) * 0.15, 0.1):
+                return f"Non aggiungo niente: il prezzo ({_p(self.price)}) non è più conveniente della prima entrata ({_p(best)})."
+            if self.sgn * (self.price - sl) < 1:
+                return "Non aggiungo niente: il prezzo è attaccato allo SL."
+            self.low = self.price
         free = max(0, self.s["max_open_trades"] - len(self.pos))
         new = [self._new(self.low, min(n, len(self.tps)), lot, True) for n in tpns][:free]
         self.pos += new
