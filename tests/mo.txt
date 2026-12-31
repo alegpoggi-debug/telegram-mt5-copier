@@ -1,0 +1,17 @@
+{"items": [
+{"set": "lot_mode", "value": "fixed"},
+{"set": "fixed_lot", "value": 0.01},
+{"set": "tp_pick", "value": [1, 2]},
+{"set": "follow_breakeven", "value": true},
+{"set": "be_on_tp1", "value": false},
+{"set": "be_after_points", "value": 0},
+{"set": "follow_partial", "value": true},
+{"set": "follow_close", "value": true},
+{"set": "follow_add_entry", "value": false},
+{"set": "scale_in", "value": false},
+{"set": "close_top_mode", "value": "off"},
+{"on": "price", "at": {"tp": 1}, "do": "sl", "sl": {"entry": -2}},
+{"on": "message", "if": {"says": {"meaning": "dice che siamo in fondo alla zona o che sta aggiungendo entrate", "words": ["bottom of the zone", "last entries", "adding more entries", "adding entries"]}}, "do": "add", "tps": [1, 2, 3], "lot": 0.01},
+{"on": "take", "if": {"levels": true}, "do": "close", "who": "worst"},
+{"on": "take", "if": {"levels": false}, "do": "close", "who": "far"}
+]}

@@ -1,5 +1,12 @@
-4.01
-Regole a parole: scegli cosa chiudere quando Mo dice «close half» o «take some profits».
+4.02
+Una cartella di impostazioni per ogni canale, e impostazioni pronte da incollare.
+- Impostazioni → Trading: in alto ci sono le cartelle. «Base» vale per tutti; nella cartella di un canale cambi solo quello che vuoi diverso per lui.
+- «Incolla impostazioni»: copi il testo preparato da Claude in chat, apri la cartella giusta e premi. Vedi cosa cambia e vale dopo il tuo sì.
+- «Copia per Claude»: copia le istruzioni da incollare in una chat con Claude, scrivi cosa vuoi e lui ti prepara il testo.
+- Le regole incollate in una cartella valgono solo per quel canale. Le accendi e le spegni nella pagina Regole.
+- Modalità prova, conto reale e posizioni massime restano uguali per tutti. Se non tocchi le cartelle non cambia niente.
+
+Nella 4.01 (cosa chiudere a «close half» e «take some profits»):
 - Puoi dire: con due livelli chiudi quello sopra, con uno solo chiudi l'operazione col TP più lontano e lasciane sempre almeno una.
 - «I'm out of all trades», «close all», «close everything»: chiude tutti i segnali aperti di quel canale, non solo l'ultimo.
 - Vale ogni volta che Mo lo scrive, anche due volte di fila. Se nello stesso messaggio dice anche pareggio o un nuovo SL, si fa anche quello.

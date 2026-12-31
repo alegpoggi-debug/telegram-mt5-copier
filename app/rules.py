@@ -15,11 +15,11 @@ import logging
 import re
 import time
 
-from .channels import is_hustle
+from .channels import is_hustle, who
 from .config import DATA_DIR
 from .moves import DO, Moves, action, do_text, moment, when_text
 from .notifier import money, num
-from .settings import SCHEMA, one_breakeven
+from .settings import SCHEMA, TOGETHER, one_breakeven
 
 log = logging.getLogger(__name__)
 FILE = DATA_DIR / "regole_capo.json"
@@ -39,14 +39,14 @@ SETS.update({row[0]: row for row in (
     ("notify_open", "Avviso sul bot quando si apre un trade", "bool", None, ""),
     ("notify_close", "Avviso sul bot quando si chiude un trade", "bool", None, ""),
     ("notify_summary", "Riepilogo della sera sul bot", "bool", None, ""))})
+ROWS = {**{row[0]: row for group in SCHEMA.values() for row in group}, **SETS}      # tutte, anche quelle che a parole non si toccano
 QUIET = ("max_tps", "multi_tp_mode", "tp_index")       # si sistemano da sole quando scegli i TP: Claude usa solo «TP da copiare»
 ON = {"signal": "Mo manda un segnale", "take": "Mo dice di prendere profitto", "close": "Mo dice di chiudere tutto",
       "close_worst": "Mo dice di chiudere le entrate peggiori", "breakeven": "Mo dice di mettere a pareggio",
       "move_sl": "Mo sposta lo SL", "move_tp": "Mo sposta il TP", "add_entry": "Mo dice di aggiungere un'entrata", "message": "Mo scrive un messaggio", "price": "", "always": ""}
 ON_TRADE = ("added", "levels", "touched", "untouched", "result")    # condizioni che guardano il trade aperto
 # impostazioni che vanno insieme: un'eccezione nuova prende il posto di quella vecchia dello stesso gruppo
-GROUPS = [{"lot_mode", "fixed_lot", "risk_percent", "risk_money"}, {"tp_pick", "max_tps", "multi_tp_mode", "tp_index"},
-          {"be_on_tp1", "be_tp_n", "be_after_points", "follow_breakeven"}]
+GROUPS = TOGETHER
 KINDS = {"partial": "take", "levels": "move_sl"}
 SYSTEM = """You turn what the owner of a program says into settings or standing rules. The program copies the gold signals of the
 Telegram channel of "Mo" to the owner's MetaTrader. The owner writes everyday Italian, often with typing mistakes. You only translate:
@@ -280,7 +280,7 @@ def value(key: str, v):
 
 
 def shown(key: str, v) -> str:
-    kind, opts = SETS[key][2], SETS[key][3]
+    kind, opts = ROWS[key][2], ROWS[key][3]
     if kind == "bool":
         return "sì" if v else "no"
     if key == "hustle_min_rr":
@@ -293,7 +293,13 @@ def shown(key: str, v) -> str:
 
 
 def label(key: str) -> str:
-    return "TP da copiare" if key == "tp_pick" else SETS[key][1]
+    return "TP da copiare" if key == "tp_pick" else ROWS[key][1]
+
+
+def allowed(kind: str, opts) -> str:
+    """I valori possibili di un'impostazione, per Claude."""
+    return {"bool": "true/false", "tp_pick": "list of 1-5, [] = all", "str": "text"}.get(kind) or (
+        " | ".join(f"{json.dumps(o)} ({t})" for o, t in opts) if kind == "choice" else f"{opts[0]:g} to {opts[1]:g}")
 
 
 class Rules:
@@ -384,6 +390,21 @@ class Rules:
     def active(self, *on) -> list[dict]:
         return [r for r in list(self.rows) if r.get("active", True) and r["on"] in on]
 
+    @staticmethod
+    def slot(r: dict) -> str:
+        """Di cosa parla una regola: due con lo stesso valore si danno il cambio, non si sommano."""
+        return json.dumps([r["on"], r.get("at"), r["do"] if r["on"] in ("signal", "message") else ""], sort_keys=True)
+
+    def here(self, r: dict, cid) -> bool:
+        """Vale per questo canale? Quelle della sua cartella solo lì, e lì prendono il posto di quelle per tutti che parlano della stessa cosa."""
+        if r.get("cid") is not None:
+            return str(r["cid"]) == str(cid)
+        return cid is None or not any(x.get("cid") is not None and str(x["cid"]) == str(cid) and self.slot(x) == self.slot(r)
+                                      for x in self.active(r["on"]))
+
+    def _name(self, r: dict) -> str:
+        return " ".join(str((getattr(self.eng, "channels", None) or {}).get(r["cid"]) or r.get("cname") or "questo canale").split())
+
     # ---------------------------------------------------------------- in italiano (le scrive il programma)
     def text(self, r: dict) -> str:
         if r["on"] == "set":
@@ -393,13 +414,16 @@ class Rules:
         if r["on"] == "price":
             when.append(when_text(r["at"], ccy) + (f" su un {c['side'].upper()}" if c.get("side") else ""))
         elif r["on"] == "message":
-            when.append(f"{'Mo' if c.get('channel') != 'achustle' else 'achustle'} scrive un messaggio che {c['says']['meaning']}")
+            when.append(f"{self._name(r) if r.get('cid') is not None else 'Mo' if c.get('channel') != 'achustle' else 'achustle'} scrive un messaggio che {c['says']['meaning']}")
         elif r["on"] != "always":
             both = any(is_hustle(n) for n in (getattr(self.eng, "channels", None) or {}).values())      # senza un canale scelto valgono per tutti e due
             name = {"mo": "Mo ", "achustle": "achustle "}.get(c.get("channel"), "Mo o achustle " if both else "Mo ")
+            name = self._name(r) + " " if r.get("cid") is not None else name
             head = ON[r["on"]].replace("Mo ", name, 1) + (f" {c['side'].upper()}" if c.get("side") else "")
             when.append(head + (f" e il messaggio {c['says']['meaning']}" if c.get("says") else ""))
-        if c.get("channel") and r["on"] == "price":
+        if r.get("cid") is not None and r["on"] == "price":
+            when.append(f"il trade è di {self._name(r)}")
+        elif c.get("channel") and r["on"] == "price":
             when.append("il trade è di " + ("achustle" if c["channel"] == "achustle" else "Mo"))
         if "added" in c:
             when.append("ci sono entrate aggiunte" if c["added"] else "non ci sono entrate aggiunte")
@@ -485,12 +509,12 @@ class Rules:
         return bool(set(r.get("if") or {}) & set(ON_TRADE))
 
     async def _true(self, r: dict, sig: dict | None = None, text: str = "", entry: float | None = None, trade: tuple | None = None,
-                    channel: str | None = None) -> bool:
+                    channel: str | None = None, cid=None) -> bool:
         """trade = (numero del segnale, posizioni aperte): per le regole sui trade aperti."""
         c = r["if"]
         if trade is not None:
             mine, items = self.eng.db.get(trade[0]) or {}, trade[1]
-            channel = mine.get("channel")
+            channel, cid = mine.get("channel"), mine.get("chat_id")
             adds = set(mine.get("add_tickets") or [])
             if "added" in c and any(p["ticket"] in adds for p in items) != c["added"]:
                 return False
@@ -503,6 +527,8 @@ class Rules:
                 return False
             if c.get("side") and c["side"] != (items[0]["side"] if items else mine.get("side")):
                 return False
+        if not self.here(r, cid):
+            return False
         if c.get("channel") and is_hustle(channel or "") != (c["channel"] == "achustle"):
             return False
         if not self.in_time(c, dt.datetime.now()):
@@ -556,8 +582,11 @@ class Rules:
         rows = [f"\n{r['id']}: il messaggio {r['if']['says']['meaning']} (for example: {', '.join(r['if']['says']['words'])})"
                 for r in self.active(*ON) if r["if"].get("says")]
         # «ogni volta che dice close half»: senza dirglielo, la seconda volta la prenderebbe per un doppione
-        again = "" if not any("who" in r for r in self.active("take")) else (
-            "\n\nTHE OWNER'S CHOICE ABOUT TAKING PROFITS: he counts every message that tells followers to take profits or close a part as a new order, also "
+        take = [r for r in self.active("take") if "who" in r]
+        only = {who(self._name(r)) for r in take} if all(r.get("cid") is not None for r in take) else set()
+        again = "" if not take else (
+            "\n\nTHE OWNER'S CHOICE ABOUT TAKING PROFITS" + ("" if len(only) != 1 else " (only for the messages of Mo's channel)" if only == {"Mo"} else
+                                                        " (only for the messages of the second channel, achustle)") + ": he counts every message that tells followers to take profits or close a part as a new order, also "
             "when it only repeats one just done, with the same words or not. Answer \"close_part\" again, not \"none\"; the program knows how much is "
             "left and never closes too much. Comments, results, hype about targets already hit, members and \"later\" are still \"none\".")
         return again if not rows else again + (
@@ -575,7 +604,7 @@ class Rules:
         if any(x["if"].get("sl_size") for x in rules):
             both = [x for x in (r.get("entry"), r.get("entry2")) if x]
             entry = sum(both) / len(both) if both else await self.eng._price_now()
-        mine = [x for x in rules if await self._true(x, r, text, entry, channel=sig.get("channel"))]
+        mine = [x for x in rules if await self._true(x, r, text, entry, channel=sig.get("channel"), cid=sig.get("chat_id"))]
         skip = next((x for x in mine if x["do"] == "skip"), None)
         if skip:
             return s, [], f"è una tua regola («{self.text(skip)}»)"
@@ -600,14 +629,14 @@ class Rules:
             told.append("regola tua: solo " + ", ".join(f"TP{x}" for x in tps["tps"]))
         return s, told, None
 
-    async def on_order(self, r: dict, text: str, channel: str | None = None) -> tuple[dict, str | None]:
+    async def on_order(self, r: dict, text: str, channel: str | None = None, cid=None) -> tuple[dict, str | None]:
         """Mo chiede qualcosa sui trade aperti: (lettura, motivo per non farlo)."""
         if r.get("also_breakeven"):                    # «prendete profitto e mettete a pareggio»: sono due richieste
             for x in self.active("breakeven"):
-                if x["do"] == "skip" and not self.on_trade(x) and await self._true(x, r, text, channel=channel):
+                if x["do"] == "skip" and not self.on_trade(x) and await self._true(x, r, text, channel=channel, cid=cid):
                     r = dict(r, also_breakeven=False)
         for x in self.active(KINDS.get(r["kind"], r["kind"])):
-            if "who" not in x and x["do"] in ("skip", "part") and not self.on_trade(x) and await self._true(x, r, text, channel=channel):
+            if "who" not in x and x["do"] in ("skip", "part") and not self.on_trade(x) and await self._true(x, r, text, channel=channel, cid=cid):
                 if x["do"] == "skip":
                     return r, f"è una tua regola («{self.text(x)}»)"
                 if x["do"] == "part":
@@ -661,9 +690,7 @@ class Rules:
         for k, (_k, lab, kind, opts, _h) in SETS.items():
             if k in QUIET:
                 continue
-            allowed = {"bool": "true/false", "tp_pick": "list of 1-5, [] = all", "str": "text"}.get(kind) or (
-                " | ".join(f"{json.dumps(o)} ({t})" for o, t in opts) if kind == "choice" else f"{opts[0]:g} to {opts[1]:g}")
-            rows.append(f"- {k}: {lab}. {allowed}. Now: {json.dumps(s.get(k), ensure_ascii=False)}")
+            rows.append(f"- {k}: {lab}. {allowed(kind, opts)}. Now: {json.dumps(s.get(k), ensure_ascii=False)}")
         mine = "\n".join(f"{r['id']}: {self.text(r)}{'' if self.is_on(r) else ' (switched off)'}" for r in self.rows) or "none"
         old = "\n".join(f"{w}: {t}" for at, w, t in self.turns if time.time() - at < 600) or "none"
         ses = b.make(b._exe[0], b.model, SYSTEM.replace("{PTS}", str(self._points())))
@@ -743,6 +770,10 @@ class Rules:
         lines += [f"📏 <b>{html.escape(self.text(r), False)}</b>" for r in new]
         self.turns.append((time.time(), "you", "asked to confirm: " + re.sub(r"<[^>]+>", "", "; ".join(lines))))
         notes = await self._notes(new, after)
+        for cid, own in live["channel_sets"].items():             # quel canale ha la sua: questa non lo tocca
+            ch, mine = (getattr(self.eng, "channels", None) or {}).get(int(cid)), [k for k in diff if k in own and k not in QUIET]
+            if ch and mine:
+                notes.append(f"{html.escape(ch, False)} ha la sua cartella: lì «{html.escape(label(mine[0]), False)}» resta {shown(mine[0], own[mine[0]])}.")
         if isinstance(d.get("say"), str) and d["say"].strip():       # quello che non può fare, o un dubbio: non resta nascosto
             notes.append(html.escape(b.polite(d["say"].strip(), 400), False))
         return {"lines": lines, "notes": notes,
@@ -753,7 +784,7 @@ class Rules:
         if s["lot_mode"] == "fixed" and s["fixed_lot"] > s["max_lot_per_trade"]:
             out.append(f"Il tuo lotto massimo per posizione è {num(s['max_lot_per_trade'])}: sopra non vado finché non alzi anche quello.")
         for r in new:
-            if r["do"] == "lots" and s["lot_mode"] == "fixed" and s["fixed_lot"] * r["percent"] / 100 < 0.01 - 1e-9:
+            if r["do"] == "lots" and "percent" in r and s["lot_mode"] == "fixed" and s["fixed_lot"] * r["percent"] / 100 < 0.01 - 1e-9:
                 out.append("Il lotto più piccolo è 0,01: con il tuo lotto di adesso questa regola non può ridurre niente. "
                            "Per rischiare meno puoi dirmi «copia solo il TP1».")
             if r["do"] == "lots" and r.get("lot", 0) > s["max_lot_per_trade"]:

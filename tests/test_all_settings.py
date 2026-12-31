@@ -180,7 +180,18 @@ def main():
         if p[0] not in [u[0] for u in uniq]:
             uniq.append(p)
     check(not PROBLEMS, "piani degli ordini coerenti con le impostazioni", uniq[:6])
-    # 3.68: niente più impostazioni per canale, valgono sempre le generali
+    # 4.02: le vecchie personalizzazioni (prima della 3.68) restano ferme; valgono quelle della cartella del canale
+    from app.settings import CHANNEL_OWN, own_sets
+    f = dict(DEFAULTS, channel_sets={"-5": {"fixed_lot": 0.3, "follow_breakeven": True, "dry_run": False, "max_open_trades": 99, "boh": 1}})
+    a, b = for_channel(f, -5), for_channel(f, -6)
+    check(a["fixed_lot"] == 0.3 and a["follow_breakeven"] and not a["be_on_tp1"] and a["dry_run"] and a["max_open_trades"] == 6 and "boh" not in a
+          and {k: v for k, v in b.items() if k != "channel_paused"} == f, "cartella: cambia solo quel canale, e mai prova o limiti del conto")
+    check(not CHANNEL_OWN & {"dry_run", "allow_real", "max_open_trades", "claude_mode", "paused", "reverse"} and CHANNEL_OWN <= set(DEFAULTS), "chiavi della cartella")
+    o = own_sets(DEFAULTS, {}, {"be_on_tp1": False, "follow_breakeven": True})
+    check(set(o) == {"be_on_tp1", "be_tp_n", "be_after_points", "follow_breakeven"} and for_channel(dict(DEFAULTS, be_on_tp1=False, be_after_points=500,
+          channel_sets={"-5": o}), -5)["be_after_points"] == 0, "il pareggio del canale resta intero anche se cambi quello della Base", o)
+    check(own_sets(DEFAULTS, {"take_percent": 50}, {"take_percent": 30}) == {} and own_sets(DEFAULTS, {}, {"take_percent": 30}, keep={"take_percent"}) == {"take_percent": 30},
+          "rimesso come la Base: la segue di nuovo; incollato apposta: resta fissato")
     g = dict(DEFAULTS, channel_overrides={"-5": {"fixed_lot": 0.3}}, paused_channels={"-5": {}})
     check(for_channel(g, -5)["fixed_lot"] == DEFAULTS["fixed_lot"] and for_channel(g, -5)["channel_paused"] is True
           and for_channel(g, -6)["channel_paused"] is False, "impostazioni generali per tutti, pausa per canale")

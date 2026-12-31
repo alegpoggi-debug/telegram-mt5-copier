@@ -74,6 +74,7 @@ DEFAULTS = {
     "radar_channels": [],  # canali solo osservati dal Radar: lista di {"id": int, "name": str}
     "radar_days": 30,
     "channel_overrides": {},  # impostazioni per canale delle versioni prima della 3.68 (restano salvate, non usate)
+    "channel_sets": {},  # 4.02: le impostazioni proprie di un canale, {"id canale": {chiave: valore}}; il resto viene dalla Base
     "general_before_merge": {},  # 3.68: le generali com'erano prima di prendere quelle del canale (non si perde niente)
     "overrides_merged": False,  # 3.68: quelle del canale copiato sono già diventate le generali
     "removed_chats": [],
@@ -337,10 +338,24 @@ def picked_tps(s: dict, n: int) -> list[int]:
     return idx
 
 
+# impostazioni che si possono cambiare in un canale solo (4.02). Le altre valgono per tutto il conto: prova, reale, posizioni massime, Claude
+CHANNEL_OWN = frozenset(
+    [r[0] for g in ("Volume e rischio", "Ingresso", "Gestione automatica", "Gestione del rischio", "Messaggi del canale") for r in SCHEMA[g]]
+    + CHANNEL_KEYS + ["ignore_duplicates", "duplicate_window_min", "max_spread_points"]) - {
+    "dry_run", "allow_real", "max_open_trades", "default_symbol", "reverse", "claude_mode", "claude_risk", "claude_risk_pct", "claude_risk_about",
+    "claude_timeout", "updates_target", "follow_edits"}
+# impostazioni che vanno sempre insieme
+TOGETHER = [{"lot_mode", "fixed_lot", "risk_percent", "risk_money"}, {"tp_pick", "max_tps", "multi_tp_mode", "tp_index"},
+            {"be_on_tp1", "be_tp_n", "be_after_points", "follow_breakeven"}]
+
+
 def for_channel(general: dict, cid) -> dict:
-    """Impostazioni valide per un canale: dalla 3.68 sono sempre quelle generali (le personalizzazioni per canale non
-    ci sono più: quelle del canale copiato sono diventate le generali, vedi merge_channel_overrides)."""
+    """Impostazioni valide per un canale: quelle della Base, con sopra quelle proprie della sua cartella (4.02)."""
     s = dict(general)
+    own = {k: v for k, v in ((general.get("channel_sets") or {}).get(str(cid)) or {}).items() if k in CHANNEL_OWN}
+    if own:
+        s.update(copy.deepcopy(own))
+        one_breakeven(s, own)
     s["channel_paused"] = str(cid) in (general.get("paused_channels") or {})
     return s
 
@@ -384,6 +399,22 @@ def one_breakeven(data: dict, changed: dict | None = None):
     for k in on:
         if k != new[0]:
             data[k] = 0 if k == "be_after_points" else False
+
+
+def own_sets(general: dict, own: dict, changed: dict, keep=()) -> dict:
+    """Le impostazioni proprie di un canale dopo una modifica. Quello che torna uguale alla Base segue di nuovo la Base, tranne le chiavi in
+    keep (incollate apposta per questo canale). Lotto, TP e pareggio si tengono interi: mezzo gruppo si mescolerebbe con la Base."""
+    changed = {k: v for k, v in changed.items() if k in CHANNEL_OWN}
+    new = {k: v for k, v in dict(own, **changed).items() if k in CHANNEL_OWN}
+    now = dict(general, **new)
+    one_breakeven(now, changed)
+    for g in TOGETHER:
+        if g & set(new):
+            new.update({k: now[k] for k in g})
+    for g in TOGETHER + [{k} for k in changed if not any(k in t for t in TOGETHER)]:
+        if g & set(changed) and not g & set(keep) and all(now[k] == general[k] for k in g):
+            new = {k: v for k, v in new.items() if k not in g}
+    return new
 
 
 class SettingsStore:
@@ -448,6 +479,16 @@ class SettingsStore:
                 if k in DEFAULTS:
                     self.data[k] = v
             one_breakeven(self.data, changes)
+            self._save_locked()
+
+    def set_channel(self, cid, own: dict):
+        """Le impostazioni proprie di un canale (vuoto = segue in tutto la Base)."""
+        with self._lock:
+            every = dict(self.data.get("channel_sets") or {})
+            every.pop(str(cid), None)
+            if own:
+                every[str(cid)] = copy.deepcopy(own)
+            self.data["channel_sets"] = every
             self._save_locked()
 
     def save(self):

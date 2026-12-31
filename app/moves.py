@@ -191,6 +191,8 @@ class Moves:
             return False
         for key, items in self.open().items():
             f = self.facts(key, items)
+            if r.get("cid") is not None and str(f["sig"].get("chat_id")) != str(r["cid"]):
+                continue
             if self.inside(r["at"], f) and ("back" not in r["at"] or float(f["sig"].get("dip") or 0) >= f["arm"]):
                 return True
         return False

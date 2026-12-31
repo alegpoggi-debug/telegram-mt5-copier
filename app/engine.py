@@ -870,7 +870,7 @@ class Engine:
             return []
         if not (kind in ("levels", "move_sl", "move_tp") and cid in self.waiting):        # quelli completano un segnale, non lo cambiano
             try:
-                r, stop = await self.rules.on_order(r, text, channel)
+                r, stop = await self.rules.on_order(r, text, channel, cid)
             except Exception:       # noqa: BLE001 - qui si segue Mo: sono messaggi che proteggono i trade aperti
                 log.exception("regole")
                 stop = None

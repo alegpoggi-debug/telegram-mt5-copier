@@ -2,6 +2,7 @@
 python -m tests.test_moves
 """
 import asyncio
+import json
 import os
 import time
 
@@ -292,6 +293,61 @@ async def main():
     check("TAKING PROFITS" in rules.prompt(), "con la regola sa che la seconda volta conta")
     rules.rows[0]["active"] = False
     check(rules.prompt() == "", "spenta: come prima")
+
+    # --- impostazioni pronte incollate nella cartella di un canale (pack.py)
+    from app import pack
+    CODE = open(os.path.join(os.path.dirname(__file__), "mo.txt"), encoding="utf-8").read()
+    await fresh(sig=None, fixed_lot=0.03, tp_pick=[], follow_breakeven=False, be_on_tp1=True)
+    rules.rows = [dict(R.make(x)[0], id=i, active=True, t=1) for i, x in enumerate((dict(TOP, do="part", percent=50, who="all"), dict(TOP, do="part", percent=50, who="all")), 1)]
+    rules.rows[1]["if"] = {"levels": False}
+    p = await pack.plan(e, "Ecco!\n```json\n" + CODE.replace('"set"', "\u201cset\u201d") + "\n```\nIncollalo {così}.", CID, "Mo Gold")
+    check("data" in p and any("0,03 → <b>0,01" in x for x in p["lines"]) and any("quando lo dice il canale" in x for x in p["lines"])
+          and any("GTMoFx" in x for x in p["lines"]) and any("stesse cose" in x for x in p["notes"]), "fa vedere cosa cambia", p)
+    check(not e.settings["channel_sets"] and len(rules.rows) == 2, "prima del sì non cambia niente")
+    check(pack.confirm(e, p["data"]) and e.settings["fixed_lot"] == 0.03 and e.settings_for(CID)["fixed_lot"] == 0.01 and e.settings_for(CID)["tp_pick"] == [1, 2]
+          and e.settings_for(CID)["follow_breakeven"] and not e.settings_for(CID)["be_on_tp1"] and e.settings_for(-77)["be_on_tp1"], "vale solo per quel canale")
+    check(all(rules._whole(r) for r in rules.rows) and json.loads(R.FILE.read_text(encoding="utf-8")) == rules.rows, "le regole si rileggono al riavvio")
+    check("say" in await pack.plan(e, CODE, CID, "Mo Gold") and not pack.confirm(e, dict(p["data"], was=dict(p["data"]["was"], fixed_lot=9))), "due volte: è già così")
+    own.clear()
+    own.update({r["id"]: "bottom of the zone" for r in rules.rows if r["if"].get("says")})
+    mv.mem.clear(), mv.heard.clear()
+    await L.send(A)
+    await L.tick()
+    check([(q["tp"], round(q["volume"], 2)) for q in L.pos()] == [(2003, 0.01), (2006, 0.01)], "apre con le impostazioni della cartella", L.pos())
+    await L.tick(1995.5)
+    await L.send(ZONE)
+    await L.tick(1999)
+    check(len(L.pos()) == 5, "aggiunge le tre", L.pos())
+    t = await L.send("Close half now")
+    check(len(L.pos()) == 3 and all(q["price_open"] < 1996 for q in L.pos()), "chiude il livello sopra, e la regola per tutti non chiude altro", (t, L.pos()))
+    await L.send("Set breakeven")
+    check(all(abs(q["sl"] - q["price_open"]) < 0.11 or q["sl"] > 1993 for q in L.pos()), "pareggio quando lo dice", L.pos())
+    await L.send("I'm out of all trades")
+    check(not L.pos(), "fuori da tutto")
+    await L.send(A.replace("2000 - 1997", "1999 - 1996"))
+    hit(2003)
+    await L.tick(2003.1)
+    await L.tick(2003.1)
+    check([abs(q["price_open"] - 2 - q["sl"]) < 0.02 for q in L.pos()] == [True], "TP1: SL a 2 dollari dall'entrata", L.pos())
+    check(rules.here(rules.rows[0], -77) and not rules.here(rules.rows[0], CID) and not any(rules.here(r, -77) for r in rules.rows if r.get("cid")), "ogni regola al suo canale")
+    one = '{"items":[{"set":"max_open_trades","value":9},{"set":"fixed_lot","value":0.02}]}'
+    p = await pack.plan(e, one, CID, "Mo Gold")
+    check("max_open_trades" not in p["data"]["sets"] and any("Base" in x for x in p["notes"]) and not p["data"]["gone"], "quello che vale per tutti da qui non si tocca", p)
+    for bad in ("ciao", "", '{"items":[]}', '{"items":[{"set":"allow_real","value":true}]}', '{"items":[{"set":"dry_run","value":false}]}', '{"items":[{"set":"fixed_lot","value":"tanto"}]}',
+                '{"items":[{"set":"fixed_lot","value":0.05},{"on":"price","do":"close"}]}', '{"items":[{"on":"always","if":{"from":"22:00"},"do":"close"}]}', '{"items":[3]}',
+                '{"items":[{"set":["x"],"value":1}]}', "{" * 5000, pack.guide(e, CID, "Mo Gold")):
+        p = await pack.plan(e, bad, CID, "Mo Gold")
+        check("say" in p and e.settings_for(CID)["fixed_lot"] == 0.01, f"testo che non va: {bad[:60]}", p)
+    p = await pack.plan(e, '{"items":[{"on":"price","at":{"tp":1},"do":"breakeven"}]}', CID, "Mo Gold")
+    pack.confirm(e, p["data"])
+    check([r["do"] for r in rules.rows if r.get("cid")] == ["breakeven"] and len(rules.rows) == 3, "un testo nuovo prende il posto delle regole incollate prima, non delle altre", rules.rows)
+    p = await pack.plan(e, CODE, None)
+    pack.confirm(e, p["data"])
+    check(e.settings["fixed_lot"] == 0.01 and e.settings["follow_breakeven"] and sum(1 for r in rules.rows if r.get("pack") and r.get("cid") is None) == 4, "nella Base vale per tutti")
+    g = pack.guide(e, CID, "Mo Gold")
+    check("max_open_trades" not in g and "allow_real" not in g and "fixed_lot" in g and "capo" not in g.split("SETTINGS:")[0].split("IN THIS CHAT")[1], "il testo per Claude")
+    e.settings.set_channel(CID, {})
+    check(e.settings["channel_sets"] == {}, "torna come la Base")
 
     # --- due canali
     await fresh({"on": "signal", "do": "tps", "tps": [1], "if": {"channel": "achustle"}}, {"on": "signal", "do": "lots", "lot": 0.03, "if": {"channel": "mo"}})

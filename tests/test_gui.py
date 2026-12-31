@@ -560,6 +560,66 @@ def main():
     d.save()
     check({k for k in before if before[k] != eng.settings.get()[k]} == set(), "salvare non cambia niente")
 
+    # ---------------------------------------------------- 3b) cartelle: Base e una per canale, con le impostazioni da incollare
+    two = [{"id": VIP, "name": "Segnali VIP & Gold"}, {"id": AMICI, "name": "Gruppo Amici"}]
+    keep = eng.settings.get()
+    rows0 = list(eng.rules.rows)
+    eng.settings.update({"tg_channels": two, "fixed_lot": 0.02, "lot_mode": "fixed", "max_tps": 3, "tp_pick": []})
+    d = gui.SettingsDialog(win, eng, "Trading")
+    d.show()
+    V, G = str(VIP), str(AMICI)
+    check(list(d.folder_btns) == [None, V, G] and d.folder_btns[None].isChecked() and d.sw_dry.parent().isVisible(), "tre cartelle, aperta la Base")
+    d.sp_trail.setValue(333)                          # modifica nella Base non ancora salvata
+    d.folder_btns[V].click()
+    check(d.folder == V and d.folder_btns[V].isChecked() and not d.sp_maxpos.isVisible() and not d.sw_dry.isVisible() and d.sp_trail.value() == 333
+          and "tutto come nella Base" in d.lbl_folder.text() and not d.channel_changes(), "cartella del canale: parte dalla Base", (d.lbl_folder.text(), d.channel_changes()))
+    d.sp_lot.setValue(0.07)
+    d.folder_btns[G].click()
+    check(abs(d.sp_lot.value() - 0.02) < 1e-9, "l'altro canale non cambia")
+    d.folder_btns[V].click()
+    check(abs(d.sp_lot.value() - 0.07) < 1e-9 and d.has_unsaved(), "tornando le modifiche ci sono ancora")
+    shot = d.grab()
+    shot.save(str(TMP / "cartelle.png"))
+    d.save()
+    check(set(eng.settings["channel_sets"]) == {V} and eng.settings["fixed_lot"] == 0.02 and eng.settings["trailing_points"] == 333
+          and eng.settings_for(VIP)["fixed_lot"] == 0.07 and eng.settings_for(AMICI)["fixed_lot"] == 0.02 and eng.settings_for(VIP)["trailing_points"] == 333,
+          "Salva: ognuno le sue, e quello che non tocchi segue la Base", eng.settings["channel_sets"])
+    d = gui.SettingsDialog(win, eng, "Trading")
+    d.show()
+    d.open_folder(V)
+    check("0,07" in d.lbl_folder.text() and not d.has_unsaved(), "si vede cosa ha di diverso", d.lbl_folder.text())
+    d.sp_take_pct.setValue(44)
+    QApplication.clipboard().setText("niente")
+    d.pack_paste()
+    check("Negli appunti" in d.lbl_pack.text() and d.sp_take_pct.value() == 44, "appunti sbagliati: lo dice e basta")
+    QApplication.clipboard().setText('ecco: {"items": [{"set": "fixed_lot", "value": 0.01}, {"set": "tp_pick", "value": [1, 2]}, {"on": "price", "at": {"tp": 1}, "do": "breakeven"}]}')
+    ANSWER["q"] = QMessageBox.No
+    d.pack_paste()
+    check(eng.settings_for(VIP)["fixed_lot"] == 0.07, "col no non cambia niente")
+    ANSWER["q"] = QMessageBox.Yes
+    d.pack_paste()
+    check(eng.settings_for(VIP)["fixed_lot"] == 0.01 and eng.settings_for(VIP)["tp_pick"] == [1, 2] and eng.settings["fixed_lot"] == 0.02 and "Fatto" in d.lbl_pack.text()
+          and abs(d.sp_lot.value() - 0.01) < 1e-9 and d.sp_take_pct.value() == 44 and "take_percent" not in eng.settings["channel_sets"][V] and d.has_unsaved(),
+          "incollato: vale subito solo lì, e quello che stavi cambiando resta da salvare", (eng.settings["channel_sets"], d.lbl_pack.text()))
+    check("Segnali VIP & Gold" in eng.rules.view()[-1]["text"] and "Regole solo sue: 1" in d.lbl_folder.text(), "la regola sta anche in Regole", eng.rules.view())
+    d.pack_copy()
+    g = QApplication.clipboard().text()
+    check("fixed_lot" in g and "999" not in g and "allow_real" not in g and "Segnali VIP & Gold" in g, "Copia per Claude: niente dati del conto")
+    d.folder_btns[None].click()
+    QApplication.clipboard().setText('{"items": [{"set": "take_percent", "value": 61}]}')
+    d.sp_trail.setValue(222)
+    d.pack_paste()
+    check(eng.settings["take_percent"] == 61 and d.sp_take_pct.value() == 61 and d.sp_trail.value() == 222 and eng.settings["trailing_points"] == 333, "nella Base: vale per tutti")
+    d.folder_btns[V].click()
+    d.folder_reset()
+    check(eng.settings["channel_sets"] == {} and abs(d.sp_lot.value() - 0.02) < 1e-9 and not d.channel_changes(), "torna come la Base")
+    d._took({"fixed_lot": 0.02})
+    check(d.folder == V, "una regola a parole non chiude la cartella")
+    d.reject()
+    eng.rules.rows[:] = rows0
+    eng.rules.save()
+    eng.settings.update(keep)
+
     # ---------------------------------------------------- 4) MetaTrader: installa il ponte
     experts = TMP / "home/Library/Application Support/net.metaquotes.wine.metatrader5/drive_c/Program Files/MetaTrader 5/MQL5/Experts"
     experts.mkdir(parents=True)

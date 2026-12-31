@@ -17,10 +17,11 @@ from PySide6.QtWidgets import (
     QTableWidgetItem, QTextEdit, QTimeEdit, QToolButton, QMenu, QVBoxLayout, QWidget,
 )
 
-from . import updater
+from . import pack, updater
 from .bridge import find_common_files_dir
 from .mt5_install import install_ea
 from .radar import summary as radar_summary
+from .settings import CHANNEL_OWN, TOGETHER, for_channel, own_sets
 
 # ----------------------------------------------------------------------------- palette (crema, nero caldo e oro)
 BG, SURFACE, SURFACE2, BORDER = "#f4f0e8", "#fffdf9", "#efe8dc", "#e3d9c9"
@@ -105,6 +106,10 @@ QPushButton#danger {{ color: {RED}; border-color: #ebc4bb; }}
 QPushButton#danger:hover {{ background: {RED_BG}; }}
 QPushButton#ghost {{ background: transparent; border: none; color: {MUTED}; padding: 6px 8px; font-weight: 500; }}
 QPushButton#ghost:hover {{ color: {TEXT}; }}
+QPushButton#folder {{ background: {SURFACE2}; border: 1px solid {BORDER}; border-bottom: none; color: {MUTED}; padding: 9px 16px;
+  border-radius: 0px; border-top-left-radius: 12px; border-top-right-radius: 12px; font-weight: 600; }}
+QPushButton#folder:hover {{ color: {TEXT}; }}
+QPushButton#folder:checked {{ background: {TEXT}; border-color: {TEXT}; color: {BG}; }}
 QPushButton#small {{ background: {SURFACE2}; border: 1px solid {BORDER}; border-radius: 11px; padding: 4px 12px;
   font-size: 12px; font-weight: 600; }}
 QPushButton#small:hover {{ border-color: {TEXT}; }}
@@ -1090,6 +1095,9 @@ class SettingsDialog(QDialog):
         self.s = engine.settings.get()
         self.rows: list[ChannelRow] = []
         self._loaded_chats = False
+        self.folder = None                     # cartella aperta in Trading: None = Base, altrimenti l'id del canale (testo)
+        self._drafts: dict = {}                # cartella → modifiche non ancora salvate
+        self._ref: dict = {}                   # valori della cartella del canale prima di toccarla
 
         self.nav = QListWidget()
         self.nav.setObjectName("nav")
@@ -1136,8 +1144,8 @@ class SettingsDialog(QDialog):
 
     def has_unsaved(self) -> bool:
         """Modifiche non ancora salvate (pagina Trading, cartella di MetaTrader, codici di Telegram)."""
-        vals = self.trading_values()
-        if any(self.s.get(k) != v for k, v in vals.items()):
+        vals = self.base_values()
+        if any(self.s.get(k) != v for k, v in vals.items()) or self.channel_changes():
             return True
         if self.ed_mt5_dir.text().strip() != (self.s.get("mt5_dir") or ""):
             return True
@@ -1309,6 +1317,7 @@ class SettingsDialog(QDialog):
         chans = self._checked_channels()
         self.engine.settings.update({"tg_channels": chans})
         self.s["tg_channels"] = chans
+        self._folders_changed()
         try:
             self.engine.call(self.engine.reload_channels(), timeout=30)
         except Exception:
@@ -1515,8 +1524,12 @@ class SettingsDialog(QDialog):
 
     # ------------------------------------------------------------ Trading
     def _page_trading(self):
-        s = self.s
-        w, lay = self._page("Trading", "Come vengono aperte e gestite le operazioni.")
+        s = self._view()
+        one = self.folder is not None
+        self._be_n = s.get("be_tp_n", 1)
+        w, lay = self._page("Trading", "Come vengono aperte e gestite le operazioni. La cartella Base vale per tutti i canali; in quella di un "
+                                       "canale cambi solo quello che vuoi diverso per lui.")
+        lay.addWidget(self._folder_box(s))
 
         # modalità
         c1, l1 = _card(spacing=14)
@@ -1525,7 +1538,11 @@ class SettingsDialog(QDialog):
         self._row(l1, "Modalità prova", "Legge i segnali e mostra cosa farebbe, senza aprire ordini.", self.sw_dry)
         self.sw_real = Switch(s["allow_real"])
         self._row(l1, "Consenti conto reale", "Se disattivato, sul conto reale non viene aperto nulla.", self.sw_real)
-        lay.addWidget(c1)
+        if one:
+            c1.setParent(w)
+            c1.hide()                          # valgono per tutto il conto: si vedono solo nella Base
+        else:
+            lay.addWidget(c1)
 
         # dimensione
         c2, l2 = _card(spacing=14)
@@ -1564,8 +1581,12 @@ class SettingsDialog(QDialog):
         self.sp_maxpos.setRange(1, 100)
         self.sp_maxpos.setValue(s["max_open_trades"])
         _clean_spin(self.sp_maxpos)
-        self._row(l2, "Posizioni aperte al massimo", "Aperte insieme, nello stesso momento. È l'unico limite: oltre questo numero non "
-                  "ne apre altre finché non se ne chiude una.", self.sp_maxpos)
+        if one:
+            self.sp_maxpos.setParent(w)
+            self.sp_maxpos.hide()
+        else:
+            self._row(l2, "Posizioni aperte al massimo", "Aperte insieme, nello stesso momento, contando tutti i canali. È l'unico limite: oltre "
+                      "questo numero non ne apre altre finché non se ne chiude una.", self.sp_maxpos)
         lay.addWidget(c2)
 
         # segnali
@@ -1942,7 +1963,7 @@ class SettingsDialog(QDialog):
             "no_sl_mode": self.cb_nosl.currentData(),
             "default_sl_points": self.sp_slpts.value(),
             "be_on_tp1": self.cb_be.currentData() in ("tp1", "tp2"),
-            "be_tp_n": {"tp1": 1, "tp2": 2}.get(self.cb_be.currentData(), self.s.get("be_tp_n", 1)),
+            "be_tp_n": {"tp1": 1, "tp2": 2}.get(self.cb_be.currentData(), self._be_n),
             "follow_breakeven": self.cb_be.currentData() == "channel",
             "be_price": self.cb_be_price.currentData(),
             "skip_past_tp1": self.sw_late.isChecked(),
@@ -1984,6 +2005,172 @@ class SettingsDialog(QDialog):
             "close_top_mode": self.cb_top.currentData(),
             "follow_close_worst": self.sw_close_worst.isChecked(),
         }
+
+    # ------------------------------------------------------------ cartelle: Base e una per canale
+    def _folders(self) -> list:
+        return [(None, "Base")] + [(str(c["id"]), str(c["name"])) for c in self.s["tg_channels"]]
+
+    def _folder_name(self, fid=None) -> str:
+        return " ".join(dict(self._folders()).get(self.folder if fid is None else fid, "Base").split())
+
+    def _base(self) -> dict:
+        """La Base com'è adesso, con le modifiche non ancora salvate."""
+        return dict(self.s, **self._drafts.get(None, {}))
+
+    def _saved(self) -> dict:
+        return self._base() if self.folder is None else for_channel(self._base(), self.folder)
+
+    def _view(self) -> dict:
+        return dict(self._saved(), **self._drafts.get(self.folder, {}))
+
+    def _keep(self):
+        """Mette da parte le modifiche della cartella aperta, prima di aprirne un'altra."""
+        vals, old = self.trading_values(), self.s if self.folder is None else self._ref
+        self._drafts[self.folder] = {k: v for k, v in vals.items() if v != old.get(k) and (self.folder is None or k in CHANNEL_OWN)}
+
+    def base_values(self) -> dict:
+        """I valori della Base, qualunque cartella sia aperta."""
+        vals = self.trading_values()
+        base = self._base()
+        return vals if self.folder is None else {k: base.get(k) if k in CHANNEL_OWN else v for k, v in vals.items()}
+
+    def channel_changes(self) -> dict:
+        """Canale → modifiche non ancora salvate della sua cartella."""
+        if self.folder is not None:
+            self._keep()
+        return {f: d for f, d in self._drafts.items() if f is not None and d}
+
+    def _rebuild(self):
+        """Ridisegna la pagina Trading con la cartella aperta."""
+        area = self.stack.widget(self.PAGES.index("Trading"))
+        more, y = self.more_wrap.isHidden(), area.verticalScrollBar().value()
+        old = area.takeWidget()
+        area.setWidget(self._page_trading())
+        old.deleteLater()
+        if not more:
+            self._toggle_more()
+        if self.folder is not None:                 # da qui in poi conta solo quello che tocchi tu
+            saved = self._saved()
+            self._ref = dict(self.trading_values(), **{k: saved.get(k) for k in self._drafts.get(self.folder, {})})
+        QTimer.singleShot(0, lambda: area.verticalScrollBar().setValue(y))
+
+    def open_folder(self, fid):
+        if fid != self.folder:
+            self._keep()
+            self.folder = fid
+        self._rebuild()
+
+    def _folders_changed(self):
+        """Canali scelti cambiati: cambiano anche le cartelle. Le impostazioni di un canale tolto restano salvate."""
+        self._keep()
+        if self.folder not in dict(self._folders()):
+            self.folder = None
+        self._rebuild()
+
+    def _folder_box(self, s) -> QWidget:
+        box = QWidget()
+        out = QVBoxLayout(box)
+        out.setContentsMargins(0, 0, 0, 0)
+        out.setSpacing(0)
+        tabs = QHBoxLayout()
+        tabs.setContentsMargins(14, 0, 14, 0)
+        tabs.setSpacing(6)
+        self.folder_btns = {}
+        for fid, name in self._folders():
+            name = " ".join(name.split())
+            b = _btn("📁  " + (name if len(name) <= 22 else name[:21] + "…").replace("&", "&&"), lambda _c=False, f=fid: self.open_folder(f), "folder")
+            b.setCheckable(True)
+            b.setChecked(fid == self.folder)
+            b.setToolTip(html.escape(name))
+            self.folder_btns[fid] = b
+            tabs.addWidget(b)
+        tabs.addStretch(1)
+        out.addLayout(tabs)
+        c, lay = _card(spacing=10)
+        if self.folder is None:
+            text = "Valgono per tutti i canali." if len(self.folder_btns) > 1 else "Valgono per tutti i canali. Le cartelle dei canali compaiono quando ne scegli uno in Telegram."
+        else:
+            own = [f"{n}: <b>{html.escape(v, False)}</b>" for n, _a, v in pack.changes(self._base(), self._saved())]
+            text = f"Solo per <b>{html.escape(self._folder_name(), False)}</b>. " + ("Diverso dalla Base: " + " · ".join(own) + "." if own else
+                                                                             "Per adesso è tutto come nella Base: quello che cambi qui vale solo per lui.")
+            n = sum(str(r.get("cid")) == self.folder for r in self.engine.rules.rows)
+            if n:
+                text += f"<br>Regole solo sue: {n}. Le accendi e le spegni nella pagina Regole."
+        lbl = _label(text, wrap=True)
+        lbl.setTextFormat(Qt.RichText)
+        self.lbl_folder = lbl
+        lay.addWidget(lbl)
+        row = QHBoxLayout()
+        row.addWidget(_btn("Incolla impostazioni", self.pack_paste, "primary"))
+        copy = _btn("Copia per Claude", self.pack_copy)
+        copy.setToolTip("Copia le istruzioni da incollare in una chat con Claude: scrivi cosa vuoi e lui ti dà il testo da incollare qui")
+        row.addWidget(copy)
+        row.addStretch(1)
+        if self.folder is not None and self.folder in self.s["channel_sets"]:
+            row.addWidget(_btn("Torna come la Base", self.folder_reset, "ghost"))
+        lay.addLayout(row)
+        self.lbl_pack = _label("", "muted", wrap=True)
+        self.lbl_pack.setTextFormat(Qt.RichText)
+        self.lbl_pack.hide()
+        lay.addWidget(self.lbl_pack)
+        out.addWidget(c)
+        return box
+
+    def _pack_says(self, text: str, color=None):
+        self.lbl_pack.setText(_pill(color, text) if color else text)
+        self.lbl_pack.show()
+
+    def pack_copy(self):
+        cid = None if self.folder is None else int(self.folder)
+        QApplication.clipboard().setText(pack.guide(self.engine, cid, self._folder_name()))
+        self._pack_says("Copiato. Incollalo in una chat con Claude e scrivi in fondo cosa vuoi. Poi copia la sua risposta e premi «Incolla impostazioni».", GREEN)
+
+    def pack_paste(self):
+        """Legge gli appunti, fa vedere cosa cambia e dopo il sì lo salva subito nella cartella aperta."""
+        cid, name = None if self.folder is None else int(self.folder), self._folder_name()
+        try:
+            p = self.engine.call(pack.plan(self.engine, QApplication.clipboard().text(), cid, name), timeout=20)
+        except Exception as e:      # noqa: BLE001
+            p = {"say": f"Non ha funzionato, non ho cambiato niente. {e}"}
+        if "say" in p:
+            self._pack_says(html.escape(p["say"], False), AMBER)
+            return
+        where = f"solo per {html.escape(name, False)}" if cid is not None else "nella Base, per tutti i canali"
+        if QMessageBox.question(self, "Incolla impostazioni", f"<b>Cambio questo, {where}:</b><br><br>" + "<br>".join(p["lines"])
+                                + "".join(f"<br><br>ℹ️ {x}" for x in p["notes"]) + "<br><br>Va bene?") != QMessageBox.Yes:
+            self._pack_says("Non ho cambiato niente.")
+            return
+        old = self.engine.settings.get()
+        if not pack.confirm(self.engine, p["data"]):
+            self._pack_says("Nel frattempo le impostazioni sono cambiate: premi di nuovo «Incolla impostazioni».", AMBER)
+            return
+        if cid is not None:                          # quello che ha incollato vince sulle modifiche a mano non salvate della stessa cartella
+            self._keep()
+            done = self._with_groups(p["data"]["sets"])
+            self._drafts[self.folder] = {k: v for k, v in self._drafts[self.folder].items() if k not in done}
+            self.s["channel_sets"] = self.engine.settings["channel_sets"]
+            self._rebuild()
+        else:
+            self._took({k: v for k, v in self.engine.settings.get().items() if v != old.get(k)})
+            self._keep()
+            self._rebuild()
+        self._rules_draw()
+        self._pack_says("Fatto, vale da subito.", GREEN)
+
+    def folder_reset(self):
+        name = self._folder_name()
+        if QMessageBox.question(self, "Torna come la Base", f"Tolgo le impostazioni diverse di {name}? Da adesso segue in tutto la Base.\n\n"
+                                                            "Le regole restano: si tolgono nella pagina Regole.") != QMessageBox.Yes:
+            return
+        self.engine.settings.set_channel(self.folder, {})
+        self.s["channel_sets"] = self.engine.settings["channel_sets"]
+        self._ref, self._drafts[self.folder] = {}, {}
+        self._rebuild()
+        self._pack_says("Fatto: adesso è tutto come nella Base.", GREEN)
+
+    @staticmethod
+    def _with_groups(keys) -> set:
+        return set(keys).union(*(g for g in TOGETHER if g & set(keys)))
 
     # ------------------------------------------------------------ regole scritte a parole
     IDEAS = ["Copia solo TP1 e TP2 con 0,01 lotti", "Quando tocca il TP1 metti a pareggio, se Mo lo dice prima fallo prima",
@@ -2140,17 +2327,11 @@ class SettingsDialog(QDialog):
         """Impostazioni appena cambiate a parole: la pagina Trading si aggiorna, senza perdere quello che stavi modificando lì."""
         if not sets:
             return
-        groups = [{"be_on_tp1", "be_tp_n", "be_after_points", "follow_breakeven"}, {"tp_pick", "max_tps", "multi_tp_mode", "tp_index"},
-                  {"lot_mode", "fixed_lot", "risk_percent", "risk_money"}]
-        done = set(sets).union(*(g for g in groups if g & set(sets)))
-        mine = {k: v for k, v in self.trading_values().items() if v != self.s.get(k) and k not in done}
-        base = dict(self.s, **sets)
-        self.s = dict(base, **mine)
-        area = self.stack.widget(self.PAGES.index("Trading"))
-        old = area.takeWidget()
-        area.setWidget(self._page_trading())
-        old.deleteLater()
-        self.s = base
+        self._keep()
+        done = self._with_groups(sets)
+        self._drafts[None] = {k: v for k, v in self._drafts.get(None, {}).items() if k not in done}
+        self.s = dict(self.s, **sets)
+        self._rebuild()
 
     def _leave_rule(self) -> bool:
         """Si può uscire? Se c'è una frase non ancora confermata lo chiede."""
@@ -2780,7 +2961,7 @@ class SettingsDialog(QDialog):
 
     def current_values(self) -> dict:
         vals = self.engine.settings.get()
-        vals.update(self.trading_values())
+        vals.update(self.trading_values())             # quelle della cartella aperta in Trading
         return vals
 
     def run_test(self):
@@ -2788,7 +2969,8 @@ class SettingsDialog(QDialog):
         if not text:
             return
         try:
-            self.test_out.setText(_busy(lambda: self.engine.test_message(text, self.current_values())))
+            out = _busy(lambda: self.engine.test_message(text, self.current_values()))
+            self.test_out.setText(out if self.folder is None else f"Con le impostazioni di {self._folder_name()}:\n{out}")
         except Exception as e:
             self.test_out.setText(f"Errore: {e}")
 
@@ -2796,7 +2978,7 @@ class SettingsDialog(QDialog):
     def save(self):
         if not self._leave_rule():
             return
-        vals = self.trading_values()
+        vals, folders = self.base_values(), self.channel_changes()
         if self.ed_api_id.text().strip():
             vals["tg_api_id"] = self.ed_api_id.text().strip()
             vals["tg_api_hash"] = self.ed_api_hash.text().strip()
@@ -2814,6 +2996,9 @@ class SettingsDialog(QDialog):
         old = self.s
         # solo quello che è cambiato qui: intanto scrivendo al bot potresti aver cambiato altro, e non va rimesso com'era
         self.engine.settings.update({k: v for k, v in vals.items() if k not in old or v != old[k]})
+        for fid, d in folders.items():
+            now = self.engine.settings.get()
+            self.engine.settings.set_channel(fid, own_sets(now, now["channel_sets"].get(fid) or {}, d))
         if vals["mt5_dir"] != old["mt5_dir"]:
             self.engine.setup_bridge()
         try:

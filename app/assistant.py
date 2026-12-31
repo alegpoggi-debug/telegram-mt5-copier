@@ -1121,7 +1121,10 @@ class Assistant:
         title = "⚙️ <b>Impostazioni generali</b>"
         named = find_channels(text, self._channel_names())
         if named:
-            title = f"⚙️ <b>Impostazioni di {html.escape(named[0])}</b> (quelle generali)"
+            cid = next((c for c, n in eng.channels.items() if n == named[0]), None)
+            own = cid is not None and str(cid) in general["channel_sets"]
+            s = eng.settings_for(cid) if own else s
+            title = f"⚙️ <b>Impostazioni di {html.escape(named[0])}</b> ({'le sue' if own else 'quelle generali'})"
         ccy = self._ccy()
         lot = {"fixed": f"lotto fisso <b>{num(s['fixed_lot'])}</b> per posizione",
                "risk_percent": f"rischio <b>{num(s['risk_percent'], 1)}%</b> del saldo per segnale",

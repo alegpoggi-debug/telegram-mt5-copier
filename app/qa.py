@@ -1098,7 +1098,7 @@ class QA:
             row = next(r for r in SETTINGS if r[0] == key)
             _k, label, where, _w, expl = row
             line = f"⚙️ <b>{label}</b>" + (f" di {_esc(name)}" if name else "") + f": {value_text(key, s, ccy)}"
-            over = general.get("channel_overrides") or {}
+            over = general.get("channel_sets") or {}
             custom = []
             for cid, o in over.items():
                 if any(x in (o or {}) for x in _setting_keys(key)):
@@ -1208,7 +1208,7 @@ class QA:
             lines.append(f"• Lotto massimo per operazione: {num(s.get('max_lot_per_trade', 0))}: se lo "
                          "superi il lotto viene ridotto.")
             lines.append("• Il broker arrotonda al suo passo (di solito 0,01) e non apre sotto il suo lotto minimo.")
-            over = (self.eng.settings.get().get("channel_overrides") or {})
+            over = (self.eng.settings.get().get("channel_sets") or {})
             custom = []
             for cid, o in over.items():
                 if any(k in (o or {}) for k in ("fixed_lot", "lot_mode", "risk_percent", "risk_money", "lot_split")):

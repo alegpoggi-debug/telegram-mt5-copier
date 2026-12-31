@@ -571,6 +571,7 @@ class Buddy:
         st, s = eng.status_snapshot(), eng.settings.get()
         rows = [f"MetaTrader {'collegato' if st['mt5'] else 'NON collegato'}; copia dei segnali {'in pausa' if s['paused'] else 'attiva'}"
                 + ("; modalità prova, niente ordini veri" if s["dry_run"] else ""), "impostazioni: " + owner_choices(s)]
+        rows += [f"impostazioni diverse solo per {who(n)}: {owner_choices(eng.settings_for(c))}" for c, n in eng.channels.items() if str(c) in s["channel_sets"]]
         by: dict = {}
         for p in eng.my_positions():
             by.setdefault(eng.db.key_for(p["ticket"], p.get("comment", "")), []).append(p)
