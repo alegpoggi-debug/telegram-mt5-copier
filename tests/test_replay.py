@@ -14,7 +14,7 @@ from pathlib import Path
 from app.claude_reader import ClaudeReader
 from app.diary import PAST, Diary
 from app.parser import parse_message
-from app.replay import BEFORE, Tape
+from app.replay import BEFORE, Tape, small_talk
 from app.settings import DEFAULTS
 from tests.test_offline import FakeEA, UI
 
@@ -83,6 +83,9 @@ class TG:
         self.msgs = [types.SimpleNamespace(id=i + 1, message=x, reply_to_msg_id=None,
                                            date=dt.datetime.fromtimestamp(t0 + i * step, dt.timezone.utc)) for i, x in enumerate(texts)]
 
+    def is_connected(self):
+        return True
+
     async def iter_messages(self, cid, limit=None):
         for m in list(reversed(self.msgs))[:limit]:
             yield m
@@ -102,7 +105,7 @@ def run_tests():
     rp = eng.replay
     check("collega Telegram" in rp.start(20) and not rp.running, "senza Telegram: lo dice")
     eng.channels, eng.tg_authorized = {-5: "Oro"}, True
-    filler = [f"Good morning {i}" for i in range(BEFORE + 10)]
+    filler = [f"Keep holding {i}" for i in range(BEFORE + 10)]
     eng.tg = TG(filler + [FULL, None, "", "TP1 checkk take profitsss 🤑", "Set breakeven now", "Closing all now"])
 
     def brain(m):
@@ -131,7 +134,7 @@ def run_tests():
     check(not rp.error and rp.done == 6 and len(past) == 6, "rilegge gli ultimi 6 con testo", (rp.error, rp.done, len(past)))
     check([e["text"][:3] for e in past[:4]] == ["Clo", "Set", "TP1", "Gol"], "dal più recente, saltando quelli vuoti")
     check(past[3]["did"][0].startswith("Avrebbe aperto BUY") and "pareggio" in past[1]["did"][0] and
-          past[0]["did"] == ["Avrebbe chiuso tutto"] and past[2]["did"] == ["Niente"], "cosa avrebbe fatto", past)
+          past[0]["did"] == ["Avrebbe chiuso tutto"] and "in guadagno l'operazione al TP1" in past[2]["did"][0], "cosa avrebbe fatto", past)
     check("BUY da 2000" in past[2]["trades"][0], "operazione ricostruita")
     p = next(x for x, _s in Ses.seen if "\nClosing all now\n" in x)
     check("Set breakeven now" in p and "stop now 2000" in p and "OPEN TRADES" in p, "a Claude arriva il contesto di allora", p)
@@ -170,6 +173,39 @@ def run_tests():
     eng.tg = TG([])
     go(20)
     check("non ho trovato messaggi" in rp.error, "canale vuoto: lo dice", rp.error)
+
+    # la cartella del canale e le regole accese: si vede cosa avrebbero fatto; i saluti non vanno a Claude
+    from app import pack
+    mo = Path(__file__).with_name("mo.txt").read_text(encoding="utf-8")
+    eng.channels = {-5: "GTMoFx"}
+    eng.settings.update({"tg_channels": [{"id": -5, "name": "GTMoFx"}]})
+    pack.confirm(eng, asyncio.run_coroutine_threadsafe(pack.plan(eng, mo, -5, "GTMoFx"), eng.loop).result(10)["data"])
+    zone = next(x["id"] for x in eng.rules.rows if x["on"] == "message")
+    talk = [FULL, "Boooommm 🚀", "Placing my last entries at the bottom of the zone", "Good morning everyone", "Close half now", "Close half again",
+            "TP1 hit ✅", "Im out of all trades"]
+    eng.tg = TG(talk, step=700)
+    Ses.brain = staticmethod(lambda m: brain(m) if m.startswith("Gold") else dict(
+        {"Pla": {"a": "add_entry", "own": [zone]}, "Clo": {"a": "close_part", "percent": 50}, "TP1": {"a": "tp_hit"}, "Im ": {"a": "close_all"}}[m[:3]], why="prova"))
+    Ses.seen.clear()
+    go(500)
+    past = {e["text"][:9]: e for e in eng.diary.of_day(PAST)}
+    did = {k: " ".join(e["did"]) for k, e in past.items()}
+    check(not rp.error and rp.done == 8 and rp.left == 0 and len(Ses.seen) == 6, "8 messaggi, 6 a Claude: i 2 commenti si saltano", (rp.error, rp.done, rp.left, len(Ses.seen)))
+    check("TP 2003, 2005" in did["Gold buy "] and "TP 2003, 2005, 2007" not in did["Gold buy "], "la cartella: solo i primi 2 TP", did)
+    check("Apro altre 3 da 0,01" in did["Placing m"], "la regola delle entrate in più", did)
+    a, b = [" ".join(e["did"]) for e in reversed(eng.diary.of_day(PAST)) if e["text"].startswith("Close half")]
+    check("Chiudo le 2 aperte a 2000" in a and "Chiudo quella al TP3" in b, "«close half» due volte: come nelle regole", (a, b))
+    check("TP1" in did["TP1 hit ✅"] and did["Im out of"] == "Avrebbe chiuso tutto", "TP preso e fuori da tutto", did)
+    only = [e["text"][:3] for e in eng.diary.of_day(PAST, True)]
+    check("Boo" not in only and "Goo" not in only and "TP1" in only and len(only) == 6, "solo segnali, modifiche e azioni", only)
+    # quello che conta non si salta mai
+    for x in ("Take profitsss", "BE now", "I'm out", "Closed", "re-entry", "4412", "Let it run", "hold", "All out", "Buyyy", "milking the cow", "set sl 4405", "adding more"):
+        check(not small_talk(x), f"a Claude ci va: {x}")
+    check(small_talk("Boooom guys 🚀") and not small_talk("fondo della casa", ["fondo"]), "saluti saltati, ma mai le parole delle tue regole")
+    sell = Tape(dict(DEFAULTS, direction_filter="sell", ignore_duplicates=False))
+    check("copi solo i SELL" in sell.apply(parse_message(FULL, DEFAULTS, ["XAUUSD"]), FULL, 1000.0) and not sell.trades, "solo SELL: il BUY non si apre")
+    bad = Tape(dict(DEFAULTS, hustle_min_rr=1.4, tp_pick=[1]), hustle=True).apply(parse_message(FULL, DEFAULTS, ["XAUUSD"]), FULL, 1000.0)
+    check("pips" in bad and "1:1.4" in bad, "achustle: rapporto troppo basso", bad)
 
 
 if __name__ == "__main__":

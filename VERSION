@@ -1,5 +1,14 @@
-4.03
-Corretta una cosa in «Incolla impostazioni».
+4.04
+Vedi cosa farebbe il programma, e rivedi gli ultimi 500 messaggi.
+- Nella pagina Regole, al posto degli esempi, «Cosa farebbe» racconta un trade inventato con i numeri: se va subito bene, se prima va contro, e cosa succede quando Mo scrive «close half», «set breakeven» o che è fuori.
+- Usa le impostazioni salvate e le regole accese: se ne cambi una, cambia anche il racconto. Con più canali c'è una cartella per ognuno.
+- È solo una spiegazione: non apre niente e non usa Claude.
+- «Rivedi i messaggi di prima» (Impostazioni → Claude → Diario) arriva agli ultimi 500, e mostra solo segnali, modifiche e azioni.
+- Per ogni messaggio vedi cosa avrebbe fatto con la cartella del canale e con le tue regole. Prima guardava solo le impostazioni base.
+- Saluti e «booom» non vanno a Claude, così consuma meno.
+- Corretta una cosa: le regole tipo «se è un BUY non seguire quando dice di chiudere» venivano salvate ma non funzionavano.
+
+Nella 4.03 (corretta una cosa in «Incolla impostazioni»):
 - Se incollavi nella Base una regola che c'era già nella cartella di un canale, veniva saltata. Adesso la mette.
 
 Nella 4.02 (una cartella di impostazioni per ogni canale):

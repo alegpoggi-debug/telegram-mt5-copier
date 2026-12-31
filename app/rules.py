@@ -631,12 +631,16 @@ class Rules:
 
     async def on_order(self, r: dict, text: str, channel: str | None = None, cid=None) -> tuple[dict, str | None]:
         """Mo chiede qualcosa sui trade aperti: (lettura, motivo per non farlo)."""
+        sig = r
+        if r.get("side") not in ("buy", "sell") and cid is not None:      # «close all» non dice se è un BUY o un SELL: lo dice il trade aperto
+            keys = self.eng._channel_signals(cid)
+            sig = dict(r, side=(self.eng.db.get(max(keys)) or {}).get("side") if keys else None)
         if r.get("also_breakeven"):                    # «prendete profitto e mettete a pareggio»: sono due richieste
             for x in self.active("breakeven"):
-                if x["do"] == "skip" and not self.on_trade(x) and await self._true(x, r, text, channel=channel, cid=cid):
+                if x["do"] == "skip" and not self.on_trade(x) and await self._true(x, sig, text, channel=channel, cid=cid):
                     r = dict(r, also_breakeven=False)
         for x in self.active(KINDS.get(r["kind"], r["kind"])):
-            if "who" not in x and x["do"] in ("skip", "part") and not self.on_trade(x) and await self._true(x, r, text, channel=channel, cid=cid):
+            if "who" not in x and x["do"] in ("skip", "part") and not self.on_trade(x) and await self._true(x, sig, text, channel=channel, cid=cid):
                 if x["do"] == "skip":
                     return r, f"è una tua regola («{self.text(x)}»)"
                 if x["do"] == "part":

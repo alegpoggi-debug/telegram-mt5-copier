@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import datetime as dt
 import html
+import logging
 import re
 import threading
 import time
@@ -21,6 +22,7 @@ from . import pack, updater
 from .bridge import find_common_files_dir
 from .mt5_install import install_ea
 from .radar import summary as radar_summary
+from .story import Story
 from .settings import CHANNEL_OWN, TOGETHER, for_channel, own_sets
 
 # ----------------------------------------------------------------------------- palette (crema, nero caldo e oro)
@@ -2173,13 +2175,6 @@ class SettingsDialog(QDialog):
         return set(keys).union(*(g for g in TOGETHER if g & set(keys)))
 
     # ------------------------------------------------------------ regole scritte a parole
-    IDEAS = ["Copia solo TP1 e TP2 con 0,01 lotti", "Quando tocca il TP1 metti a pareggio, se Mo lo dice prima fallo prima",
-             "Quando tocca il TP1 sposta lo SL a 2 dollari dall'entrata, dalla parte della perdita",
-             "Se Mo scrive che siamo in fondo alla zona aggiungi 3 operazioni da 0,01 a TP1, TP2 e TP3",
-             "Se ho aggiunto entrate e il prezzo torna alle prime, chiudi le prime e metti a pareggio le altre",
-             "Se Mo scrive high risk metti metà lotto", "Dopo 2 trade in perdita fermati per oggi",
-             "Per achustle non entrare se il rapporto è sotto 1:1,4"]
-
     def _page_rules(self):
         w, lay = self._page("Regole", "Le tue eccezioni alle impostazioni. Scrivi a parole cosa vuoi diverso: Claude ti fa vedere cosa ha capito "
                                       "e vale dopo il tuo sì. Poi la accendi e la spegni da qui.")
@@ -2214,11 +2209,21 @@ class SettingsDialog(QDialog):
 
         c3, self.rules_box = _card(spacing=12)
         lay.addWidget(c3)
-        c4, l4 = _card(spacing=4)
-        l4.addWidget(_label("ESEMPI", "section"))
-        for t in self.IDEAS:
-            l4.addWidget(_btn(t, lambda _c=False, t=t: (self.rule_in.setPlainText(t), self.rule_in.setFocus()), "ghost"), 0, Qt.AlignLeft)
-        lay.addWidget(c4)
+        self.story_tabs = QHBoxLayout()
+        self.story_tabs.setContentsMargins(14, 6, 14, 0)
+        self.story_tabs.setSpacing(6)
+        tale = QVBoxLayout()
+        tale.setSpacing(0)
+        tale.addLayout(self.story_tabs)
+        c4, l4 = _card(spacing=8)
+        l4.addWidget(_label("COSA FAREBBE", "section"))
+        l4.addWidget(_label("Un trade inventato, con le impostazioni salvate e le regole accese adesso. Se le cambi, cambia anche questo.", "muted", wrap=True))
+        self.lbl_story = _label("", wrap=True)
+        self.lbl_story.setTextFormat(Qt.RichText)
+        l4.addWidget(self.lbl_story)
+        tale.addWidget(c4)
+        lay.addLayout(tale)
+        self._story_for, self._story_btns, self._story_html = None, {}, None
         lay.addStretch(1)
         self._rule_data = None
         self._rule_busy = False
@@ -2230,7 +2235,46 @@ class SettingsDialog(QDialog):
         self._rules_draw()
         return w
 
+    def story_open(self, fid):
+        self._story_for = fid
+        self._story_draw()
+
+    def _story_draw(self):
+        """«Cosa farebbe»: si ridisegna quando cambiano canali, impostazioni o regole."""
+        chans = {str(c["id"]): " ".join(str(c["name"]).split()) for c in self.engine.settings["tg_channels"]}
+        if self._story_for not in chans:
+            self._story_for = next(iter(chans), None)
+        if chans != {f: b.toolTip() for f, b in self._story_btns.items()}:
+            while self.story_tabs.count():
+                old = self.story_tabs.takeAt(0).widget()
+                if old is not None:
+                    old.hide()
+                    old.deleteLater()
+            self._story_btns = {}
+            for fid, name in chans.items() if len(chans) > 1 else ():
+                b = _btn("📁  " + (name if len(name) <= 22 else name[:21] + "…").replace("&", "&&"), lambda _c=False, f=fid: self.story_open(f), "folder")
+                b.setCheckable(True)
+                b.setToolTip(name)
+                self._story_btns[fid] = b
+                self.story_tabs.addWidget(b)
+            self.story_tabs.addStretch(1)
+        for fid, b in self._story_btns.items():
+            b.setChecked(fid == self._story_for)
+        cid = None if self._story_for is None else int(self._story_for)
+        try:
+            tale = Story(self.engine, cid, chans.get(self._story_for, "")).tell()
+        except Exception:      # noqa: BLE001 - è solo una spiegazione: la pagina delle regole deve aprirsi lo stesso
+            logging.getLogger(__name__).exception("cosa farebbe")
+            tale = [("", [("", "Non riesco a mostrarlo con queste impostazioni.")])]
+        e = lambda x: html.escape(x, False)      # noqa: E731
+        text = "".join(f'<p style="margin:14px 0 4px 0; color:{MUTED}; font-size:11px;"><b>{e(title)}</b></p>' + "".join(
+            '<p style="margin:0 0 8px 0;">' + (f"<b>{e(when)}</b><br>" if when else "") + f"→ {e(what)}</p>" for when, what in rows) for title, rows in tale)
+        if text != self._story_html:
+            self._story_html = text
+            self.lbl_story.setText(text)
+
     def _rules_draw(self):
+        self._story_draw()
         rules = self.engine.rules
         view = rules.view()
         if view == self._rules_ver:
@@ -2722,7 +2766,7 @@ class SettingsDialog(QDialog):
         cl.addWidget(self.lbl_diary)
         self.sw_diary = Switch(False)
         self.sw_diary.toggled.connect(lambda _on: self._diary_show(reset=True))
-        self._row(cl, "Nascondi commenti e pubblicità", None, self.sw_diary)
+        self._row(cl, "Solo segnali, modifiche e azioni", None, self.sw_diary)
         self.lbl_radar = _label("", wrap=True)
         self.lbl_radar.setTextFormat(Qt.RichText)
         self.lbl_radar.setToolTip("Cosa ha fatto l'oro dopo ogni segnale del canale, anche quelli non copiati. Senza spread.")
@@ -2732,14 +2776,14 @@ class SettingsDialog(QDialog):
         h = QHBoxLayout(w)
         h.setContentsMargins(0, 0, 0, 0)
         self.cb_past = QComboBox()
-        for n in (20, 50, 100):
+        for n in (20, 50, 100, 500):
             self.cb_past.addItem(f"Ultimi {n}", n)
-        self.cb_past.setCurrentIndex(1)
+        self.cb_past.setCurrentIndex(3)
         self.btn_past = _btn("Rivedi", self.past_toggle, "primary")
         h.addWidget(self.cb_past)
         h.addWidget(self.btn_past)
         self._row(cl, "Rivedi i messaggi di prima", "Claude rilegge gli ultimi messaggi del canale come se arrivassero adesso. "
-                  "È solo una prova: non apre e non chiude niente. Usa i limiti del tuo piano Claude.", w)
+                  "È solo una prova: non apre e non chiude niente. Usa i limiti del tuo piano Claude, ma saluti e «booom» li salta.", w)
         self.lbl_past = _label("", "muted", wrap=True)
         self.lbl_past.hide()
         cl.addWidget(self.lbl_past)
@@ -2825,6 +2869,7 @@ class SettingsDialog(QDialog):
             self.lbl_past.show()
             return
         self._past_on, self._diary_seen = True, None
+        self.sw_diary.setChecked(True)                 # solo segnali, modifiche e azioni; spegnendolo si vede tutto
         self._diary_tick()
         from .diary import PAST
         self.cb_day.setCurrentIndex(self.cb_day.findData(PAST))
@@ -2834,7 +2879,7 @@ class SettingsDialog(QDialog):
         self.btn_past.setText("Ferma" if rp.running else "Rivedi")
         self.cb_past.setEnabled(not rp.running)
         if rp.running:
-            left = max(1, round((rp.total - rp.done) * 3.5 / 60))
+            left = max(1, round(rp.left * 3.5 / 60))
             self.lbl_past.setText(f"Sto rileggendo: {rp.done} di {rp.total} · circa {left} min")
             self.lbl_past.show()
         elif self._past_on:

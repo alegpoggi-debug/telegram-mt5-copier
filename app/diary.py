@@ -107,7 +107,8 @@ class Diary:
     def of_day(self, day: str, orders_only: bool = False) -> list[dict]:
         with self.lock:
             if day == PAST:
-                return [dict(e) for e in reversed(self.past) if not orders_only or e.get("kind") not in ("none", "ignore", "tp_hit")]
+                return [dict(e) for e in reversed(self.past) if not orders_only or e.get("kind") not in ("none", "ignore", "tp_hit")
+                        or any(str(x).startswith("Avrebbe") for x in e.get("did") or [])]
             return [dict(e) for e in reversed(self.entries) if self.day(e) == day
                     and (not orders_only or e.get("kind") not in ("none", "ignore", "tp_hit"))]
 
