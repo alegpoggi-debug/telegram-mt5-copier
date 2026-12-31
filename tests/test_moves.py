@@ -328,7 +328,55 @@ async def main():
     hit(2003)
     await L.tick(2003.1)
     await L.tick(2003.1)
-    check([abs(q["price_open"] - 2 - q["sl"]) < 0.02 for q in L.pos()] == [True], "TP1: SL a 2 dollari dall'entrata", L.pos())
+    check([q["sl"] >= 1999 - 0.01 for q in L.pos()] == [True], "un livello solo, TP1: l'altra a pareggio da sola", L.pos())
+
+    e.settings.update({"ignore_duplicates": False})      # qui lo stesso segnale arriva tante volte apposta
+
+    async def start(sig, down, words):              # due livelli: segnale, prezzo contro, Mo aggiunge
+        L.ea.positions.clear()
+        await L.tick()
+        mv.mem.clear(), mv.heard.clear()
+        await L.tick(2000)
+        await L.send(sig)
+        await L.tick()
+        await L.tick(down)
+        return await L.send(words)
+    for sig, sgn in ((A, 1), (SELL, -1)):
+        px = lambda x: 2000 + sgn * x      # noqa: E731, B023
+        flat = lambda: all(abs(q["sl"] - q["price_open"]) < 0.11 for q in L.pos())      # noqa: E731
+        t = await start(sig, px(-4.5), ZONE)
+        check(len(L.pos()) == 5, "due livelli", (t, L.pos()))
+        await L.tick(px(-1))
+        check(len(L.pos()) == 5 and not flat(), "a metà strada ancora niente")
+        await L.tick(px(0))
+        check(len(L.pos()) == 3 and flat(), "prezzo delle prime entrate: via le prime e pareggio alle altre, senza Mo", L.pos())
+        await L.send(f"Close half now {sgn}")
+        check(sorted(abs(q["tp"] - 2000) for q in L.pos()) == [3, 6], "poi close half: via quella col TP3", L.pos())
+        await L.tick(px(3))
+        check(flat(), "al TP1 il pareggio c'è già e resta lì", L.pos())
+        # close half mentre è ancora sotto, poi torna su: il pareggio arriva lo stesso
+        await start(sig, px(-4.5), ZONE)
+        await L.tick(px(-1.5))
+        await L.send(f"Close half guys {sgn}")
+        check(len(L.pos()) == 3 and not flat(), "close half: via il livello sopra, niente pareggio finché non è ora", L.pos())
+        await L.tick(px(0))
+        check(len(L.pos()) == 3 and flat(), "tornato alle prime entrate: pareggio", L.pos())
+        # Mo aggiunge con altre parole
+        own.clear()
+        t = await start(sig, px(-4.5), "placed my last entries here")
+        check(len(L.pos()) == 3, "«aggiungi un'entrata» che la regola non riconosce: ne mette una il programma", (t, L.pos()))
+        await L.tick(px(0))
+        check(len(L.pos()) == 1 and flat(), "e lo schema vale anche per lei", L.pos())
+        own.update({r["id"]: "last entries" for r in rules.rows if r["if"].get("says")})
+        t = await start(sig, px(-4.5), "placed my last entries here")
+        check(len(L.pos()) == 5, "la regola la riconosce: tre, non tre più una", (t, L.pos()))
+        await L.send("placed my last entries here again")
+        check(len(L.pos()) == 5, "lo ridice: non ne aggiunge altre", L.pos())
+        # Mo dice pareggio prima
+        await start(sig, px(1.5), "Set breakeven now")
+        check(len(L.pos()) == 2 and flat(), "Mo dice pareggio prima del TP1: si fa prima", L.pos())
+        own.clear()
+        own.update({r["id"]: "bottom of the zone" for r in rules.rows if r["if"].get("says")})
     check(rules.here(rules.rows[0], -77) and not rules.here(rules.rows[0], CID) and not any(rules.here(r, -77) for r in rules.rows if r.get("cid")), "ogni regola al suo canale")
     one = '{"items":[{"set":"max_open_trades","value":9},{"set":"fixed_lot","value":0.02}]}'
     p = await pack.plan(e, one, CID, "Mo Gold")
@@ -343,7 +391,7 @@ async def main():
     check([r["do"] for r in rules.rows if r.get("cid")] == ["breakeven"] and len(rules.rows) == 3, "un testo nuovo prende il posto delle regole incollate prima, non delle altre", rules.rows)
     p = await pack.plan(e, CODE, None)
     pack.confirm(e, p["data"])
-    check(e.settings["fixed_lot"] == 0.01 and e.settings["follow_breakeven"] and sum(1 for r in rules.rows if r.get("pack") and r.get("cid") is None) == 4, "nella Base vale per tutti")
+    check(e.settings["fixed_lot"] == 0.01 and e.settings["follow_breakeven"] and sum(1 for r in rules.rows if r.get("pack") and r.get("cid") is None) == 6, "nella Base vale per tutti")
     g = pack.guide(e, CID, "Mo Gold")
     check("max_open_trades" not in g and "allow_real" not in g and "fixed_lot" in g and "capo" not in g.split("SETTINGS:")[0].split("IN THIS CHAT")[1], "il testo per Claude")
     e.settings.set_channel(CID, {})

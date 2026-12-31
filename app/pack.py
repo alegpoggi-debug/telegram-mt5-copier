@@ -94,7 +94,7 @@ async def plan(eng, text: str, cid=None, name: str = "") -> dict:
     one_breakeven(after, sets)
     # le regole incollate prendono il posto di quelle incollate prima nella stessa cartella; quelle scritte a parole restano
     old = [r for r in eng.rules.rows if new and r.get("pack") and r.get("cid") == cid]
-    same = {core(r) for r in (old if cid is not None else eng.rules.rows) if r["on"] != "set" and r.get("active", True)}
+    same = {core(r) for r in (old if cid is not None else eng.rules.rows) if r["on"] != "set" and r.get("cid") == cid and r.get("active", True)}
     gone = [r for r in old if not r.get("active", True) or core(r) not in set(map(core, new))]
     fresh = [r for r in new if core(r) not in same]
     if len(eng.rules.rows) - len(gone) + len(fresh) > R.MOST:

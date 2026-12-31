@@ -1,5 +1,8 @@
-4.02
-Una cartella di impostazioni per ogni canale, e impostazioni pronte da incollare.
+4.03
+Corretta una cosa in «Incolla impostazioni».
+- Se incollavi nella Base una regola che c'era già nella cartella di un canale, veniva saltata. Adesso la mette.
+
+Nella 4.02 (una cartella di impostazioni per ogni canale):
 - Impostazioni → Trading: in alto ci sono le cartelle. «Base» vale per tutti; nella cartella di un canale cambi solo quello che vuoi diverso per lui.
 - «Incolla impostazioni»: copi il testo preparato da Claude in chat, apri la cartella giusta e premi. Vedi cosa cambia e vale dopo il tuo sì.
 - «Copia per Claude»: copia le istruzioni da incollare in una chat con Claude, scrivi cosa vuoi e lui ti prepara il testo.
