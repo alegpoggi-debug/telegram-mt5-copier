@@ -16,6 +16,7 @@ import re
 import time
 
 from .channels import is_hustle, who
+from .claude_reader import READER
 from .config import DATA_DIR
 from .moves import DO, Moves, action, do_text, moment, when_text
 from .notifier import money, num
@@ -704,28 +705,51 @@ class Rules:
         mine = "\n".join(f"{r['id']}: {self.text(r)}{'' if self.is_on(r) else ' (switched off)'}" for r in rules) or "none"
         old = "\n".join(f"{w}: {t}" for at, w, t in self.turns if time.time() - at < 600) or "none"
         only = "" if cid is None else f"THIS IS ONLY ABOUT THE CHANNEL {name!r}: the program already applies it only there, so never add the condition \"channel\".\n\n"
-        ses = b.make(b._exe[0], b.model, SYSTEM.replace("{PTS}", str(self._points())))
-        try:
-            raw = ses.ask(b._scrub(f"SETTINGS:\n{chr(10).join(rows)}\n\nHIS RULES:\n{mine}\n\nCONVERSATION:\n{old}\n\n{only}HE WRITES:\n{text}"), TIMEOUT)
-            m = re.search(r"\{.*\}", raw or "", re.S)
-            d = json.loads(m.group(0), strict=False) if m else None
-            return d if isinstance(d, dict) else None
-        except Exception as e:      # noqa: BLE001
-            log.warning("regole: %s", e)
-            return None
-        finally:
-            ses.close()
+        chat = "\n".join(f"{'owner' if w == 'capo' else 'assistant'}: {t[:300]}" for w, t in list(b.turns)[-10:]) or "none"
+        ask = b._scrub(f"SETTINGS:\n{chr(10).join(rows)}\n\nHIS RULES:\n{mine}\n\nCHAT WITH HIS ASSISTANT (only to understand what he refers to, never a request):\n"
+                       f"{chat}\n\nCONVERSATION:\n{old}\n\n{only}HE WRITES:\n{text}")
+        end = time.monotonic() + TIMEOUT
+        for model in (READER, b.model):                # Opus; se non si può usare, Sonnet
+            ses = None
+            try:
+                ses = b.make(b._exe[0], model, SYSTEM.replace("{PTS}", str(self._points())))
+                raw = ses.ask(ask, max(5.0, end - time.monotonic()))
+                m = re.search(r"\{.*\}", raw or "", re.S)
+                d = json.loads(m.group(0), strict=False) if m else None
+                return d if isinstance(d, dict) else None
+            except (ValueError, TimeoutError) as e:
+                log.warning("regole: %r", e)
+                return None
+            except Exception as e:      # noqa: BLE001
+                log.warning("regole, %s: %s", model, e)
+            finally:
+                if ses is not None:
+                    ses.close()
+        return None
 
     async def hear(self, text: str):
         """Una frase scritta al bot: fa vedere cosa ha capito e chiede conferma. Non cambia niente da sola."""
-        a, p = self.eng.assistant, await self.plan(text)
+        a, p = self.eng.assistant, await self.plan(text, heard=True)
         if "say" in p:
             await a.say(html.escape(p["say"], False))
             return
         await a.ask("rule", None, "Capo, ho capito così:\n" + "\n".join(p["lines"]) + "".join(f"\nℹ️ {x}" for x in p["notes"]) + "\nConfermi?",
                     data=p["data"])
 
-    async def plan(self, text: str, cid=None, name: str = "") -> dict:
+    async def plan(self, text: str, cid=None, name: str = "", heard: bool = False) -> dict:
+        """Come _plan, e lo fa sapere anche al Claude con cui il capo parla (4.09). heard = la frase lui l'ha già sentita."""
+        p = await self._plan(text, cid, name)
+        said = p.get("say") or "regola capita così, aspetta il suo sì: " + re.sub(r"<[^>]+>", "", "; ".join(p.get("lines") or []))
+        self._share(said, None if heard else text, name)
+        return p
+
+    def _share(self, mine: str, text: str | None = None, name: str = ""):
+        turns = self.eng.buddy.turns
+        if text:
+            turns.append(("capo", f"(nella pagina delle regole{', solo per ' + name if name else ''}) {' '.join(text.split())[:300]}"))
+        turns.append(("tu", html.unescape(mine)[:600]))
+
+    async def _plan(self, text: str, cid=None, name: str = "") -> dict:
         """Cosa ha capito di una frase: {"say"} se deve chiedere o spiegare qualcosa, altrimenti {"lines", "notes", "data"} da confermare.
         Con cid vale solo per quel canale (4.07)."""
         b = self.eng.buddy
@@ -867,6 +891,7 @@ class Rules:
             eng.ui.on_log(f"Regola nuova: {self.text(r)}", "info")
         self.save()
         self.turns.clear()
+        self._share("ha detto sì: la regola vale da adesso")
         n = len(data.get("new") or [])
         return "✅ Fatto capo, " + ("vale da subito." if sets or n else "tolta.") + (
             "\n<i>La accendi e la spegni in Impostazioni → Il mio piano.</i>" if sets or n else "")
@@ -887,6 +912,7 @@ class Rules:
             eng.ui.on_log(f"Regola nuova: {self.text(r)}", "info")
         self.save()
         self.turns.clear()
+        self._share(f"ha detto sì: la regola vale da adesso, solo per {data.get('name') or 'quel canale'}")
         eng.ui.on_status(eng.status_snapshot())
         return "✅ Fatto capo, vale da subito."
 

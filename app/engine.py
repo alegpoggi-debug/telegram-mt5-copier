@@ -713,6 +713,7 @@ class Engine:
         w = self.waiting.get(cid)
         if w and time.time() - w["t"] <= LEVELS_WAIT:
             ctx["waiting"] = {"text": w["text"], "ago": int(time.time() - w["t"])}
+        ctx["chat"] = [f"{'owner' if w == 'capo' else 'assistant'}: {self.buddy._scrub(t)[:200]}" for w, t in list(self.buddy.turns)[-6:]]
         rid = getattr(m, "reply_to_msg_id", None)
         if rid:
             _k, sig = self.db.by_message(cid, rid)
@@ -2388,16 +2389,25 @@ class Engine:
         if c is not None:
             c.close()
 
-    def test_reading(self, text: str, settings: dict) -> tuple[dict, str]:
-        """Come verrebbe letto un messaggio, con Claude se è acceso (non esegue niente)."""
+    def test_reading(self, text: str, settings: dict, cid=None) -> tuple[dict, str]:
+        """Come verrebbe letto un messaggio, con Claude se è acceso (non esegue niente). Se non è un segnale Claude lo legge
+        come se ci fosse un trade aperto (4.09): con niente di aperto, giustamente, ignorava tutto."""
+        from .replay import example
         r = parse_message(text, settings, self.broker_symbols())
         if self.claude.mode(settings) == "off":
             return r, ""
-        return self.lab().read(text, dict(settings, claude_timeout=40), {}, r)
+        ctx = example(self, text, r, settings, cid, self.channels.get(cid) or "")[1]
+        return self.lab().read(text, dict(settings, claude_timeout=40), ctx, r)
 
-    def test_message(self, text: str, settings: dict, read=None) -> str:
-        r, note = read or self.test_reading(text, settings)
+    def test_message(self, text: str, settings: dict, read=None, cid=None) -> str:
+        from .replay import example
+        r, note = read or self.test_reading(text, settings, cid)
         lines = [describe(r)] + ([f"Claude: {note}"] if note else [])
+        if r["kind"] != "signal":
+            tape, _ctx, what = example(self, text, parse_message(text, settings, self.broker_symbols()), settings, cid, self.channels.get(cid) or "")
+            if tape is not None:
+                did = re.sub(r"^Avrebbe (?:fatto: )?", "", tape.apply(r, text, time.time()))
+                lines += [f"Cosa farebbe: {did[:1].upper() + did[1:]}", f"Trade d'esempio (finto): {what}"]
         if r["kind"] == "signal" and r["symbol"]:
             orders, why = self.plan_signal(r, dict(settings, dry_run=True, paused=False))
             if why:

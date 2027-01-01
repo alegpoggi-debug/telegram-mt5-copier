@@ -1,5 +1,13 @@
-4.08
-Corretti gli elenchi delle regole, e «Altre impostazioni» senza doppioni.
+4.09
+Opus legge messaggi e regole, e «Prova un messaggio» funziona con tutti i messaggi
+
+- I messaggi dei canali e le regole che scrivi a parole tue li legge Opus. Tutto il resto (la chiacchierata sul bot, gli aggiornamenti, «Rivedi») lo fa Sonnet, come prima.
+- Se Opus non si può usare (limite finito o non disponibile) lo stesso messaggio lo legge Sonnet, e dopo 10 minuti si riprova con Opus.
+- I due si passano le informazioni: Sonnet sa cosa ha letto Opus e perché, e cosa gli hai scritto nelle regole; Opus sa di cosa hai parlato con Sonnet.
+- Nella pagina Claude vedi chi sta leggendo adesso. Se Claude Code è vecchio e usa un Opus di prima, l'Attività ti dice come aggiornarlo.
+- «Prova un messaggio»: prima ignorava tutto tranne i segnali nuovi, perché per Claude non c'era nessun trade aperto. Ora usa un trade d'esempio e ti dice cosa farebbe con le tue impostazioni e regole. Vale anche per «prova:» sul bot.
+
+Nella 4.08 (Corretti gli elenchi delle regole, e «Altre impostazioni» senza doppioni.):
 - Le regole del piano e quelle insegnate a Claude si mescolavano: una lista finiva nella pagina dell'altra. Adesso ognuna sta al suo posto. In «Claude» si chiama «Cosa gli hai insegnato».
 - Se per un canale spegnevi una scelta, poteva tornare fuori quella per tutti. Corretto.
 - «Annulla la scelta» in un caso non rimetteva il pareggio di prima. Corretto.

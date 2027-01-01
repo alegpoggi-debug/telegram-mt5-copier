@@ -662,9 +662,9 @@ class Assistant:
         await self.typing()
         try:
             loop = asyncio.get_running_loop()          # in un altro thread: Claude ci mette qualche secondo
-            read = await loop.run_in_executor(None, eng.test_reading, body, s)
+            read = await loop.run_in_executor(None, eng.test_reading, body, s, icid)
             r = read[0]
-            out = await loop.run_in_executor(None, eng.test_message, body, s, read)
+            out = await loop.run_in_executor(None, eng.test_message, body, s, read, icid)
         except Exception:       # noqa: BLE001
             log.exception("prova un messaggio")
             await self.say("😕 Non sono riuscito a provare il messaggio, riprova tra un attimo.")
@@ -689,6 +689,8 @@ class Assistant:
                 lines.append("⛔️ <b>Non lo copierei</b>: " + self._explain(row[len("Non verrebbe eseguito: "):]))
             elif row.startswith("Claude: "):
                 lines.append("🧠 " + html.escape(row))
+            elif row.startswith("Cosa farebbe: "):
+                lines.append("📌 <b>Sul trade d'esempio</b>: " + html.escape(row[len("Cosa farebbe: "):]))
             elif row.strip():
                 lines.append(html.escape(row))
         if opens:

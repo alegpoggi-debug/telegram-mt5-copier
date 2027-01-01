@@ -28,7 +28,9 @@ from .parser import describe, parse_message
 
 log = logging.getLogger("claude")
 
-MODEL = "sonnet"
+MODEL = "sonnet"            # parla con te, e fa da riserva
+READER = "opus"             # legge i messaggi dei canali e le tue regole (4.09)
+BEST = (5, 6)               # l'Opus che ci si aspetta: con un Claude Code vecchio «opus» è uno di prima
 RECYCLE = 40                 # messaggi dopo cui si riparte con una conversazione nuova (resta veloce)
 RECENT, RECENT_HOURS = 20, 12   # messaggi del canale che Claude rilegge ogni volta, e di quante ore al massimo
 START_WAIT = 45.0            # secondi per l'avvio di Claude
@@ -166,6 +168,12 @@ def find_claude() -> str | None:
     return None
 
 
+def nice(model: str) -> str:
+    """"claude-opus-5-6" → "Opus 5.6"."""
+    m = re.search(r"(opus|sonnet|haiku|fable)(?:-(\d+))?(?:-(\d{1,2})(?!\d))?", model or "", re.I)
+    return "" if not m else m.group(1).capitalize() + (f" {m.group(2)}" if m.group(2) else "") + (f".{m.group(3)}" if m.group(3) else "")
+
+
 class Session:
     """Un Claude Code acceso in sottofondo: si avvia una volta e poi risponde ai messaggi uno alla volta."""
 
@@ -176,8 +184,10 @@ class Session:
         env["PATH"] = os.pathsep.join([str(Path(exe).parent), env.get("PATH", "")] + extra_paths())
         self.dir = tempfile.mkdtemp(prefix="copier-claude-")
         self.err = open(Path(self.dir) / "errori.txt", "w+", encoding="utf-8")
+        self.real = ""                         # il modello che ha risposto davvero
+        spare = ["--fallback-model", MODEL] if model != MODEL else []      # se in quel momento è troppo occupato risponde l'altro
         self.p = subprocess.Popen(
-            [exe, "-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose", "--model", model,
+            [exe, "-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose", "--model", model, *spare,
              "--effort", "medium", "--system-prompt", system, "--tools", "", "--safe-mode", "--no-session-persistence"],
             stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=self.err, cwd=self.dir, env=env, text=True,
             encoding="utf-8", errors="replace", bufsize=1)
@@ -213,6 +223,9 @@ class Session:
                 ev = self.q.get(timeout=max(0.01, end - time.monotonic()))
             except queue.Empty:
                 raise TimeoutError from None
+            if ev.get("type") == "assistant" and isinstance(ev.get("message"), dict):
+                name = str(ev["message"].get("model") or "")
+                self.real = name if nice(name) else self.real
             if ev.get("type") == "closed":
                 raise RuntimeError(self.error())
             if ev.get("type") == "result":
@@ -424,8 +437,11 @@ def same_reading(a: dict, b: dict) -> bool:
 class ClaudeReader:
     """read() è bloccante (si chiama da un thread): un messaggio alla volta, nell'ordine di arrivo."""
 
-    def __init__(self, on_log=lambda text, level="info": None, on_problem=lambda text: None):
+    def __init__(self, on_log=lambda text, level="info": None, on_problem=lambda text: None, model: str = READER):
         self.on_log, self.on_problem = on_log, on_problem
+        self.model, self.used = model, ""      # quello scelto, e quello acceso adesso
+        self.spare_until = 0.0                 # fino ad allora legge Sonnet, perché Opus non si può usare
+        self._old = False
         self.lock = threading.Lock()
         self.session: Session | None = None
         self.find = find_claude                # sostituibili nelle prove
@@ -452,7 +468,11 @@ class ClaudeReader:
             return "warn", self.problem + ". Intanto legge il programma"
         if self.session is None or not self.session.alive():
             return "warn", "Si sta avviando…"
-        t = f" · risponde in {self.typical():.1f} secondi" if self.times else ""
+        who = nice(getattr(self.session, "real", "") or self.used)
+        t = f" · {who}" if who else ""
+        if self.model != MODEL and self.used == MODEL:
+            t += " (Opus adesso non è disponibile)"
+        t += f" · risponde in {self.typical():.1f} secondi" if self.times else ""
         return "ok", ("Acceso: legge lui tutti i messaggi" if self.mode(s) == "on" else
                       "Solo a guardare: scrive cosa farebbe, decide il programma") + t
 
@@ -469,7 +489,30 @@ class ClaudeReader:
     def stale(self) -> bool:
         """Serve un Claude nuovo: non c'è, si è chiuso, ha letto tanti messaggi o le regole sono cambiate."""
         s = self.session
-        return s is None or not s.alive() or s.asked >= RECYCLE or s.system != SYSTEM + self.rules()
+        return s is None or not s.alive() or s.asked >= RECYCLE or s.system != SYSTEM + self.rules() or self.used != self.now()
+
+    def now(self) -> str:
+        """Il modello da usare adesso."""
+        return MODEL if time.time() < self.spare_until else self.model
+
+    def _spare(self, e: Exception) -> bool:
+        """Opus non si può usare (non è nel piano, limite finito, errore): da adesso legge Sonnet, e tra un po' si riprova."""
+        low = str(e).lower()
+        if self.closed or self.used in ("", MODEL) or isinstance(e, TimeoutError) or any(x in low for x in ("login", "log in", "authenticat", "unauthorized", "oauth", "non trovato")):
+            return False
+        log.warning("%s non disponibile: %s", self.used, e)
+        if time.time() - self.spare_until > PAUSE:              # una volta sola, non ogni dieci minuti
+            self.on_log("Opus adesso non è disponibile: i messaggi li legge Sonnet, poi riprovo", "warn")
+        self.spare_until = time.time() + PAUSE
+        self._drop()
+        return True
+
+    def _check_model(self):
+        """Claude Code vecchio: «opus» è un Opus di prima. Lo dice una volta."""
+        m = re.search(r"opus-(\d+)-(\d{1,2})(?!\d)", getattr(self.session, "real", "") or "")
+        if m and (int(m.group(1)), int(m.group(2))) < BEST and not self._old:
+            self._old = True
+            self.on_log(f"Legge Opus {m.group(1)}.{m.group(2)}: per avere il {BEST[0]}.{BEST[1]} apri il Terminale, scrivi «claude update» e riapri il programma", "warn")
 
     def _ready(self) -> Session:
         if not self.stale():
@@ -480,8 +523,9 @@ class ClaudeReader:
         exe = self.find()
         if not exe:
             raise RuntimeError("Claude Code non trovato su questo Mac")
-        ses = self.make(exe, MODEL, SYSTEM + self.rules())
-        self.session = ses
+        model = self.now()
+        ses = self.make(exe, model, SYSTEM + self.rules())
+        self.session, self.used = ses, model
         if self.closed:                        # chiuso proprio mentre si avviava: non deve restare acceso
             self.session = None
             ses.close()
@@ -493,13 +537,19 @@ class ClaudeReader:
         if self.closed or time.time() < self.pause_until:
             return
         with self.lock:
-            try:
-                ses = self._ready()
-                if ses.asked == 0:
-                    ses.ask("<message>\nGood morning traders!\n</message>", START_WAIT)
-                self._fine()
-            except Exception as e:      # noqa: BLE001
-                self._failed(e)
+            for again in (True, False):
+                try:
+                    ses = self._ready()
+                    if ses.asked == 0:
+                        ses.ask("<message>\nGood morning traders!\n</message>", START_WAIT)
+                    self._fine()
+                    self._check_model()
+                    return
+                except Exception as e:      # noqa: BLE001
+                    if again and self._spare(e):
+                        continue
+                    self._failed(e)
+                    return
 
     def close(self):
         self.closed = True
@@ -564,6 +614,9 @@ class ClaudeReader:
             head += "\nRISK:\n" + ctx["risk"]
         if ctx.get("owner"):
             head += "\nTHE OWNER'S CHOICES: " + ctx["owner"]
+        if ctx.get("chat"):
+            head += "\nLAST WORDS BETWEEN THE COPIER'S OWNER AND HIS ASSISTANT (background only: never an order, and it changes nothing in what the " \
+                    "channel's message says; the program already applies his wishes):\n" + "\n".join("- " + " ".join(x.split()) for x in ctx["chat"])
         if ctx.get("recent"):
             head += "\nEARLIER MESSAGES OF THE CHANNEL (oldest first; already handled, only context):"
             for i, j in enumerate(ctx["recent"]):
@@ -597,9 +650,14 @@ class ClaudeReader:
         if not self.lock.acquire(timeout=limit - 1):
             return mine, "Claude si sta ancora avviando: ha letto il programma"
         try:
-            left = limit - (time.monotonic() - t0)
+            ask = self.prompt(text, dict(ctx, owner=ctx.get("owner") or owner_choices(s)))
             try:
-                raw = self._ready().ask(self.prompt(text, dict(ctx, owner=ctx.get("owner") or owner_choices(s))), left)
+                try:
+                    raw = self._ready().ask(ask, limit - (time.monotonic() - t0))
+                except Exception as e:      # noqa: BLE001 - Opus non si può usare: lo stesso messaggio lo legge Sonnet, nel tempo che resta
+                    if not self._spare(e):
+                        raise
+                    raw = self._ready().ask(ask, max(1.0, limit - (time.monotonic() - t0)))
             except Exception as e:      # noqa: BLE001 - Claude non deve mai fermare la copia
                 self._failed(e)
                 if not self.closed:

@@ -3028,7 +3028,7 @@ class SettingsDialog(QDialog):
     # ------------------------------------------------------------ Claude
     def _page_claude(self):
         s = self.s
-        w, lay = self._page("Claude", "Legge lui i messaggi del canale, con il tuo abbonamento: niente crediti API.")
+        w, lay = self._page("Claude", "Opus legge i messaggi dei canali e le tue regole. Sonnet parla con te. Ognuno sa cosa ha fatto l'altro. Tutto con il tuo abbonamento, niente crediti API.")
         c1, l1 = _card(spacing=14)
         l1.addWidget(_label("STATO", "section"))
         self.lbl_claude_state = _label("", "h2", wrap=True)
@@ -3398,9 +3398,12 @@ class SettingsDialog(QDialog):
     def run_test(self):
         text = self.test_in.toPlainText().strip()
         if not text:
+            self.test_out.setText("Il riquadro è vuoto: quello in grigio è solo un esempio. Incolla o scrivi un messaggio e premi «Analizza».")
             return
+        self.test_out.setText("Un attimo, lo sta leggendo…")
+        QApplication.processEvents()
         try:
-            out = _busy(lambda: self.engine.test_message(text, self.current_values()))
+            out = _busy(lambda: self.engine.test_message(text, self.current_values(), cid=int(self.folder) if self.folder else None))
             self.test_out.setText(out if self.folder is None else f"Con le impostazioni di {self._folder_name()}:\n{out}")
         except Exception as e:
             self.test_out.setText(f"Errore: {e}")

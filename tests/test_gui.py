@@ -689,6 +689,12 @@ def main():
     d.test_in.setPlainText("XAUUSD BUY 2350\nSL 2340\nTP1 2355\nTP2 2360")
     d.run_test()
     check("SEGNALE BUY" in d.test_out.text() and "Verrebbe inviato" in d.test_out.text(), "prova un messaggio", d.test_out.text())
+    d.test_in.setPlainText("")
+    d.run_test()
+    check("riquadro è vuoto" in d.test_out.text(), "prova: riquadro vuoto, lo dice", d.test_out.text())
+    d.test_in.setPlainText("Close half now")
+    d.run_test()
+    check("Cosa farebbe:" in d.test_out.text() and "Trade d'esempio" in d.test_out.text(), "prova: un messaggio su un trade aperto", d.test_out.text())
     d.reject()
 
     # ---------------------------------------------------- 5a) notifiche su Telegram

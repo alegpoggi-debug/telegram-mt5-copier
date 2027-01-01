@@ -402,6 +402,64 @@ class Tape:
         return ("Avrebbe fatto: " if acted else "Niente: ") + text, acted
 
 
+def example(eng, text: str, mine: dict, s: dict, cid=None, name: str = ""):
+    """«Prova un messaggio» (4.09): il trade d'esempio a cui si riferisce il messaggio. Senza, «chiudete metà» non vorrebbe dire niente.
+    (le operazioni finte, cosa vede Claude, come dirlo) oppure (None, contesto, "") se il messaggio è già un segnale da solo."""
+    from types import SimpleNamespace
+    ctx = {"style": HUSTLE} if is_hustle(name) else {}
+    if mine["kind"] == "signal" or mine["kind"] != "levels" and len(set(re.findall(r"\d{4}(?:[.,]\d+)?", text))) >= 3:
+        return None, ctx, ""
+    now, side = time.time(), "sell" if re.search(r"(?i)\b(?:sells?|selling|short)\b", text) else "buy"
+    g = 1 if side == "buy" else -1
+    entry = 4412.0                                      # vicino ai prezzi scritti nel messaggio, se ce ne sono
+    if mine.get("new_sl"):
+        entry = mine["new_sl"] - g
+    elif mine.get("new_tp"):
+        entry = mine["new_tp"] - g * (7, 13, 21)[min(mine.get("tp_n") or 3, 3) - 1]
+    elif mine.get("entry"):
+        entry = mine["entry"] + g * 4
+    low, sl, tps = entry - g * 4, entry - g * 7, [entry + g * x for x in (4, 10, 18)]
+    shim = SimpleNamespace(settings=SimpleNamespace(get=lambda: s), rules=eng.rules, _level_groups=eng._level_groups, _cents=eng._cents, _share=eng._share)
+
+    def story(t):
+        st = Story(shim, None, name, trade=t)
+        st.rules = [r for r in Story(eng, cid, name, trade=t).rules]
+        return st
+    tape = Tape(s, story, is_hustle(name))
+    tps_text = "\n".join(f"TP: {x:g}" for x in tps)
+    sig = {"kind": "signal", "side": side, "symbol": mine.get("symbol") or "XAUUSD", "entry": entry, "entry2": low, "sl": sl, "tps": tps}
+    if mine["kind"] == "levels":                        # solo SL e TP: c'è un «buy now» che li aspetta
+        up = [x for x in mine.get("tps") or [] if x]
+        side = ("buy" if up[0] > mine["sl"] else "sell") if up and mine.get("sl") else side
+        sig = parse_message(f"GOLD {side.upper()} NOW", s, ["XAUUSD"])
+        tape.waiting = {"t": now - 20, "text": f"GOLD {side.upper()} NOW", "r": sig}
+        return tape, dict(tape.context(now, None), **ctx), f"un «gold {side} now» mandato 20 secondi fa, senza SL e TP"
+    tape._open(sig, now - 720)
+    tape.recent = [{"t": now - 720, "text": f"Gold {side} now {entry:g} - {low:g}\nSL: {sl:g}\n{tps_text}", "kind": "signal", "done": True}]
+    t, where = tape.trades[-1], "in guadagno, TP1 non ancora preso"
+    st, px = t["st"], entry + g * 3
+    hit = _TP_DONE.search(text)
+    worse = mine["kind"] == "close_worst" or re.search(r"(?i)\b(?:worst|highest|lowest|layers?|peggior\w*)\b", text)
+    if st is not None:
+        if worse and st.pos:                            # per chiudere le peggiori servono entrate a prezzi diversi
+            st.pos += [st._new(low, p["tpn"], p["volume"], added=True) for p in list(st.pos)]
+            where = f"con entrate anche a {low:g}, in guadagno"
+        if hit and not _TP_HOPE.search(hit.group(0)) and 1 <= int(hit.group(1)) < 3:
+            n = int(hit.group(1))
+            keep, seen = [dict(p) for p in st.pos], st.seen
+            for i in range(1, n + 1):
+                st.touch(i)
+            if st.pos:
+                t["seen"], px, where, t["sl"] = n, tps[n - 1], f"TP{n} appena preso", st.pos[0]["sl"]
+            else:
+                st.pos, st.seen = keep, seen
+        elif mine["kind"] == "add_entry" or re.search(r"(?i)\b(?:zone|add(?:ed|ing)?|entry|entries|fill\w*|bottom|top|aggiung\w*)\b", text) and not worse:
+            px, where = low + g * 0.5, "prezzo sceso nella parte bassa della zona" if g > 0 else "prezzo salito nella parte alta della zona"
+        st.price = px
+    ctx = dict(tape.context(now, None), price=px, **ctx)
+    return tape, ctx, f"un {side.upper()} aperto a {entry:g} da 12 minuti, SL {t['sl']:g}, TP {', '.join(f'{x:g}' for x in tps)}; prezzo {px:g}, {where}"
+
+
 class Replay:
     def __init__(self, engine):
         self.engine = engine
@@ -451,7 +509,7 @@ class Replay:
         return out[-(n + BEFORE):]
 
     def _run(self, n: int):
-        from .claude_reader import ClaudeReader
+        from .claude_reader import MODEL, ClaudeReader
         eng, claude = self.engine, None
         try:
             msgs = eng.call(self._fetch(n), timeout=90)
@@ -498,7 +556,7 @@ class Replay:
                 tape = tape_of(m["cid"])
                 tape.context(m["t"], None)
                 tape.apply(parse_message(m["text"], s, symbols), m["text"], m["t"])
-            claude = self.make() if self.make else ClaudeReader()
+            claude = self.make() if self.make else ClaudeReader(model=MODEL)      # centinaia di messaggi: con Opus finirebbe i limiti del piano
             claude.find, claude.rules = eng.claude.find, eng.claude.rules
             if not self.make:
                 claude.make = eng.claude.make
