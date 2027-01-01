@@ -1182,6 +1182,11 @@ class CalmSpin(QDoubleSpinBox):
         e.ignore()
 
 
+class CalmInt(QSpinBox):
+    def wheelEvent(self, e):
+        e.ignore()
+
+
 class SettingsDialog(QDialog):
     claude_done = Signal(bool, str)
     diary_done = Signal(dict)
@@ -1309,6 +1314,15 @@ class SettingsDialog(QDialog):
         lay.addSpacing(4)
         return w, lay
 
+    def _own_row(self, lay, show, title, desc, control):
+        """Riga di una cosa che si sceglie in «Il mio piano»: qui si vede solo se ha un valore che nel piano non c'è."""
+        box = QWidget()
+        bl = QVBoxLayout(box)
+        bl.setContentsMargins(0, 0, 0, 0)
+        self._row(bl, title, desc, control)
+        lay.addWidget(box)
+        box.setVisible(bool(show))
+
     def _row(self, lay, title, desc, control):
         """Riga impostazione: titolo + spiegazione a sinistra, comando a destra."""
         r = QHBoxLayout()
@@ -1379,9 +1393,9 @@ class SettingsDialog(QDialog):
         l1.addWidget(self.rule_card)
         self.rule_card.hide()
         box = QWidget()
-        self.rules_box = QVBoxLayout(box)
-        self.rules_box.setContentsMargins(0, 0, 0, 0)
-        self.rules_box.setSpacing(10)
+        self.plan_rules_box = QVBoxLayout(box)
+        self.plan_rules_box.setContentsMargins(0, 0, 0, 0)
+        self.plan_rules_box.setSpacing(10)
         l1.addWidget(box)
         lay.addWidget(c)
 
@@ -1538,8 +1552,8 @@ class SettingsDialog(QDialog):
 
     def _rules_list(self, plans: dict):
         """Le regole a parole: prima quelle per tutti, poi quelle di ogni canale, una sotto l'altra."""
-        while self.rules_box.count():
-            old = self.rules_box.takeAt(0).widget()
+        while self.plan_rules_box.count():
+            old = self.plan_rules_box.takeAt(0).widget()
             if old is not None:
                 old.hide()
                 old.deleteLater()
@@ -1553,13 +1567,13 @@ class SettingsDialog(QDialog):
             for x in side:
                 r.addWidget(x)
             self._row(bl, f"<span>{html.escape(text, False)}</span>", hint and f"<span>{html.escape(hint, False)}</span>", r)
-            self.rules_box.addWidget(box)
+            self.plan_rules_box.addWidget(box)
         for fid, p in plans.items():
             rest, n = p.rest()
             others = p.others()
             if not (rest or others or n) and fid is not None:
                 continue
-            self.rules_box.addWidget(_label(html.escape("Per tutti i canali" if fid is None else f"Solo {self._plan_cols[fid]}", False), "h2"))
+            self.plan_rules_box.addWidget(_label(html.escape("Per tutti i canali" if fid is None else f"Solo {self._plan_cols[fid]}", False), "h2"))
             for r in rest:
                 sw = Switch(r["on"])
                 sw.toggled.connect(lambda on, i=r["id"]: self._rule_do(lambda: self.engine.rules.switch(i, on)))
@@ -1567,14 +1581,14 @@ class SettingsDialog(QDialog):
                 line(r["text"], r["hint"], _btn("Togli", lambda _c=False, r=r: self.rule_remove(r), "ghost"), sw)
             if fid is None:
                 if others:
-                    self.rules_box.addWidget(_label("Altre impostazioni diverse da quelle di serie: " + html.escape("; ".join(t for _k, t in others), False) + ".", "muted", wrap=True))
+                    self.plan_rules_box.addWidget(_label("Altre impostazioni diverse da quelle di serie: " + html.escape("; ".join(t for _k, t in others), False) + ".", "muted", wrap=True))
             else:
                 for k, t in others:
                     line(t, "", _btn("Come tutti", lambda _c=False, f=fid, k=k: self._plan_drop(f, k), "ghost"))
             if n:
-                self.rules_box.addWidget(_label("1 regola è già nei punti qui sopra." if n == 1 else f"{n} regole sono già nei punti qui sopra.", "muted", wrap=True))
+                self.plan_rules_box.addWidget(_label("1 regola è già nei punti qui sopra." if n == 1 else f"{n} regole sono già nei punti qui sopra.", "muted", wrap=True))
             elif not rest and not others:
-                self.rules_box.addWidget(_label("Ancora nessuna.", "muted"))
+                self.plan_rules_box.addWidget(_label("Ancora nessuna.", "muted"))
 
     def _plan_choose(self, step, fid, v):
         p = self._plan(fid)
@@ -2007,8 +2021,8 @@ class SettingsDialog(QDialog):
         s = self._view()
         one = self.folder is not None
         self._be_n = s.get("be_tp_n", 1)
-        w, lay = self._page("Trading", "Come vengono aperte e gestite le operazioni. La cartella Base vale per tutti i canali; in quella di un "
-                                       "canale cambi solo quello che vuoi diverso per lui.")
+        w, lay = self._page("Trading", "Lotto, TP, pareggio, entrate in più e chiusure si scelgono in «Il mio piano». Qui c'è il resto: "
+                                       "di solito non serve toccarlo.")
         lay.addWidget(self._folder_box(s))
 
         # modalità
@@ -2027,11 +2041,11 @@ class SettingsDialog(QDialog):
         # dimensione
         c2, l2 = _card(spacing=14)
         l2.addWidget(_label("DIMENSIONE", "section"))
-        self.cb_lot_mode = QComboBox()
+        self.cb_lot_mode = CalmCombo()
         for v, t in (("fixed", "Lotto fisso"), ("risk_percent", "% del saldo"), ("risk_money", "Importo fisso")):
             self.cb_lot_mode.addItem(t, v)
         self._lot_vals = {"fixed": s["fixed_lot"], "risk_percent": s["risk_percent"], "risk_money": s["risk_money"]}
-        self.sp_lot = QDoubleSpinBox()
+        self.sp_lot = CalmSpin()
         _clean_spin(self.sp_lot)
         self._lot_mode = s["lot_mode"] if s["lot_mode"] in self._lot_vals else "fixed"
         self.cb_lot_mode.setCurrentIndex(self.cb_lot_mode.findData(self._lot_mode))
@@ -2041,23 +2055,25 @@ class SettingsDialog(QDialog):
                   "(calcolato sullo Stop Loss).", self.cb_lot_mode)
         self.lbl_lot_title = _label("")
         self.lbl_lot_desc = _label("", "muted", wrap=True)
-        r = QHBoxLayout()
+        self.lot_wrap = QWidget()
+        r = QHBoxLayout(self.lot_wrap)
+        r.setContentsMargins(0, 0, 0, 0)
         t = QVBoxLayout()
         t.setSpacing(2)
         t.addWidget(self.lbl_lot_title)
         t.addWidget(self.lbl_lot_desc)
         r.addLayout(t, 1)
         r.addWidget(self.sp_lot, 0, Qt.AlignRight | Qt.AlignVCenter)
-        l2.addLayout(r)
+        l2.addWidget(self.lot_wrap)
         self._update_lot_labels()
-        self.sp_maxlot = QDoubleSpinBox()
+        self.sp_maxlot = CalmSpin()
         self.sp_maxlot.setRange(0.01, 100)
         self.sp_maxlot.setDecimals(2)
         self.sp_maxlot.setSingleStep(0.01)
         self.sp_maxlot.setValue(s["max_lot_per_trade"])
         _clean_spin(self.sp_maxlot)
         self._row(l2, "Lotto massimo", "Limite di sicurezza per ogni posizione.", self.sp_maxlot)
-        self.sp_maxpos = QSpinBox()
+        self.sp_maxpos = CalmInt()
         self.sp_maxpos.setRange(1, 100)
         self.sp_maxpos.setValue(s["max_open_trades"])
         _clean_spin(self.sp_maxpos)
@@ -2072,26 +2088,26 @@ class SettingsDialog(QDialog):
         # segnali
         c3, l3 = _card(spacing=14)
         l3.addWidget(_label("SEGNALI", "section"))
-        self.cb_tp = QComboBox()
+        self.cb_tp = CalmCombo()
         tp_opts = [("split", "Una posizione per ogni TP"), ("first", "Solo il primo TP"), ("last", "Solo l'ultimo TP")]
         if s["multi_tp_mode"] == "index":
             tp_opts.append(("index", f"Solo il TP n° {s['tp_index']}"))
         for v, t in tp_opts:
             self.cb_tp.addItem(t, v)
         self.cb_tp.setCurrentIndex(max(0, self.cb_tp.findData(s["multi_tp_mode"])))
-        self._row(l3, "Segnali con più TP", "Con «una posizione per ogni TP» il lotto si applica a ciascuna posizione.", self.cb_tp)
+        self._own_row(l3, s["multi_tp_mode"] != "split", "Segnali con più TP", "Con «una posizione per ogni TP» il lotto si applica a ciascuna posizione.", self.cb_tp)
         self.tp_pick = TpPicker()
         self.tp_pick.set_value(s.get("tp_pick"), s.get("max_tps"))
-        self._row(l3, "TP da copiare", "Spunta quali TP del segnale copiare: tutti, solo i primi 3, solo il TP2… "
+        self._own_row(l3, s["max_tps"] or list(s["tp_pick"] or []) not in ([], [1], [1, 2], [1, 2, 3]), "TP da copiare", "Spunta quali TP del segnale copiare: tutti, solo i primi 3, solo il TP2… "
                   "Se il segnale non ha nessuno dei TP scelti si usa il suo ultimo TP.", self.tp_pick)
-        self.cb_nosl = QComboBox()
+        self.cb_nosl = CalmCombo()
         for v, t in (("ignore", "Ignora il segnale"), ("default", "Usa uno SL predefinito"), ("none", "Apri senza SL")):
             self.cb_nosl.addItem(t, v)
         self.cb_nosl.setCurrentIndex(max(0, self.cb_nosl.findData(s["no_sl_mode"])))
         self.sw_dup = Switch(s["ignore_duplicates"])
         self._row(l3, "Ignora i messaggi doppi", "Se un segnale o un'istruzione arriva due volte per errore, vale una "
                   "volta sola. Se Mo lo ripete apposta («ne apro un altro») Claude lo capisce e lo esegue.", self.sw_dup)
-        self.sp_dup = QSpinBox()
+        self.sp_dup = CalmInt()
         self.sp_dup.setRange(1, 1440)
         self.sp_dup.setSuffix(" minuti")
         self.sp_dup.setValue(s["duplicate_window_min"])
@@ -2104,7 +2120,7 @@ class SettingsDialog(QDialog):
         self.sw_dup.toggled.connect(self.dup_wrap.setVisible)
         self.dup_wrap.setVisible(s["ignore_duplicates"])
         self._row(l3, "Segnali senza Stop Loss", None, self.cb_nosl)
-        self.sp_slpts = QSpinBox()
+        self.sp_slpts = CalmInt()
         self.sp_slpts.setRange(1, 1000000)
         self.sp_slpts.setSuffix(" punti")
         self.sp_slpts.setValue(s["default_sl_points"])
@@ -2127,12 +2143,12 @@ class SettingsDialog(QDialog):
                   "2345–2350) o lontano dal suo prezzo (es. BUY NOW 2345), aspetta che ci arrivi. Se non arriva in "
                   "tempo, il segnale viene ignorato. Se il prezzo è già migliore (BUY più basso, SELL più alto, "
                   "ma non oltre lo SL) entra subito.", self.sw_zone)
-        self.sp_zone_sec = QSpinBox()
+        self.sp_zone_sec = CalmInt()
         self.sp_zone_sec.setRange(0, 7200)
         self.sp_zone_sec.setSuffix(" secondi")
         self.sp_zone_sec.setValue(s["zone_wait_seconds"])
         _clean_spin(self.sp_zone_sec)
-        self.sp_zone_margin = QSpinBox()
+        self.sp_zone_margin = CalmInt()
         self.sp_zone_margin.setRange(0, 100000)
         self.sp_zone_margin.setSuffix(" punti")
         self.sp_zone_margin.setValue(s["zone_margin_points"])
@@ -2152,35 +2168,35 @@ class SettingsDialog(QDialog):
         self._row(l6, "Non entrare oltre il primo TP", "Se quando arriva il segnale il prezzo ha già superato il primo "
                   "TP, il segnale è in ritardo: aspetta che il prezzo torni prima del TP (per il tempo di attesa qui "
                   "sopra), altrimenti lo lascia perdere.", self.sw_late)
-        self.sp_sl_min = QSpinBox()
+        self.sp_sl_min = CalmInt()
         self.sp_sl_min.setRange(0, 100000)
         self.sp_sl_min.setSuffix(" pips")
         self.sp_sl_min.setValue(s["min_sl_distance_pips"])
         _clean_spin(self.sp_sl_min)
         self._row(l6, "Distanza minima dallo Stop Loss", "Non entra se il prezzo è a questa distanza dallo SL o meno "
                   "(o se l'ha già superato). Oro: 1 pip = 10 punti = 0,10 $. 0 = nessun controllo.", self.sp_sl_min)
-        self.sp_spread = QSpinBox()
+        self.sp_spread = CalmInt()
         self.sp_spread.setRange(0, 100000)
         self.sp_spread.setSuffix(" punti")
         self.sp_spread.setValue(s["max_spread_points"])
         _clean_spin(self.sp_spread)
         self._row(l6, "Spread massimo", "Con lo spread più alto non entra (aspetta come sopra). 0 = nessun limite.",
                   self.sp_spread)
-        self.sp_sl_adj = QSpinBox()
+        self.sp_sl_adj = CalmInt()
         self.sp_sl_adj.setRange(-100000, 100000)
         self.sp_sl_adj.setSuffix(" punti")
         self.sp_sl_adj.setValue(s["sl_adjust_points"])
         _clean_spin(self.sp_sl_adj)
         self._row(l6, "Stop Loss più largo di", "Sposta lo Stop Loss del segnale più lontano dall'entrata (oro: 100 "
                   "punti = 1 dollaro). Negativo = più vicino. 0 = come il segnale.", self.sp_sl_adj)
-        self.sp_tp_adj = QSpinBox()
+        self.sp_tp_adj = CalmInt()
         self.sp_tp_adj.setRange(-100000, 100000)
         self.sp_tp_adj.setSuffix(" punti")
         self.sp_tp_adj.setValue(s["tp_adjust_points"])
         _clean_spin(self.sp_tp_adj)
         self._row(l6, "Take Profit anticipato di", "Avvicina il Take Profit all'entrata di questi punti. Negativo = più "
                   "lontano. 0 = come il segnale.", self.sp_tp_adj)
-        self.cb_dir = QComboBox()
+        self.cb_dir = CalmCombo()
         for v, t in (("both", "BUY e SELL"), ("buy", "Solo BUY"), ("sell", "Solo SELL")):
             self.cb_dir.addItem(t, v)
         self.cb_dir.setCurrentIndex(max(0, self.cb_dir.findData(s["direction_filter"])))
@@ -2190,16 +2206,16 @@ class SettingsDialog(QDialog):
         c4, l4 = _card(spacing=14)
         l4.addWidget(_label("GESTIONE", "section"))
         # un pareggio solo per volta (3.73)
-        self.cb_be = QComboBox()
+        self.cb_be = CalmCombo()
         for v, t in (("channel", "Quando lo dice il canale"), ("tp1", "Da solo al TP1"), ("tp2", "Da solo al TP2"),
                      ("points", "Da solo dopo X punti"), ("off", "Mai")):
             self.cb_be.addItem(t, v)
         mode = ("tp2" if int(s.get("be_tp_n") or 1) > 1 else "tp1") if s["be_on_tp1"] else \
             "points" if s["be_after_points"] else "channel" if s["follow_breakeven"] else "off"
         self.cb_be.setCurrentIndex(self.cb_be.findData(mode))
-        self._row(l4, "Pareggio: quando", "Ne vale uno solo. Con «Quando lo dice il canale» segue Mo e non fa niente da solo. "
+        self._own_row(l4, mode in ("tp2", "points"), "Pareggio: quando", "Ne vale uno solo. Con «Quando lo dice il canale» segue Mo e non fa niente da solo. "
                   "Con «Da solo…» lo mette lui a quel punto e ignora i «set breakeven» del canale.", self.cb_be)
-        self.sp_be_after = QSpinBox()
+        self.sp_be_after = CalmInt()
         self.sp_be_after.setRange(1, 1000000)
         self.sp_be_after.setSuffix(" punti")
         self.sp_be_after.setValue(s["be_after_points"] or 300)
@@ -2211,7 +2227,7 @@ class SettingsDialog(QDialog):
         l4.addWidget(self.be_pts_wrap)
         self.be_pts_wrap.setVisible(mode == "points")
         self.cb_be.currentIndexChanged.connect(lambda _i: self.be_pts_wrap.setVisible(self.cb_be.currentData() == "points"))
-        self.cb_be_price = QComboBox()
+        self.cb_be_price = CalmCombo()
         for v, t in (("channel", "All'entrata scritta dal canale (consigliato)"),
                      ("program", "Al prezzo in cui è entrato il programma")):
             self.cb_be_price.addItem(t, v)
@@ -2221,7 +2237,7 @@ class SettingsDialog(QDialog):
                   "pareggio del canale e per quelli automatici. Se il canale non ha scritto il prezzo si usa quello del "
                   "programma, e il registro dice perché. Il bottone «Pareggio» usa il prezzo del programma.",
                   self.cb_be_price)
-        self.sp_be_off = QSpinBox()
+        self.sp_be_off = CalmInt()
         self.sp_be_off.setRange(-10000, 10000)
         self.sp_be_off.setSuffix(" punti")
         self.sp_be_off.setValue(s["be_offset_points"])
@@ -2229,21 +2245,21 @@ class SettingsDialog(QDialog):
         self._row(l4, "Margine del pareggio", "Quando il pareggio va al prezzo del programma (bottone «Pareggio», o "
                   "canale senza prezzo scritto): lo Stop Loss va all'entrata più questi punti, per coprire spread e "
                   "commissioni.", self.sp_be_off)
-        self.sp_trail = QSpinBox()
+        self.sp_trail = CalmInt()
         self.sp_trail.setRange(0, 1000000)
         self.sp_trail.setSuffix(" punti")
         self.sp_trail.setValue(s["trailing_points"])
         _clean_spin(self.sp_trail)
         self._row(l4, "Trailing stop", "Quando un'operazione guadagna più di questi punti, lo Stop Loss la segue a "
                   "questa distanza (si sposta solo in guadagno). 0 = no.", self.sp_trail)
-        self.cb_tphit = QComboBox()
+        self.cb_tphit = CalmCombo()
         for v, t in (("nothing", "Non fare nulla"), ("breakeven", "SL a pareggio"), ("partial", "Chiudi una parte"),
                      ("partial_be", "Chiudi una parte e SL a pareggio")):
             self.cb_tphit.addItem(t, v)
         self.cb_tphit.setCurrentIndex(max(0, self.cb_tphit.findData(s["tp_hit_action"])))
         self._row(l4, "Messaggio «TP raggiunto»", "Cosa fare quando il canale scrive che un TP è stato preso. Il "
                   "pareggio lo mette solo se qui sopra hai scelto «Quando lo dice il canale».", self.cb_tphit)
-        self.sp_tphit_pct = QSpinBox()
+        self.sp_tphit_pct = CalmInt()
         self.sp_tphit_pct.setRange(1, 99)
         self.sp_tphit_pct.setSuffix(" %")
         self.sp_tphit_pct.setValue(s["tp_hit_partial_percent"])
@@ -2262,15 +2278,15 @@ class SettingsDialog(QDialog):
         c8, l8 = _card(spacing=14)
         l8.addWidget(_label("GESTIONE DEL RISCHIO", "section"))
         self.sw_add_entry = Switch(s["follow_add_entry"])
-        self._row(l8, "Aggiungi un'entrata quando lo dice il canale", "Quando Mo scrive che sta aggiungendo entrate («placed my "
+        self._own_row(l8, False, "Aggiungi un'entrata quando lo dice il canale", "Quando Mo scrive che sta aggiungendo entrate («placed my "
                   "last entries here»), entra anche lui con lo SL del segnale, anche se Mo non lo ripete. Una sola per segnale, "
                   "e solo se il prezzo è migliore della prima entrata. Da solo non lo fa mai.", self.sw_add_entry)
-        self.sp_zadd_lot = QSpinBox()
+        self.sp_zadd_lot = CalmInt()
         self.sp_zadd_lot.setRange(10, 100)
         self.sp_zadd_lot.setSuffix(" %")
         self.sp_zadd_lot.setValue(int(s.get("zone_add_lot_pct", 50)))
         _clean_spin(self.sp_zadd_lot)
-        self.cb_zadd_tp = QComboBox()
+        self.cb_zadd_tp = CalmCombo()
         for v, t in ((1, "TP1"), (2, "TP2")):
             self.cb_zadd_tp.addItem(t, v)
         self.cb_zadd_tp.setCurrentIndex(max(0, self.cb_zadd_tp.findData(int(s.get("zone_add_tp") or 1))))
@@ -2278,8 +2294,8 @@ class SettingsDialog(QDialog):
         aw = QVBoxLayout(self.add_wrap)
         aw.setContentsMargins(0, 0, 0, 0)
         aw.setSpacing(14)
-        self._row(aw, "Il suo lotto", "In % del lotto della prima entrata: 50 = metà. Minimo 0,01.", self.sp_zadd_lot)
-        self._row(aw, "Il suo TP", "Una posizione sola, con questo TP del segnale.", self.cb_zadd_tp)
+        self._row(aw, "Entrata aggiunta: il suo lotto", "Se nel piano ne aggiungi 1 piccola. In % del lotto della prima entrata: 50 = metà. Minimo 0,01.", self.sp_zadd_lot)
+        self._row(aw, "Entrata aggiunta: il suo TP", "Una posizione sola, con questo TP del segnale.", self.cb_zadd_tp)
         l8.addWidget(self.add_wrap)
         self.add_wrap.setVisible(s["follow_add_entry"])
         self.sw_add_entry.toggled.connect(self.add_wrap.setVisible)
@@ -2287,16 +2303,16 @@ class SettingsDialog(QDialog):
         self._row(l8, "Entrate in più se il prezzo scende verso lo SL", "Dopo l'entrata mette ordini in attesa più vicini "
                   "allo Stop Loss, con lo stesso SL e gli stessi TP. Gli ordini non presi si cancellano al TP1 o quando il "
                   "segnale si chiude.", self.sw_scale)
-        self.sp_scale_n = QSpinBox()
+        self.sp_scale_n = CalmInt()
         self.sp_scale_n.setRange(1, 5)
         self.sp_scale_n.setValue(int(s.get("scale_in_count", 2)))
         _clean_spin(self.sp_scale_n)
-        self.sp_scale_pts = QSpinBox()
+        self.sp_scale_pts = CalmInt()
         self.sp_scale_pts.setRange(0, 100000)
         self.sp_scale_pts.setSuffix(" punti")
         self.sp_scale_pts.setValue(int(s.get("scale_in_sl_points", 300)))
         _clean_spin(self.sp_scale_pts)
-        self.sp_scale_lot = QSpinBox()
+        self.sp_scale_lot = CalmInt()
         self.sp_scale_lot.setRange(10, 200)
         self.sp_scale_lot.setSuffix(" %")
         self.sp_scale_lot.setValue(int(s.get("scale_in_lot_pct", 100)))
@@ -2314,7 +2330,7 @@ class SettingsDialog(QDialog):
         l8.addWidget(self.scale_wrap)
         self.scale_wrap.setVisible(self.sw_scale.isChecked())
         self.sw_scale.toggled.connect(self.scale_wrap.setVisible)
-        self.cb_top = QComboBox()
+        self.cb_top = CalmCombo()
         for v, t in (("off", "Mai da solo"), ("back", "Quando il prezzo torna lì"), ("tp1", "Al TP1")):
             self.cb_top.addItem(t, v)
         self.cb_top.setCurrentIndex(max(0, self.cb_top.findData(s.get("close_top_mode", "off"))))
@@ -2327,13 +2343,13 @@ class SettingsDialog(QDialog):
                   self.sw_close_worst)
 
         self.sw_partial = Switch(s["follow_partial"])
-        self._row(l8, "Segui «prendete profitto» del canale", "Lo fa sempre, anche in perdita. Se il canale dice quanto "
+        self._own_row(l8, False, "Segui «prendete profitto» del canale", "Lo fa sempre, anche in perdita. Se il canale dice quanto "
                   "(«chiudete metà») chiude quello, partendo dalle entrate peggiori; se non lo dice, quanto scegli qui sotto. "
                   "Spento: non chiude niente, ma il pareggio o il nuovo SL dello stesso messaggio seguono le loro "
                   "impostazioni.", self.sw_partial)
 
         def spin(lo, hi, value, suffix=""):
-            sp = QSpinBox()
+            sp = CalmInt()
             sp.setRange(lo, hi)
             sp.setSuffix(suffix)
             sp.setValue(int(value))
@@ -2342,7 +2358,7 @@ class SettingsDialog(QDialog):
         self.sp_take_lv = spin(1, 10, s["take_levels"])
         self.sp_take_pct = spin(1, 100, s["take_percent"], " %")
         self.sp_take_min = spin(0, 240, s["take_again_min"], " minuti")
-        self.cb_take_tp = QComboBox()
+        self.cb_take_tp = CalmCombo()
         for v, t in (("far", "Il più lontano"), ("near", "Il più vicino")):
             self.cb_take_tp.addItem(t, v)
         self.cb_take_tp.setCurrentIndex(max(0, self.cb_take_tp.findData(s["take_tp_first"])))
@@ -2350,14 +2366,14 @@ class SettingsDialog(QDialog):
         tk = QVBoxLayout(self.take_wrap)
         tk.setContentsMargins(0, 0, 0, 0)
         tk.setSpacing(14)
-        self._row(tk, "Livelli da togliere", "Se hai entrate a livelli diversi: quanti ne chiude ogni volta, dal peggiore. Se "
+        self._row(tk, "«Take profits»: livelli da togliere", "Se hai entrate a livelli diversi: quanti ne chiude ogni volta, dal peggiore. Se "
                   "sono tutti quelli aperti chiude tutto il trade. Vale anche per «chiudete le entrate peggiori», che però "
                   "ne lascia sempre uno.", self.sp_take_lv)
-        self._row(tk, "Percentuale da togliere", "Se sono tutte allo stesso livello: quanto chiude ogni volta. 100 = tutto.",
+        self._row(tk, "«Take profits»: percentuale da togliere", "Se sono tutte allo stesso livello: quanto chiude ogni volta. 100 = tutto.",
                   self.sp_take_pct)
-        self._row(tk, "Quale TP chiude prima", "Le posizioni da 0,01 non si dividono: ne chiude alcune intere, cominciando "
+        self._row(tk, "«Take profits»: quale TP chiude prima", "Le posizioni da 0,01 non si dividono: ne chiude alcune intere, cominciando "
                   "da questo TP. Una sola da 0,01 resta aperta.", self.cb_take_tp)
-        self._row(tk, "Può rifarlo dopo", "Se il canale lo riscrive prima, sullo stesso trade non chiude altro. 0 = lo fa ogni "
+        self._row(tk, "«Take profits»: può rifarlo dopo", "Se il canale lo riscrive prima, sullo stesso trade non chiude altro. 0 = lo fa ogni "
                   "volta.", self.sp_take_min)
         l8.addWidget(self.take_wrap)
         self.take_wrap.setVisible(s["follow_partial"])
@@ -2423,6 +2439,7 @@ class SettingsDialog(QDialog):
         t, d, *_ = self.LOT_SPEC[self._lot_mode]
         self.lbl_lot_title.setText(t)
         self.lbl_lot_desc.setText(d)
+        self.lot_wrap.setVisible(self._lot_mode != "fixed")      # il lotto fisso si sceglie nel piano
 
     def trading_values(self) -> dict:
         """Valori della pagina Trading (solo queste chiavi vengono salvate)."""
@@ -3026,13 +3043,13 @@ class SettingsDialog(QDialog):
         lay.addWidget(c1)
         c2, l2 = _card(spacing=14)
         l2.addWidget(_label("COME LAVORA", "section"))
-        self.cb_claude = QComboBox()
+        self.cb_claude = CalmCombo()
         for v, t in (("on", "Sempre: decide lui"), ("watch", "Solo a guardare"), ("off", "Spento")):
             self.cb_claude.addItem(t, v)
         self.cb_claude.setCurrentIndex(max(0, self.cb_claude.findData(s.get("claude_mode", "on"))))
         self._row(l2, "Claude legge i messaggi", "«Sempre»: ogni messaggio aspetta la sua risposta, anche i segnali. «Solo a "
                   "guardare»: scrive nell'Attività cosa farebbe, ma decide il programma.", self.cb_claude)
-        self.sp_claude = QSpinBox()
+        self.sp_claude = CalmInt()
         self.sp_claude.setRange(3, 60)
         self.sp_claude.setSuffix(" secondi")
         self.sp_claude.setValue(int(s.get("claude_timeout", 15)))
@@ -3067,7 +3084,7 @@ class SettingsDialog(QDialog):
         s = self.s
         c, l = _card(spacing=14)
         l.addWidget(_label("GESTIONE DEL RISCHIO · SPERIMENTALE", "section"))
-        self.cb_risk = QComboBox()
+        self.cb_risk = CalmCombo()
         for v, t in (("off", "Spenta"), ("watch", "Solo a guardare"), ("on", "Accesa")):
             self.cb_risk.addItem(t, v)
         self.cb_risk.setCurrentIndex(max(0, self.cb_risk.findData(s["claude_risk"])))
@@ -3078,7 +3095,7 @@ class SettingsDialog(QDialog):
         w = QVBoxLayout(self.risk_wrap)
         w.setContentsMargins(0, 0, 0, 0)
         w.setSpacing(14)
-        self.sp_risk = QDoubleSpinBox()
+        self.sp_risk = CalmSpin()
         self.sp_risk.setRange(0.1, 20)
         self.sp_risk.setDecimals(1)
         self.sp_risk.setSingleStep(0.5)
@@ -3110,20 +3127,20 @@ class SettingsDialog(QDialog):
     def _diary_cards(self, lay):
         c, cl = _card(spacing=10)
         head = QHBoxLayout()
-        head.addWidget(_label("LE TUE REGOLE", "section"))
+        head.addWidget(_label("COSA GLI HAI INSEGNATO", "section"))
         head.addStretch(1)
         cl.addLayout(head)
         self.lbl_rules = _label("", "muted", wrap=True)
         cl.addWidget(self.lbl_rules)
-        self.rules_box = QVBoxLayout()
-        self.rules_box.setSpacing(6)
-        cl.addLayout(self.rules_box)
+        self.taught_box = QVBoxLayout()
+        self.taught_box.setSpacing(6)
+        cl.addLayout(self.taught_box)
         lay.addWidget(c)
         c, cl = _card(spacing=10)
         head = QHBoxLayout()
         head.addWidget(_label("DIARIO", "section"))
         head.addStretch(1)
-        self.cb_day = QComboBox()
+        self.cb_day = CalmCombo()
         self.cb_day.currentIndexChanged.connect(lambda _i: self._diary_show(reset=True))
         head.addWidget(self.cb_day)
         head.addWidget(_btn("Copia per Claude", self.diary_copy))
@@ -3142,7 +3159,7 @@ class SettingsDialog(QDialog):
         w = QWidget()
         h = QHBoxLayout(w)
         h.setContentsMargins(0, 0, 0, 0)
-        self.cb_past = QComboBox()
+        self.cb_past = CalmCombo()
         for n in (20, 50, 100, 500):
             self.cb_past.addItem(f"Ultimi {n}", n)
         self.cb_past.setCurrentIndex(3)
@@ -3169,13 +3186,13 @@ class SettingsDialog(QDialog):
         self._diary_tick()
 
     def _rules_show(self):
-        while self.rules_box.count():
-            w = self.rules_box.takeAt(0).widget()
+        while self.taught_box.count():
+            w = self.taught_box.takeAt(0).widget()
             if w:
                 w.deleteLater()
         rules = self.engine.diary.rules
         self.lbl_rules.setText("Claude le segue a ogni messaggio. Puoi cambiarle qui; se svuoti la riga la regola si toglie."
-                               if rules else "Ancora nessuna. Nascono dal diario qui sotto, quando segni «Sbagliato».")
+                               if rules else "Ancora niente. Nasce dal diario qui sotto, quando segni «Sbagliato».")
         for i, r in enumerate(rules):
             w = QWidget()
             h = QHBoxLayout(w)
@@ -3187,7 +3204,7 @@ class SettingsDialog(QDialog):
             h.addWidget(_label(f"{i + 1}.", "muted"))
             h.addWidget(ed, 1)
             h.addWidget(_btn("Togli", lambda _c=False, i=i: self._rule_changed(i, ""), "small"))
-            self.rules_box.addWidget(w)
+            self.taught_box.addWidget(w)
 
     def _rule_changed(self, i, text):
         rules = self.engine.diary.rules

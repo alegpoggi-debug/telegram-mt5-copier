@@ -293,6 +293,8 @@ def main():
         cb.setCurrentIndex(cb.findData(v))
         cb.activated.emit(cb.currentIndex())
     shown = lambda step, fid: d.plan_rows[step]["cells"][fid]["cb"].currentData()      # noqa: E731
+    here = lambda box, i: d.stack.widget(i).isAncestorOf(box.parentWidget())      # noqa: E731
+    check(here(d.plan_rules_box, 0) and here(d.taught_box, d.PAGES.index("Claude")) and d.plan_rules_box is not d.taught_box, "ogni elenco nella sua pagina")
     had = eng.settings["follow_close"]
     pick("close", None, "no" if had else "yes")
     check(eng.settings["follow_close"] is not had and "Salvato" in d.plan_msg.text() and shown("close", ch) == "come", "una scelta vale subito, e il canale la segue")
@@ -424,7 +426,7 @@ def main():
     d._diary_tick()
     check(d.diary_rows[0] is row and row.note.text() == "non chiudere sotto 2 $", "mentre scrivi il diario non si aggiorna")
     row._vote(False)
-    check([r["text"] for r in eng.diary.rules] == ["non chiudere sotto 2 $"] and d.rules_box.count() == 1, "regola creata")
+    check([r["text"] for r in eng.diary.rules] == ["non chiudere sotto 2 $"] and d.taught_box.count() == 1, "regola creata")
     d._diary_tick()
     check(d.diary_rows[0].e["text"] == "altro", "poi si aggiorna")
     d.sw_diary.setChecked(True)
@@ -434,7 +436,7 @@ def main():
     check(not d.has_unsaved(), "il diario si salva da solo")
     d._rule_changed(0, "")
     QTest.qWait(30)
-    check(not eng.diary.rules and d.rules_box.count() == 0, "regola tolta dalla lista")
+    check(not eng.diary.rules and d.taught_box.count() == 0, "regola tolta dalla lista")
     # messaggi di prima, riletti per prova
     rp = eng.replay
     started = []

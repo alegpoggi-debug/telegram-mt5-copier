@@ -112,6 +112,17 @@ async def main():
     p.drop("take_percent")
     check(p.changed and p.save() and not e.settings["channel_sets"], "e si tolgono")
 
+    # 4.08: spenta la sua, non torna fuori quella per tutti
+    await fresh({"on": "price", "at": {"tp": 1}, "do": "breakeven"}, {"on": "price", "at": {"tp": 1}, "do": "part", "percent": 50, "cid": CID, "cname": "GTMoFx"})
+    p = new()
+    p.choose("tp1", "hold")
+    check(p.save() and new().values()["tp1"] == "hold" and rules.rows[0]["active"], "«Lascio tutto» è davvero niente", rules.rows)
+    await fresh(be_on_tp1=True, be_tp_n=1, follow_breakeven=False)
+    was = e.settings.get()
+    p = new(None)
+    p.choose("say", "yes")
+    check(p.save() and e.settings.get() != was and p.undo() and e.settings.get() == was, "annulla rimette anche il pareggio di prima")
+
     # una frase che vale per un canale solo
     got = {}
     e.buddy.on = lambda: True

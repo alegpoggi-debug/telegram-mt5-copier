@@ -1,5 +1,12 @@
-4.07
-«Il mio piano» è una pagina sola: tutti i canali e ognuno affiancati, con le tue regole sotto.
+4.08
+Corretti gli elenchi delle regole, e «Altre impostazioni» senza doppioni.
+- Le regole del piano e quelle insegnate a Claude si mescolavano: una lista finiva nella pagina dell'altra. Adesso ognuna sta al suo posto. In «Claude» si chiama «Cosa gli hai insegnato».
+- Se per un canale spegnevi una scelta, poteva tornare fuori quella per tutti. Corretto.
+- «Annulla la scelta» in un caso non rimetteva il pareggio di prima. Corretto.
+- Menu e numeri non cambiano più da soli quando ci passi sopra scorrendo la pagina.
+- «Altre impostazioni»: via le cose che scegli già in «Il mio piano».
+
+Nella 4.07 («Il mio piano» è una pagina sola: tutti i canali e ognuno affiancati, con le tue regole sotto):
 - Per ognuno dei 7 punti vedi un menu per «Tutti i canali» e uno per ogni canale. «Come tutti» = segue la scelta generale.
 - Le regole scritte a parole sono nella stessa pagina: prima quelle per tutti, poi quelle di ogni canale. Non c'è più una pagina a parte.
 - Quando scrivi una regola scegli per chi vale. Prima valeva sempre per tutti, e se un canale ne aveva già una sua la tua non scattava mai.

@@ -34,6 +34,8 @@ SEEN = {"fixed_lot", "tp_pick", "max_tps", "multi_tp_mode", "be_on_tp1", "be_tp_
 KEYS = {"tps": TOGETHER[1], "tp1": TOGETHER[2], "say": TOGETHER[2], "add": {"follow_add_entry"}, "back": {"close_top_mode"}, "half": {"follow_partial"},
         "close": {"follow_close"}}               # le impostazioni di ogni punto
 
+ON = ("price", "message", "add_entry", "take", "breakeven", "close")
+
 
 def kind(r: dict) -> str | None:
     """Il punto di cui parla una regola."""
@@ -154,14 +156,10 @@ class Plan:
             self.s[k] = v
             self.sets[k] = v
 
-    def _swap(self, old: list, new: list):
-        """Spegne le regole di prima e accende quelle della scelta."""
-        slots = {self.eng.rules.slot(R.make(r)[0]) for r in new}
-        for r in old:
-            if self.cid is not None and r.get("cid") is None:      # per tutti: qui smette di valere, per gli altri canali resta
-                if self.eng.rules.slot(r) not in slots:
-                    r["not"] = sorted({*(r.get("not") or []), str(self.cid)})
-            else:
+    def _swap(self, step: str, new: list):
+        """Spegne le regole di prima su questo punto e accende quelle della scelta."""
+        for r in [r for r in self._on(*ON) if kind(r) == step]:
+            if self.cid is None or r.get("cid") is not None:
                 r["active"] = False
                 if r in self.born:
                     self.born.remove(r)
@@ -177,6 +175,10 @@ class Plan:
                 {"cid": self.cid, "cname": self.name, "pack": True} if self.cid is not None else {}))
             self.rows.append(d)
             self.born.append(d)
+        if self.cid is not None:                 # spenta o cambiata la sua, non deve tornare fuori quella per tutti: qui smette di valere, per gli altri resta
+            for r in self._on(*ON):
+                if r.get("cid") is None and kind(r) == step:
+                    r["not"] = sorted({*(r.get("not") or []), str(self.cid)})
 
     def choose(self, step: str, v: str):
         """Una scelta. Se non si può fare solleva Blocked e non cambia niente."""
@@ -228,28 +230,28 @@ class Plan:
             tp1, say = (v, now["say"]) if step == "tp1" else (now["tp1"], v)
             rules = self._tp1()
             if step == "say":
-                self._swap(self._on("breakeven"), [])
+                self._swap("say", [])
             if tp1 == MINE and rules:            # al TP1 fa una cosa sua: si cambia solo cosa fare quando lo scrive Mo
                 self._set(follow_breakeven=say == "yes")
                 return
             both = tp1 == "be" and say == "yes"  # da solo e anche quando lo dice: il «da solo» diventa una regola, perché l'impostazione è una sola
-            self._swap(rules, [BE1] if both else [])
+            self._swap("tp1", [BE1] if both else [])
             self._set(be_on_tp1=tp1 == "be" and not both, be_tp_n=1, be_after_points=0, follow_breakeven=say == "yes")
         elif step == "add":
             old = self._adds()
             lot = next((r["lot"] for r in old if r.get("lot")), None)
             says = next((r["if"]["says"] for r in old if r["if"].get("says")), ZONE)
-            self._swap(old, [dict({"on": "message", "if": {"says": says}, "do": "add", "tps": ADDS[v]}, **({"lot": lot} if lot else {}))] if v in ADDS else [])
+            self._swap("add", [dict({"on": "message", "if": {"says": says}, "do": "add", "tps": ADDS[v]}, **({"lot": lot} if lot else {}))] if v in ADDS else [])
             self._set(follow_add_entry=v != "no")
         elif step == "back":
-            self._swap(self._back(), {"swap": [SHUT, EVEN], "shut": [SHUT]}.get(v, []))
+            self._swap("back", {"swap": [SHUT, EVEN], "shut": [SHUT]}.get(v, []))
             if self.s["close_top_mode"] == "back":
                 self._set(close_top_mode="off")
         elif step == "half":
-            self._swap(self._on("take"), [WORST, FAR] if v == "smart" else [])
+            self._swap("half", [WORST, FAR] if v == "smart" else [])
             self._set(follow_partial=v != "no")
         elif step == "close":
-            self._swap(self._on("close"), [])
+            self._swap("close", [])
             self._set(follow_close=v == "yes")
 
     def lot(self, v: float):
@@ -363,6 +365,8 @@ class Plan:
         elif self.sets:
             one_breakeven(self.s, self.sets)
             eng.settings.update({k: self.s[k] for k in self.sets})
+            now = eng.settings.get()             # il pareggio sono quattro impostazioni: può essere cambiata anche un'altra
+            self.was = ({k: v for k, v in self.live.items() if now.get(k) != v}, self.was[1])
         old = self._state(rules.rows)
         self._put(flip)
         rules.rows += self.born
