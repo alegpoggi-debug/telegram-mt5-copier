@@ -13,40 +13,43 @@
       <div>
         <div class="small"><span id="dot" class="dot"></span><span id="where">Oro</span></div>
         <div id="price" class="price">—</div>
-        <div id="move" class="small"></div>
       </div>
       <div class="right">
         <div class="small">Oggi</div>
         <div id="today" class="today">—</div>
-        <div id="equity" class="small"></div>
       </div>
     </header>
-    <div id="warn" hidden></div>
     <div id="chart"><div id="empty">Carico il grafico…</div></div>
     <nav id="tfs"></nav>
-    <div id="trades"></div>
   </section>
-  <section id="talk">
-    <div id="chat" class="page">
+  <section id="panel">
+    <div id="warn" hidden></div>
+    <div id="trade" class="page">
+      <div id="now"></div>
+      <h2>Novità</h2>
+      <div id="news"></div>
+      <button id="pause" class="wide"></button>
+    </div>
+    <div id="mo" class="page" hidden>
+      <div class="head"><h1>Mo</h1><div id="only"><button data-all="0">Ordini</button><button data-all="1">Tutto</button></div></div>
+      <div id="days"></div>
+      <div id="cards"></div>
+    </div>
+    <div id="chat" class="page" hidden>
       <div id="feed"></div>
-      <button id="down" hidden aria-label="Vai in fondo">↓</button>
       <form id="write">
         <input id="text" type="text" placeholder="Scrivi a Claude…" autocomplete="off" enterkeyhint="send" maxlength="1500">
         <button type="submit" aria-label="Manda">↑</button>
       </form>
     </div>
-    <div id="mo" class="page" hidden>
-      <h1>Messaggi di Mo</h1>
-      <div id="days"></div>
-      <div id="only"><button data-all="0">Solo ordini</button><button data-all="1">Tutti</button></div>
-      <div id="cards"></div>
-    </div>
     <nav id="tabs">
-      <button data-tab="chat"><svg viewBox="0 0 24 24"><path d="M7 4v4M7 14v5M5 8h4v6H5zM16 5v3M16 15v4M14 8h4v7h-4z"/></svg><span class="tel">Grafico</span><span class="pad">Chat</span></button>
-      <button data-tab="mo"><svg viewBox="0 0 24 24"><path d="M4 5h16v11H10l-4 4v-4H4zM8 9h8M8 12h5"/></svg><span>Mo</span></button>
+      <button data-tab="trade"><svg viewBox="0 0 24 24"><path d="M7 4v4M7 14v5M5 8h4v6H5zM16 5v3M16 15v4M14 8h4v7h-4z"/></svg><span>Trade</span></button>
+      <button data-tab="mo"><svg viewBox="0 0 24 24"><path d="M4 12a8 8 0 0 1 13-6M7 12a5 5 0 0 1 8-3.8M12 12l0 .01M12 15v5"/></svg><span>Mo</span></button>
+      <button data-tab="chat"><svg viewBox="0 0 24 24"><path d="M4 5h16v11H10l-4 4v-4H4zM8 9h8M8 12h5"/></svg><span>Claude</span></button>
     </nav>
   </section>
 </div>
+<button id="toast" hidden></button>
 <div id="shade" hidden></div>
 <div id="sheet" hidden></div>
 <script src="/charts.js"></script>

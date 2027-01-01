@@ -15,6 +15,7 @@ import time
 
 from .channels import HUSTLE, is_hustle, ratio
 from .claude_reader import RECENT, RECENT_HOURS
+from .moves import LATE
 from .radar import levels
 from .settings import for_channel
 from .story import Story
@@ -62,6 +63,7 @@ class Tape:
         self.candles = candles or (lambda _t: ([], 60))
         self.story, self.hustle = story or (lambda _t: None), hustle
         self.s, self.trades, self.waiting, self.recent = s, [], None, []
+        self.late = None                       # l'ultimo trade, se dopo il TP1 si è chiuso da solo a pareggio
 
     def context(self, now: float, reply: str | None) -> dict:
         self.advance(now)
@@ -127,6 +129,7 @@ class Tape:
             even = all(g * (p["sl"] - p["price_open"]) >= -0.5 for p in hit)
             names = st._names(hit)
             st.pos = [p for p in st.pos if p not in hit]
+            t["even"] = even and not st.pos
             out.append(f"il prezzo torna {'al pareggio' if even else 'allo SL'}: si chiude {names}" + (" in perdita." if not even else ".") + (st._left() if st.pos else ""))
         for n in range(st.seen + 1, len(st.tps) + 1):
             if st.pos and g * (hi - st.tps[n - 1]) >= 0:
@@ -185,8 +188,30 @@ class Tape:
     def _settle(self, t: dict):
         if not t["st"].pos:
             self.trades = [x for x in self.trades if x is not t]
+            self.late = t if t.pop("even", False) and t["st"].seen == 1 and len(t["st"].tps) > 1 else None
         else:
             t["sl"] = t["st"].pos[0]["sl"]
+
+    def _again(self, r: dict, now: float):
+        """Niente di aperto e Mo aggiunge: come moves.late. None = non è il caso."""
+        t, go = self.late, []
+        if t is not None:
+            go = [x for x in t["st"].rules if x["on"] in ("message", "add_entry") and x["do"] == "add" and (x["id"] in (r.get("own") or []) or x["on"] == r["kind"])]
+        if not go:
+            return None
+        st, self.late = t["st"], None
+        g, rest = st.sgn, [b for b in t["bars"][t["i"]:] if b[0] + t["step"] <= now]
+        if t.get("said") or st.added or now - t["t"] > LATE or any(
+                g * ((b[2] if g > 0 else b[3]) - st.tps[1]) >= 0 or g * ((b[3] if g > 0 else b[2]) - st.sl0) <= 0 for b in rest):
+            return "Niente: quel trade era già finito", False
+        t["i"] += len(rest)
+        st.price = rest[-1][4] if rest else st.price
+        text = st.again(go[0])
+        if not st.pos:
+            return text, False
+        t.update(once=set(), dip=0.0)
+        self.trades.append(t)
+        return "Avrebbe fatto: " + text, True
 
     def _follow(self, r: dict, last: dict, hit: int, now: float) -> tuple[str, bool | None]:
         """Cosa succede alle posizioni ricostruite. (…, None) = il resto lo dice la strada di sempre."""
@@ -246,7 +271,7 @@ class Tape:
 
     def _open(self, r, now):
         tps = [x for x in r.get("tps") or [] if isinstance(x, (int, float))]
-        self.waiting = None
+        self.waiting = self.late = None
         self.trades.append({"t": now, "side": r.get("side"), "symbol": r.get("symbol") or "XAUUSD", "entry": r.get("entry"),
                             "entry2": r.get("entry2"),
                             "sl": r.get("sl"), "tps": tps, "seen": 0, "took": None, "st": None})
@@ -262,6 +287,14 @@ class Tape:
             m = None
         if last and m:
             last["seen"] = max(last["seen"], min(len(last["tps"]), int(m.group(1))))
+        if k in ("breakeven", "close") or r.get("also_breakeven"):
+            for t in (last, self.late):
+                if t:
+                    t["said"] = True
+        if not last and k != "signal":
+            got = self._again(r, now)
+            if got:
+                return got
         if k == "signal":
             if r.get("sl") is None:
                 self.waiting = {"t": now, "text": text, "r": r}

@@ -89,29 +89,30 @@ class Notifier:
         s = s or self.engine.settings.get()
         return bool(s.get("notify_enabled") and s.get("notify_bot_token") and s.get("notify_chat_id"))
 
-    async def send(self, text: str, s=None, buttons: list | None = None) -> bool:
+    async def send(self, text: str, s=None, buttons: list | None = None, short: str | None = None) -> bool:
+        """Una novità, detta una volta sola: se stai usando l'app la vedi lì (short: solo i fatti) e su Telegram non arriva."""
         s = s or self.engine.settings.get()
         phone = self.engine.iphone
+        try:
+            seen = phone.news(short or text, buttons)
+            if seen and (not self.telegram(s) or await phone.read(seen)):
+                return True
+        except Exception:       # noqa: BLE001 - l'app non deve mai fermare le notifiche
+            log.exception("app iPhone")
         if not self.telegram(s):
-            phone.told(text, buttons)
-            return phone.on
+            return False
         data = {"chat_id": s["notify_chat_id"], "text": text, "parse_mode": "HTML", "disable_web_page_preview": "true"}
         if buttons and s.get("notify_chat", True):     # pulsanti dell'assistente (grafico, pareggio, chiudi)
             data["reply_markup"] = json.dumps({"inline_keyboard": buttons})
-        told = False
         try:
             res = await asyncio.to_thread(self.post, s["notify_bot_token"], "sendMessage", data)
             ok = bool(res.get("ok"))
-            phone.told(text, buttons, ("tg", (res.get("result") or {}).get("message_id")))
-            told = True
             if not ok:
                 raise RuntimeError(res.get("description", "errore"))
             self._warned = False
             return True
         except Exception as e:      # noqa: BLE001 - una notifica non deve mai fermare il programma
             log.warning("notifica non inviata: %s", e)
-            if not told:
-                phone.told(text, buttons)            # Telegram non risponde: nell'app arriva lo stesso
             if not self._warned:
                 self._warned = True
                 self.engine.ui.on_log(f"Notifica Telegram non inviata: {e}", "warn")
@@ -194,7 +195,7 @@ class Notifier:
                     + (f"; lotti e TP scelti per tenere basso il rischio: {why}" if why else "")
                     + (f"; {len(orders) - len(opened)} posizioni non aperte (rifiutate da MetaTrader)" if len(orders) > len(opened) else "")
                     + f". Messaggio di {who(sig.get('channel'))}: «{' '.join(str(sig.get('text') or '').split())[:300]}»")
-            line = "\n".join([lines[0]] + lines[2:4] + ([quote(sig["text"], 5)] if sig.get("text") else []))
+            line = "\n".join([lines[0]] + lines[2:4])       # senza il testo di Mo: ce l'hai già nel suo canale
             self.engine.buddy.event(fact, line, "\n".join(lines), buttons)
             return
         await self.send("\n".join(lines), s, buttons)

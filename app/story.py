@@ -209,8 +209,8 @@ class Story:
     def _add(self, tpns: list, lot: float) -> str:
         if self.added:
             return "Non ne aggiungo altre: una volta sola per trade."
-        if self.price is not None and self.pos:             # come engine._add_now: solo se conviene davvero
-            best, sl = min((p["price_open"] for p in self.pos), key=lambda x: self.sgn * x), self.pos[0]["sl"]
+        if self.price is not None:                          # come engine._add_now: solo se conviene davvero
+            best, sl = min([p["price_open"] for p in self.pos] or [self.entry], key=lambda x: self.sgn * x), self.pos[0]["sl"] if self.pos else self.sl0
             if self.sgn * (best - self.price) < max(abs(best - self.sl0) * 0.15, 0.1):
                 return f"Non aggiungo niente: il prezzo ({_p(self.price)}) non è più conveniente della prima entrata ({_p(best)})."
             if self.sgn * (self.price - sl) < 1:
@@ -290,6 +290,14 @@ class Story:
             return go[0]["if"]["says"]["words"][0], " ".join(self._fire(go[:1], better=True))
         return "placed my last entries here", self.message("add_entry")
 
+    def again(self, r: dict) -> str:
+        """TP1 preso, il resto chiuso a pareggio, e il canale aggiunge (come moves.late)."""
+        self.shown.add(r["id"])
+        text = self._add(r["tps"], r.get("lot") or self.lot)
+        if self.pos:
+            self.seen = 0
+        return text
+
     # ---------------------------------------------------------------- il racconto
     def tell(self) -> list[tuple[str, list[tuple[str, str]]]]:
         """[(titolo, [(quando, cosa faccio)])]"""
@@ -314,6 +322,16 @@ class Story:
                 if t:
                     down.append((f"Il prezzo tocca il TP{n}", t))
         out.append(("SE PRIMA VA CONTRO", down))
+
+        more = [r for r in self.rules if r["on"] in ("message", "add_entry") and r["do"] == "add"]
+        self.open()
+        t = self.touch(1)
+        if more and len(self.tps) > 1 and self.pos and all(self.sgn * (p["sl"] - p["price_open"]) >= 0 for p in self.pos):
+            late = [("Il prezzo tocca il TP1", t), (f"Torna all'entrata ({_p(self.entry)})", f"Si chiude a pareggio {self._names(self.pos)}.")]
+            self.pos = []
+            late += [(f"Va a {_p(self.low)} e {who} aggiunge", self.again(more[0])),
+                     (f"Ma se {who} aveva già scritto «set breakeven», o il prezzo era arrivato al TP2", "Non aggiungo niente: quel trade è finito.")]
+            out.append(("SE PRENDE IL TP1 E POI TORNA INDIETRO", late))
 
         says = []
         ruled = any(r["on"] == "take" and "who" in r for r in self.rules)

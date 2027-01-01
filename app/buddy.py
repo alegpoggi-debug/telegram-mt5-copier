@@ -536,17 +536,28 @@ class Buddy:
             facts += ["(grafico) " + x for x in self.gold.facts(d, short=True)] if d else []
         say = await self.words(facts, extra)
         if say is None:
-            for e in batch:
-                await n.send(e["plain"], None, e["buttons"])
+            for e in {e["plain"]: e for e in batch}.values():
+                await n.send(e["plain"], None, e["buttons"], short=e["line"])
             return
-        lines = [e["line"] for e in batch]
+        lines = self.brief(batch)
         today = self.slots()[0].get("OGGI")
         if extra and today:
             lines.append(f"Oggi: {today}")
         btn = [e["buttons"] for e in batch if e["buttons"]]
         await n.send(html.escape(say, False) + "\n\n" + "\n".join(lines), None,
                      btn[0] if len(btn) == 1 else [[{"text": "📂 Operazioni aperte", "callback_data": "p:list"}]]
-                     if btn and self.eng.my_positions() else None)
+                     if btn and self.eng.my_positions() else None, short="\n".join(lines))
+
+    @staticmethod
+    def brief(batch: list[dict]) -> list[str]:
+        """I fatti, uno per riga: più posizioni chiuse insieme stanno in una riga sola e niente si ripete."""
+        shut = [e for e in batch if e["result"] is not None]
+        lines = [e["line"] for e in batch if len(shut) < 2 or e["result"] is None]
+        if len(shut) > 1:
+            v = sum(e["result"] for e in shut)
+            lines.append(f"{'✅' if v > 0.005 else '❌' if v < -0.005 else '⚪️'} <b>Chiuse {len(shut)} posizioni {money(v, shut[0]['ccy'])}</b>\n"
+                         + " · ".join(money(e["result"], e["ccy"]) for e in shut))
+        return list(dict.fromkeys(lines))
 
     def channel_did(self, r: dict, text: str, results: list, read: str, name: str = "Mo"):
         """Il canale ha chiesto qualcosa: cosa ne ha fatto il programma. Commenti, doppioni e cose spente non si raccontano."""

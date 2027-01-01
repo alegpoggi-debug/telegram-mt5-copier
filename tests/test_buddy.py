@@ -162,7 +162,7 @@ async def bot(L):
     check(await wait(lambda: sent), "chiusura: scrive")
     await asyncio.sleep(0.6)
     t = sent[0]["text"]
-    check(len(sent) == 1 and t.count("Chiusa BUY") == 2 and "{" not in t and "€" in t and "Oggi:" in t, "due chiusure, un messaggio", sent)
+    check(len(sent) == 1 and "Chiuse 2 posizioni" in t and t.count("Chius") <= 2 and "{" not in t and "€" in t and "Oggi:" in t, "due chiusure, un messaggio", sent)
     seen = Fake.seen[-1]
     check("€" not in seen and "10000" not in seen and str(L.ea.login) not in seen and "Demo-Server" not in seen, "a Claude niente soldi né conto", seen)
     # Claude sbaglia o non c'è → notifica di sempre

@@ -98,6 +98,61 @@ async def main():
     await L.tick(2001)
     await L.tick(2003.5)
     check(sls() == [2000], "e resta lì")
+    # --- TP1 preso, l'altra chiusa a pareggio, poi scende e Mo aggiunge (4.06)
+    e.radar.bars, e.radar.clock = lambda *_a: later((tape, 60)), lambda: later(None)
+    tape: list = []
+
+    async def later(x):
+        return x
+
+    async def even(*extra, sig=A, top=2003.2, low=1996.0, before=None, hand=False):
+        """Fino a quando non resta niente aperto."""
+        g = 1 if sig is A else -1
+        q = lambda x: x if g > 0 else 4000 - x      # noqa: E731
+        await fresh(BE1, ADD, BACK1, BACK2, *extra, sig=sig)
+        own[2] = "of the zone"
+        hit(q(2003))
+        await L.tick(q(2003.0))
+        if before:
+            await L.send(before)
+        await L.tick(q(2000.05))
+        if hand:
+            await e.close([p["ticket"] for p in L.pos()], 100)
+        L.ea.positions.clear()
+        await L.tick(q(2000.0))
+        await L.tick(q(1996.5))
+        now = time.time()
+        tape[:] = [(now - 60 * i, q(1999), max(q(top), q(low)), min(q(top), q(low)), q(1997)) for i in (1, 0)]
+        n = len(L.ui.logs)
+        await L.send(ZONE if g > 0 else "At the top of the zone, use proper risk management")
+        return say(n)
+    said = await even()
+    check([p["tp"] for p in L.pos()] == [2003, 2006, 2010] and sls() == [1993] * 3, "TP1 preso, il resto a pareggio, poi Mo aggiunge: tre nuove", (said, L.pos()))
+    await L.send(ZONE + " again")
+    check(len(L.pos()) == 3, "una volta sola")
+    hit(2003)
+    await L.tick(2003.0)
+    check(len(L.pos()) == 2 and all(abs(p["sl"] - p["price_open"]) < 0.11 for p in L.pos()), "e al TP1 le altre due vanno a pareggio di nuovo", L.pos())
+    said = await even(sig=SELL)
+    check([p["tp"] for p in L.pos()] == [1997, 1994, 1990] and sls() == [2007] * 3, "SELL: lo stesso", (said, L.pos()))
+    for name, kw, why in (("il prezzo era arrivato al TP2", {"top": 2006.1}, "TP2"), ("il prezzo era arrivato allo SL", {"low": 1992.9}, "Stop Loss"),
+                          ("Mo aveva detto breakeven", {"before": "Set breakeven now"}, "già detto"), ("l'hai chiusa tu", {"hand": True}, "già finito")):
+        said = await even(**kw)
+        check(not L.pos() and why in said, f"niente entrate: {name}", said)
+    said = await even()
+    L.ea.positions.clear()
+    await L.tick(1996)
+    own[2] = "of the zone"
+    await L.send(ZONE + " one more")
+    check(not L.pos(), "già rientrato una volta: basta")
+    await fresh(BE1, ADD)
+    await L.tick(1994)
+    L.ea.positions.clear()
+    await L.tick(1992.9)
+    await L.send(ZONE)
+    check(not L.pos(), "preso lo SL: non si rientra")
+    await even()
+    tape.clear()
     # il TP1 preso per un attimo solo, il prezzo è già tornato sotto
     await fresh(BE1)
     await L.tick(2002.8)

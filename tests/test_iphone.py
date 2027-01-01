@@ -106,10 +106,12 @@ async def main():
     # quello che si vede
     v = await c.live()
     raw = json.dumps(v)
-    check([x["who"] for x in v["feed"]] == ["mo"] * 3 and v["mt5"] and v["quote"]["bid"] == 4418.5, "messaggi di prima e prezzo", raw[:400])
+    check(v["feed"] == [] and v["mt5"] and v["quote"]["bid"] == 4418.5, "prezzo, e la chat è vuota: i messaggi di Mo stanno nella loro pagina", raw[:400])
     acc = e.state["account"]
     check(acc["login"] not in raw and acc["server"] not in raw and v["account"]["real"] is False, "numero di conto e server non escono")
-    check((await c.live(v["seq"], v["boot"]))["feed"] == [] and len((await c.live(v["seq"], "altro"))["feed"]) == 3,
+    ph.feed.add("io", "ciao")
+    v = await c.live()
+    check((await c.live(v["seq"], v["boot"]))["feed"] == [] and len((await c.live(v["seq"], "altro"))["feed"]) == 1,
           "manda solo le novità; se il programma è ripartito, tutto")
     r, body = await c.get("/api/candles?tf=M5")
     k = json.loads(body)["bars"]
@@ -129,9 +131,6 @@ async def main():
     await L.send(SIGNAL)
     check(len(L.pos()) == 3, "il segnale si copia come sempre", L.pos())
     v2 = await c.live(v["seq"], v["boot"])
-    who = [(x["who"], x["text"]) for x in v2["feed"]]
-    check(who[0][0] == "mo" and "4419" in who[0][1] and who[1][0] == "claude" and "BUY" in who[1][1] and "SL 4413" in who[1][1] and "3 TP" in who[1][1],
-          "prima il messaggio di Mo, poi «me ne occupo»", who)
     check(sorted(p["tp"] for p in v2["positions"]) == [4422, 4424, 4430] and all(p["sl"] == 4413 and p["gold"] for p in v2["positions"]), "trade con SL e TP")
 
     async def said(what, since):
@@ -139,14 +138,14 @@ async def main():
             x = await c.live(since, v["boot"])
             return [m for m in x["feed"] if what in m["text"]]
         return await until(look)
-    check(await said("Aperta BUY", v["seq"]), "senza bot su Telegram il racconto di Claude arriva nell'app")
+    one = await said("Aperta BUY", v["seq"])
+    check(len(one) == 1 and one[0]["who"] == "news" and "Gold buy now" not in one[0]["text"], "senza bot su Telegram: una novità sola, senza ripetere Mo", one)
     n = len(ph.feed.items)
     await L.send(SIGNAL.replace("4430", "4431"), edit=L.mid)
-    check([x for x in ph.feed.items.values() if x["who"] == "mo"][-1]["edited"] and "4431" in [x for x in ph.feed.items.values() if x["who"] == "mo"][-1]["text"],
-          "messaggio modificato: si aggiorna, non si ripete", n)
+    top = json.loads((await c.get("/api/mo?all=0"))[1])["items"]
+    check(sum("4431" in x["text"] for x in top) == 1, "messaggio modificato: nella pagina Mo c'è", n)
     await L.send("Good job team <b>& all</b>")
-    check("&lt;b&gt;&amp;" in [x for x in ph.feed.items.values() if x["who"] == "mo"][-1]["text"], "il testo del canale resta testo")
-    check(not any("Good job" in x["text"] for x in ph.feed.items.values() if x["who"] == "claude"), "per i commenti niente «me ne occupo»")
+    check(not any("Good job" in x["text"] for x in ph.feed.items.values()), "i commenti di Mo non finiscono nella chat né nelle novità")
 
     # comandi: prima la domanda, poi il sì
     q = ph.feed.seq
@@ -209,7 +208,7 @@ async def main():
     check(isinstance(res, dict), "com'è finito ogni trade", res)
     check(json.loads((await c.get("/api/mo?day=2001-01-01&all=1"))[1])["day"] == d1["day"], "un giorno che non c'è: l'ultimo")
 
-    # le regole si scrivono sul Mac (Impostazioni → Regole) o in chat, non in una pagina dell'app
+    # le regole si scrivono sul Mac (Impostazioni → Il mio piano → Regole a parole mie) o in chat, non in una pagina dell'app
     check((await c.get("/api/rules"))[0].status == 404 and not (await c.post("/api/rule", {"text": "x"}))[1].get("ok"), "niente pagina Regole sul telefono")
     q = ph.feed.seq
     await c.post("/api/say", {"text": "da ora in poi se mo scrive high risk metti metà lotto"})
@@ -234,7 +233,28 @@ async def main():
     check(len(x) == 1 and [x for m, x in sent if "tirando" in str(x)] and await said("che dici?", q), "parli su Telegram: la stessa chat si vede nell'app")
     sent.clear()
     q = ph.feed.seq
-    check(await e.notifier.send("<b>Prova</b>") and len(sent) == 1 and len(await said("Prova", q)) == 1, "una notifica va in tutti e due, una volta")
+    check(await e.notifier.send("<b>Prova</b>") and len(sent) == 1 and len(await said("Prova", q)) == 1, "app chiusa: la novità arriva su Telegram, e nell'app la ritrovi una volta")
+    sent.clear()
+    v = await c.live()
+
+    async def hand(me):                      # il telefono in mano, con l'app aperta
+        n = v["seq"]
+        while True:
+            _r, b = await c.get(f"/api/live?since={n}&boot={v['boot']}&me={me}")
+            n = json.loads(b)["seq"]
+            await asyncio.sleep(0.3)
+    for me, many, name in ((1, 0, "app aperta e in uso: su Telegram non te la riscrive"), (0, 1, "app aperta ma lasciata lì: Telegram scrive")):
+        ph.got = (0, 0.0)
+        t = asyncio.ensure_future(hand(me))
+        await asyncio.sleep(0.8)
+        sent.clear()
+        ok = await e.notifier.send(f"<b>Novità {me}</b>")
+        t.cancel()
+        check(ok and len(sent) == many and sum(f"Novità {me}" in x["text"] for x in ph.feed.items.values()) == 1, name, sent)
+    ph.got = (0, 0.0)
+    again = type(ph.feed)(ph.feed.file)
+    check([x["text"] for x in again.items.values() if x["who"] == "io"] == [x["text"] for x in ph.feed.items.values() if x["who"] == "io"]
+          and not any(x["who"] == "act" for x in again.items.values()), "il programma riparte: la chat resta")
 
     def down(*a, **k):
         raise OSError("rete assente")

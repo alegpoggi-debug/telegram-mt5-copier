@@ -106,43 +106,72 @@ class Keys:
 
 
 class Feed:
-    """La chat dell'app: messaggi di Mo, di Claude e tuoi. Ogni modifica ha un numero, il telefono chiede solo il nuovo."""
+    """Quello che l'app mostra oltre ai messaggi di Mo (che stanno nel diario): la chat con Claude («io», «claude»), le novità («news») e le
+    domande dei pulsanti («act»). Ogni modifica ha un numero, il telefono chiede solo il nuovo. Chat e novità restano anche se il programma riparte."""
 
-    def __init__(self):
+    KEEP = 3 * 86400
+
+    def __init__(self, file: Path | None = None):
         self.lock = threading.Lock()
         self.boot = uuid.uuid4().hex[:8]
         self.items: collections.OrderedDict = collections.OrderedDict()
         self.photos: collections.OrderedDict = collections.OrderedDict()
         self.seq = 0
         self.n = 0
+        self.file = file
+        self._load()
 
-    def add(self, who: str, text: str, t: float | None = None, buttons=None, ref=None, photo: bytes | None = None, name: str = "") -> str:
+    def _load(self):
+        try:
+            rows = json.loads(self.file.read_text(encoding="utf-8")) if self.file else []
+            rows = [(x["who"], str(x["text"]), float(x["t"])) for x in rows if x["who"] in ("io", "claude", "news")]
+        except (OSError, ValueError, TypeError, KeyError):
+            rows = []
+        for who, text, t in rows:
+            if time.time() - t < self.KEEP:
+                self._put(who, text, t)
+
+    def _save(self):
+        if self.file is None:
+            return
+        rows = [{"who": x["who"], "text": x["text"], "t": x["t"]} for x in self.items.values() if x["who"] != "act" and not x["photo"]][-150:]
+        try:
+            tmp = self.file.with_suffix(".tmp")
+            tmp.touch(0o600)
+            tmp.write_text(json.dumps(rows, ensure_ascii=False), encoding="utf-8")
+            tmp.replace(self.file)
+        except OSError as e:
+            log.info("chat dell'app non salvata: %s", e)
+
+    def _put(self, who, text, t=None, buttons=None, ref=None, photo=None) -> str:
+        self.seq, self.n = self.seq + 1, self.n + 1
+        i = f"f{self.n}"
+        if photo:
+            self.photos[i] = photo
+            while len(self.photos) > 12:
+                self.photos.popitem(last=False)
+        self.items[i] = {"id": i, "seq": self.seq, "who": who, "t": t or time.time(), "text": text,
+                         "buttons": buttons or [], "ref": ref, "photo": bool(photo)}
+        while len(self.items) > 300:
+            self.items.popitem(last=False)
+        return i
+
+    def add(self, who: str, text: str, t: float | None = None, buttons=None, ref=None, photo: bytes | None = None) -> str:
         with self.lock:
-            self.seq, self.n = self.seq + 1, self.n + 1
-            i = f"f{self.n}"
-            if photo:
-                self.photos[i] = photo
-                while len(self.photos) > 12:
-                    self.photos.popitem(last=False)
-            self.items[i] = {"id": i, "seq": self.seq, "who": who, "name": name, "t": t or time.time(), "text": text,
-                             "buttons": buttons or [], "ref": ref, "photo": bool(photo), "edited": False}
-            while len(self.items) > 300:
-                self.items.popitem(last=False)
+            i = self._put(who, text, t, buttons, ref, photo)
+            self._save()
             return i
 
-    def edit(self, ref, text: str, buttons=None, edited: bool = False) -> bool:
-        """ref: l'id nell'app, oppure quello del messaggio (Telegram o canale) da cui è nato."""
+    def edit(self, ref, text: str, buttons=None) -> bool:
+        """ref: l'id nell'app, oppure quello del messaggio di Telegram da cui è nato."""
         with self.lock:
             it = self.items.get(ref) if isinstance(ref, str) else next((x for x in reversed(self.items.values()) if x["ref"] == ref), None)
             if it is None:
                 return False
             self.seq += 1
-            it.update(text=text, buttons=buttons or [], seq=self.seq, edited=edited)
+            it.update(text=text, buttons=buttons or [], seq=self.seq)
+            self._save()
             return True
-
-    def has(self, ref) -> bool:
-        with self.lock:
-            return any(x["ref"] == ref for x in self.items.values())
 
     def since(self, seq: int) -> list[dict]:
         with self.lock:
@@ -153,6 +182,10 @@ class Feed:
         with self.lock:
             it = self.items.get(item)
             return bool(it) and any(b.get("data") == data for row in it["buttons"] for b in row)
+
+    def who(self, item: str) -> str:
+        with self.lock:
+            return (self.items.get(item) or {}).get("who", "")
 
 
 def buttons_of(markup) -> list:
@@ -220,19 +253,20 @@ class Phone:
     def __init__(self, engine):
         self.eng = engine
         self.keys = Keys(DATA_DIR / "iphone")
-        self.feed = Feed()
+        self.feed = Feed(DATA_DIR / "iphone" / "chat.json")
         self.server = None
         self.error = ""
         self.port = PORT
         self.seen = 0.0                  # ultima volta che il telefono si è fatto vivo
         self.typing = 0
-        self._past: set = set()
+        self.got = (0, 0.0)              # (ultima novità arrivata sul telefono che hai in mano, quando)
         self._quote: tuple = (None, 0.0)
         self._ask = None                 # un messaggio alla volta
         self._lock = threading.Lock()
         self._one = threading.Lock()
         self._bars: dict = {}
         self._res: tuple = ({}, 0.0)
+        self.web = hashlib.sha256(b"".join((WEB / n).read_bytes() for n in ("app.js", "app.css", "index.html"))).hexdigest()[:8] if WEB.exists() else ""
 
     # ---------------------------------------------------------------- acceso / spento
     @property
@@ -280,31 +314,27 @@ class Phone:
         return "copier://pair?d=" + base64.urlsafe_b64encode(json.dumps(d, separators=(",", ":")).encode()).decode().rstrip("=")
 
     # ---------------------------------------------------------------- cosa succede sul Mac → chat dell'app
-    def mo(self, cid, mid: int, text: str, edited: bool, t: float | None = None):
+    def news(self, text: str, buttons=None) -> str:
+        """È successa una cosa (aperto, chiuso, pareggio…): una riga nella pagina Trade."""
         if not self.on:
-            return
-        body, ref = html.escape(text, False), ("mo", cid, mid)
-        if edited and self.feed.edit(ref, body, edited=True) or self.feed.has(ref):
-            return
-        chans = self.eng.channels
-        self.feed.add("mo", body, t, ref=ref, name="Mo" if len(chans) <= 1 else str(chans.get(cid, "Mo")))
+            return ""
+        text = re.sub(r"\n*(?:<i>Messaggio del canale:</i>\s*)?<blockquote[\s\S]*?</blockquote>", "", text).strip()      # quello che ha scritto Mo sta nella pagina Mo
+        return self.feed.add("news", text, buttons=buttons_of(buttons))
 
-    def doing(self, r: dict, read: str, name: str = "Mo"):
-        """Prima di eseguire: due parole subito, scritte dal programma (Claude racconta dopo, l'ordine non aspetta nessuno)."""
-        if not self.on or r.get("kind") in ("none", "ignore", "tp_hit"):
-            return
-        if r["kind"] == "signal":
-            sl = f" con SL {r['sl']:g}" if r.get("sl") is not None else ""
-            n = len(r.get("tps") or [])
-            tp = f" e {n} TP" if n > 1 else f" e TP {r['tps'][0]:g}" if n else ""
-            say = f"⚡ Capo, {name} chiama un <b>{str(r['side']).upper()}</b>{sl}{tp}: me ne occupo subito."
-        else:
-            what = re.sub(r"^(Gestione|Livelli):\s*", "", read)
-            say = f"⚡ Capo, {name} chiede: <b>{html.escape(what, False)}</b>. Me ne occupo."
-        self.feed.add("claude", say)
+    async def read(self, item: str) -> bool:
+        """L'hai già vista nell'app? Solo se la stai usando adesso: allora su Telegram non te la riscrive."""
+        it = self.feed.items.get(item)
+        if it is None or time.time() - self.got[1] > 4:
+            return False
+        end = time.monotonic() + 4
+        while time.monotonic() < end:
+            if self.got[0] >= it["seq"]:
+                return True
+            await asyncio.sleep(0.1)
+        return False
 
     def told(self, text: str, markup=None, ref=None):
-        """Un messaggio del bot: compare anche nell'app."""
+        """Una risposta del bot su Telegram: la stessa chat si vede nell'app."""
         if self.on:
             self.feed.add("claude", text, buttons=buttons_of(markup), ref=ref)
 
@@ -318,7 +348,7 @@ class Phone:
         if not HERE.get():
             return None
         if method == "sendMessage":
-            i = self.feed.add("claude", data.get("text", ""), buttons=buttons_of(data.get("reply_markup")))
+            i = self.feed.add("act" if HERE.get() == "act" else "claude", data.get("text", ""), buttons=buttons_of(data.get("reply_markup")))
             return {"ok": True, "result": {"message_id": i}}
         if method == "editMessageText":
             self.feed.edit(data.get("message_id"), data.get("text", ""), buttons_of(data.get("reply_markup")))
@@ -336,17 +366,12 @@ class Phone:
     def photo(self, png: bytes, caption: str) -> dict:
         return {"ok": True, "result": {"message_id": self.feed.add("claude", caption or "", photo=png)}}
 
-    def _load_past(self):
-        for cid, rows in list(self.eng.past.items()):
-            if cid not in self._past:
-                self._past.add(cid)
-                for m in rows[-25:]:
-                    self.mo(cid, m["id"], m["text"], False, m["t"])
-
     # ---------------------------------------------------------------- quello che chiede il telefono (thread del servizio)
-    def live(self, since: int, boot: str) -> dict:
+    def live(self, since: int, boot: str, me: bool = False) -> dict:
+        """me: l'app è davanti a te e l'hai toccata da poco."""
         self.seen = time.time()
-        self._load_past()
+        if me and boot == self.feed.boot:
+            self.got = (since, self.seen)
         eng = self.eng
         st = eng.status_snapshot()
         acc = st["account"] or {}
@@ -356,7 +381,7 @@ class Phone:
                  "now": p.get("price_current") or 0} for p in st["positions"]] if st["mt5"] else []
         orders = [{"ticket": o["ticket"], "type": o["type"], "lots": o["volume"], "price": o["price"], "sl": o.get("sl") or 0,
                    "tp": o.get("tp") or 0, "gold": o["symbol"] == gold} for o in st["orders"]] if st["mt5"] else []
-        return {"boot": self.feed.boot, "seq": self.feed.seq, "feed": self.feed.since(since if boot == self.feed.boot else 0),
+        return {"web": self.web, "boot": self.feed.boot, "seq": self.feed.seq, "feed": self.feed.since(since if boot == self.feed.boot else 0),
                 "typing": self.typing > 0, "quote": self.quote(gold), "mt5": st["mt5"], "telegram": st["telegram"],
                 "claude": eng.buddy.on(), "read": len(eng.diary.entries) and eng.diary.entries[-1]["id"], "paused": st["paused"], "dry": st["dry_run"],
                 "account": {"real": acc.get("trade_mode") == 2, "equity": acc.get("equity"), "ccy": acc.get("currency", "EUR"),
@@ -431,14 +456,14 @@ class Phone:
                     self._res = (self._res[0], time.monotonic())
             return self._res[0]
 
-    def do(self, make, turn: bool = False) -> bool:
+    def do(self, make, turn: bool = False, who: str = "chat") -> bool:
         """Esegue nel motore una cosa chiesta dal telefono, senza far aspettare il telefono: la risposta arriva nella chat."""
         loop = self.eng.loop
         if loop is None or not loop.is_running():
             return False
 
         async def job():
-            HERE.set(True)
+            HERE.set(who)
             self._ask = self._ask or asyncio.Lock()
             self.typing += 1
             try:
@@ -449,7 +474,7 @@ class Phone:
                     await make()
             except Exception:       # noqa: BLE001
                 log.exception("app iPhone")
-                self.feed.add("claude", "😵 Ops, qualcosa è andato storto. Riprova tra un attimo.")
+                self.feed.add("act" if who == "act" else "claude", "😵 Ops, qualcosa è andato storto. Riprova tra un attimo.")
             finally:
                 self.typing -= 1
         asyncio.run_coroutine_threadsafe(job(), loop)
@@ -468,14 +493,14 @@ class Phone:
             item, data = str(d.get("id") or ""), str(d.get("data") or "")
             if not self.feed.allows(item, data):
                 return {"ok": False, "error": "Questo pulsante non vale più"}
-            return {"ok": self.do(lambda: a.on_button(data, item))}
+            return {"ok": self.do(lambda: a.on_button(data, item), who="act" if self.feed.who(item) in ("act", "news") else "chat")}
         if path == "/api/ask":                       # i pulsanti dell'app: fanno solo la domanda, si esegue dopo il «sì»
             kind, t = str(d.get("do") or ""), d.get("ticket")
             if kind in ("pause", "resume"):
-                return {"ok": self.do(lambda: a.do_pause("") if kind == "pause" else a.do_resume(""))}
+                return {"ok": self.do(lambda: a.do_pause("") if kind == "pause" else a.do_resume(""), who="act")}
             if kind not in ("c", "h", "b") or not (t is None or isinstance(t, int) and not isinstance(t, bool)):
                 return {"ok": False}
-            return {"ok": self.do(lambda: a.on_button(f"{kind}:{'all' if t is None else t}", None))}
+            return {"ok": self.do(lambda: a.on_button(f"{kind}:{'all' if t is None else t}", None), who="act")}
         return {"ok": False}
 
 
@@ -583,7 +608,7 @@ class Handler(BaseHTTPRequestHandler):
                 self._json({"ok": True, "hosts": addresses()})
             elif path == "/api/live":
                 since = q.get("since", "0")
-                self._json(ph.live(int(since) if since.isdigit() else 0, q.get("boot", "")))
+                self._json(ph.live(int(since) if since.isdigit() else 0, q.get("boot", ""), q.get("me") == "1"))
             elif path == "/api/mo":
                 self._json(ph.read_days(q.get("day", ""), q.get("all") == "1"))
             elif path == "/api/results":

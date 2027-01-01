@@ -10,7 +10,7 @@ import time
 from pathlib import Path
 
 from PySide6.QtCore import QEvent, QObject, QPoint, QPointF, QRectF, QSize, Qt, QTime, QTimer, QUrl, Signal
-from PySide6.QtGui import QAction, QColor, QDesktopServices, QFont, QImage, QPainter, QPen, QPixmap
+from PySide6.QtGui import QAction, QColor, QDesktopServices, QFont, QImage, QPainter, QPen, QPixmap, QPolygonF
 from PySide6.QtWidgets import (
     QAbstractButton, QAbstractItemView, QApplication, QComboBox, QDialog, QDoubleSpinBox, QFileDialog, QFrame,
     QHBoxLayout, QHeaderView, QInputDialog, QLabel, QLineEdit, QListWidget, QListWidgetItem, QMainWindow,
@@ -21,6 +21,7 @@ from PySide6.QtWidgets import (
 from . import pack, updater
 from .bridge import find_common_files_dir
 from .mt5_install import install_ea
+from .plan import MINE, Blocked, Plan
 from .radar import summary as radar_summary
 from .story import Story
 from .settings import CHANNEL_OWN, TOGETHER, for_channel, own_sets
@@ -1090,12 +1091,103 @@ class DiaryRow(QFrame):
             b.setStyleSheet(f"color: {col}; border-color: {col};" if on else "")
 
 
+class PlanPicture(QWidget):
+    """Il disegno del piano: un trade dall'inizio alla fine, coi punti numerati. Toccando un numero si va alla sua scelta."""
+    picked = Signal(int)
+    LEVELS = (("TP2", 0.17), ("TP1", 0.36), ("Entrata", 0.57), ("Stop Loss", 0.93))
+    PATH = ((0.10, 0.57), (0.17, 0.64), (0.27, 0.36), (0.34, 0.48), (0.45, 0.77), (0.55, 0.57), (0.64, 0.40), (0.75, 0.46), (0.83, 0.30), (0.91, 0.17))
+    DOTS = ((1, 0, ""), (2, 2, ""), (3, 4, "Mo aggiunge"), (4, 5, ""), (5, 6, "«close half»"), (6, 7, "«set breakeven»"), (7, 9, "«close all»"))
+
+    def __init__(self):
+        super().__init__()
+        self.setFixedHeight(230)
+        self.setCursor(Qt.PointingHandCursor)
+
+    def _at(self, i) -> QPointF:
+        x, y = self.PATH[i]
+        return QPointF(62 + x * (self.width() - 100), 8 + y * (self.height() - 16))
+
+    def paintEvent(self, _e):
+        g = QPainter(self)
+        g.setRenderHint(QPainter.Antialiasing)
+        f = QFont(self.font())
+        f.setPixelSize(11)
+        g.setFont(f)
+        w, h = self.width(), self.height()
+        for (name, y), col in zip(self.LEVELS, (GREEN, GREEN, INK, RED)):
+            yy = 8 + y * (h - 16)
+            g.setPen(QPen(QColor(col), 1, Qt.DashLine))
+            g.drawLine(QPointF(66, yy), QPointF(w - 4, yy))
+            g.setPen(QColor(col))
+            g.drawText(QRectF(0, yy - 9, 62, 18), Qt.AlignLeft | Qt.AlignVCenter, name)
+        g.setPen(QPen(QColor(GOLD), 3, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
+        g.drawPolyline(QPolygonF([self._at(i) for i in range(len(self.PATH))]))
+        for n, i, word in self.DOTS:
+            c = self._at(i)
+            if word:
+                g.setPen(QColor(MUTED))
+                tw = g.fontMetrics().horizontalAdvance(word) + 8
+                spot = QRectF(c.x() - tw / 2, c.y() + (-31 if n in (5, 7) else 15), tw, 16)
+                g.fillRect(spot, QColor(SURFACE))
+                g.drawText(spot, Qt.AlignCenter, word)
+            g.setPen(Qt.NoPen)
+            g.setBrush(QColor(INK))
+            g.drawEllipse(c, 12, 12)
+            g.setPen(QColor(SURFACE))
+            b = QFont(f)
+            b.setBold(True)
+            g.setFont(b)
+            g.drawText(QRectF(c.x() - 12, c.y() - 12, 24, 24), Qt.AlignCenter, str(n))
+            g.setFont(f)
+        g.end()
+
+    def mousePressEvent(self, e):
+        p = e.position()
+        for n, i, _w in self.DOTS:
+            c = self._at(i)
+            if abs(c.x() - p.x()) < 18 and abs(c.y() - p.y()) < 18:
+                self.picked.emit(n)
+
+
+class TallPage(QWidget):
+    """Pagina con tanti testi che vanno a capo: prende l'altezza che serve davvero, così le schede non si schiacciano."""
+
+    def event(self, e):
+        out = super().event(e)
+        if e.type() in (QEvent.Resize, QEvent.LayoutRequest) and self.layout() is not None:
+            h = self.layout().heightForWidth(self.width())
+            if h > 0 and h != self.minimumHeight():
+                self.setMinimumHeight(h)
+        return out
+
+
+class CalmCombo(QComboBox):
+    """Un menu con la sua freccina, che non cambia se ci passi sopra scorrendo la pagina."""
+
+    def paintEvent(self, e):
+        super().paintEvent(e)
+        g = QPainter(self)
+        g.setRenderHint(QPainter.Antialiasing)
+        g.setPen(QPen(QColor(MUTED if self.isEnabled() else BORDER), 1.6, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
+        x, y = self.width() - 18, self.height() / 2
+        g.drawPolyline(QPolygonF([QPointF(x - 4, y - 2), QPointF(x, y + 2.5), QPointF(x + 4, y - 2)]))
+        g.end()
+
+    def wheelEvent(self, e):
+        e.ignore()
+
+
+class CalmSpin(QDoubleSpinBox):
+    def wheelEvent(self, e):
+        e.ignore()
+
+
 class SettingsDialog(QDialog):
     claude_done = Signal(bool, str)
     diary_done = Signal(dict)
     radar_done = Signal(int)
     rule_ready = Signal(dict)
-    PAGES = ["Telegram", "MetaTrader", "Claude", "Trading", "Regole", "Prova un messaggio", "Notifiche", "iPhone"]
+    PAGES = ["Il mio piano", "Telegram", "MetaTrader", "Claude", "Trading", "Regole", "Prova un messaggio", "Notifiche", "iPhone"]
 
     def __init__(self, parent, engine, start_page=None, embedded=False):
         super().__init__(parent)
@@ -1120,12 +1212,14 @@ class SettingsDialog(QDialog):
         self.nav.setObjectName("nav")
         self.nav.setFixedWidth(180)
         self.stack = QStackedWidget()
-        for name, page in (("Telegram", self._page_telegram()), ("MetaTrader", self._page_mt5()),
+        for name, page in (("Il mio piano", self._page_plan()), ("Telegram", self._page_telegram()), ("MetaTrader", self._page_mt5()),
                            ("Claude", self._page_claude()),
                            ("Trading", self._page_trading()), ("Regole", self._page_rules()), ("Prova un messaggio", self._page_test()),
                            ("Notifiche", self._page_notify()), ("iPhone", self._page_iphone())):
             QListWidgetItem(name, self.nav)
             self.stack.addWidget(self._scroll(page))
+            if name in ("Trading", "Regole"):            # ci si arriva dal piano: nel menu una voce sola per tutte le scelte
+                self.nav.item(self.nav.count() - 1).setHidden(True)
         self.nav.currentRowChanged.connect(self._go)
         idx = self.PAGES.index(start_page) if start_page in self.PAGES else 0
         self.nav.setCurrentRow(idx)
@@ -1152,6 +1246,7 @@ class SettingsDialog(QDialog):
         right.setContentsMargins(6, 14, 18, 14)
         right.addWidget(self.stack, 1)
         right.addWidget(self.bottom)
+        right.addWidget(self.plan_bar)
         self._go(idx)
 
         root = QHBoxLayout(self)
@@ -1193,16 +1288,22 @@ class SettingsDialog(QDialog):
     def _go(self, i):
         self.stack.setCurrentIndex(i)
         if hasattr(self, "bottom"):
-            self.bottom.setVisible(self.PAGES[i] != "Regole")      # lì si conferma con «Sì, va bene»: un «Salva» confonderebbe
+            self.plan_bar.setVisible(self.PAGES[i] == "Il mio piano")
+            self.bottom.setVisible(self.PAGES[i] not in ("Regole", "Il mio piano"))      # lì si conferma con «Sì, va bene»: un «Salva» confonderebbe
+        if self.PAGES[i] == "Il mio piano":
+            self._plan_open()
         if self.PAGES[i] == "Telegram" and self.engine.tg_authorized and not self._loaded_chats:
             self._loaded_chats = True
             self.load_channels(quiet=True)
 
     def _page(self, title, subtitle):
-        w = QWidget()
+        w = TallPage() if title == "Il mio piano" else QWidget()
         lay = QVBoxLayout(w)
         lay.setContentsMargins(4, 4, 8, 4)
         lay.setSpacing(12)
+        if title in ("Trading", "Regole"):
+            lay.addWidget(_btn("←  Il mio piano", lambda: self.nav.setCurrentRow(self.PAGES.index("Il mio piano")), "ghost"), 0, Qt.AlignLeft)
+            title = {"Trading": "Tutte le impostazioni", "Regole": "Regole a parole mie"}[title]
         lay.addWidget(_label(title, "h1"))
         lay.addWidget(_label(subtitle, "muted", wrap=True))
         lay.addSpacing(4)
@@ -1223,6 +1324,228 @@ class SettingsDialog(QDialog):
         else:
             r.addWidget(control, 0, Qt.AlignRight | Qt.AlignVCenter)
         lay.addLayout(r)
+
+    # ------------------------------------------------------------ il mio piano (4.06)
+    STEPS = (("tps", "Arriva il segnale", "Quante operazioni apro"), ("tp1", "Il prezzo tocca il TP1", "Cosa faccio con le altre"),
+             ("add", "Il prezzo scende e Mo aggiunge entrate", "Solo se lo scrive lui («bottom of our zone», «last entries»)"),
+             ("back", "Il prezzo torna alle prime entrate", "Dopo che ne ho aggiunte"), ("half", "Mo scrive «close half» o «take some profits»", ""),
+             ("say", "Mo scrive «set breakeven»", ""), ("close", "Mo scrive «close all»", ""))
+
+    def _page_plan(self):
+        w, lay = self._page("Il mio piano", "Un trade dall'inizio alla fine. Per ogni punto scegli cosa fare: sotto leggi subito cosa succederebbe.")
+        self.plan_tabs = QHBoxLayout()
+        self.plan_tabs.setContentsMargins(0, 0, 0, 0)
+        self.plan_tabs.setSpacing(6)
+        lay.addLayout(self.plan_tabs)
+        self.plan_about = _label("", "muted", wrap=True)
+        lay.addWidget(self.plan_about)
+        c, l0 = _card(spacing=0)
+        pic = PlanPicture()
+        pic.picked.connect(lambda n: self.stack.widget(0).ensureWidgetVisible(self.plan_rows[n - 1][0], 0, 40))
+        l0.addWidget(pic)
+        lay.addWidget(c)
+        self.plan_rows = []
+        for n, (step, title, hint) in enumerate(self.STEPS, 1):
+            c, l1 = _card(spacing=8)
+            row = QHBoxLayout()
+            row.setSpacing(12)
+            num = _label(str(n))
+            num.setFixedSize(26, 26)
+            num.setAlignment(Qt.AlignCenter)
+            num.setStyleSheet(f"background:{INK}; color:{SURFACE}; border-radius:13px; font-weight:700;")
+            row.addWidget(num, 0, Qt.AlignTop)
+            txt = QVBoxLayout()
+            txt.setSpacing(2)
+            name = _label(f"<b>{title}</b>", wrap=True)
+            txt.addWidget(name)
+            if hint:
+                txt.addWidget(_label(hint, "muted", wrap=True))
+            row.addLayout(txt, 1)
+            if step == "tps":
+                self.plan_lot = CalmSpin()
+                self.plan_lot.setRange(0.01, 100)
+                self.plan_lot.setDecimals(2)
+                self.plan_lot.setSingleStep(0.01)
+                self.plan_lot.setSuffix(" lotti l'una")
+                _clean_spin(self.plan_lot)
+                self.plan_lot.valueChanged.connect(self._plan_lot)
+                row.addWidget(self.plan_lot, 0, Qt.AlignTop)
+            cb = CalmCombo()
+            cb.setMinimumWidth(270)
+            cb.activated.connect(lambda _i, k=step, b=cb: self._plan_choose(k, b.currentData()))
+            row.addWidget(cb, 0, Qt.AlignTop)
+            l1.addLayout(row)
+            what = _label("", wrap=True)
+            what.setStyleSheet(f"background:{BG}; border-radius:8px; padding:9px 12px;")
+            what.setTextFormat(Qt.RichText)
+            l1.addWidget(what)
+            lay.addWidget(c)
+            self.plan_rows.append((c, step, name, cb, what))
+        c, self.plan_rest = _card(spacing=10)
+        lay.addWidget(c)
+        row = QHBoxLayout()
+        row.addWidget(_btn("Regole a parole mie", lambda: self.nav.setCurrentRow(self.PAGES.index("Regole"))))
+        row.addWidget(_btn("Tutte le impostazioni", self._plan_all))
+        row.addStretch(1)
+        lay.addLayout(row)
+        lay.addStretch(1)
+        self.plan_bar = QWidget()                            # resta in vista anche scorrendo
+        bar = QHBoxLayout(self.plan_bar)
+        bar.setContentsMargins(0, 0, 0, 0)
+        self.plan_msg = _label("", "muted", wrap=True)
+        bar.addWidget(self.plan_msg, 1)
+        self.plan_undo = _btn("Annulla", lambda: self._plan_load())
+        self.plan_save = _btn("Salva il piano", self._plan_save, "primary")
+        bar.addWidget(self.plan_undo)
+        bar.addWidget(self.plan_save)
+        self.plan, self.plan_fid, self._plan_tabs_for = None, None, None
+        return w
+
+    def _plan_open(self):
+        """Si apre la pagina: se non ci sono scelte a metà, rilegge tutto."""
+        if self.plan is None or not self.plan.changed:
+            self._plan_load()
+
+    def _plan_load(self, fid=0):
+        folders = [(None, "Base")] + [(str(c["id"]), " ".join(str(c["name"]).split())) for c in self.engine.settings["tg_channels"]]
+        if fid != 0:
+            self.plan_fid = fid
+        elif self._plan_tabs_for is None and len(folders) == 2:
+            self.plan_fid = folders[1][0]                    # un canale solo: si parte dal suo
+        if self.plan_fid not in dict(folders):
+            self.plan_fid = None
+        if folders != self._plan_tabs_for:
+            self._plan_tabs_for = folders
+            while self.plan_tabs.count():
+                old = self.plan_tabs.takeAt(0).widget()
+                if old is not None:
+                    old.hide()
+                    old.deleteLater()
+            self.plan_btns = {}
+            for f, name in folders:
+                b = _btn((name if len(name) <= 22 else name[:21] + "…").replace("&", "&&"), lambda _c=False, f=f: self._plan_folder(f), "folder")
+                b.setCheckable(True)
+                self.plan_btns[f] = b
+                self.plan_tabs.addWidget(b)
+            self.plan_tabs.addStretch(1)
+        name = dict(folders)[self.plan_fid]
+        self.plan = Plan(self.engine, self.plan_fid, name if self.plan_fid is not None else "")
+        self.plan_msg.setText("")
+        self._plan_draw()
+
+    def _plan_folder(self, fid):
+        if fid != self.plan_fid and not self._plan_leave():
+            fid = self.plan_fid
+        elif fid != self.plan_fid:
+            self._plan_load(fid)
+        for f, b in self.plan_btns.items():
+            b.setChecked(f == fid)
+
+    def _plan_leave(self) -> bool:
+        """Scelte non salvate: salvarle? False = resta qui."""
+        if self.plan is None or not self.plan.changed:
+            return True
+        r = QMessageBox.question(self, "Piano non salvato", "Hai cambiato il piano senza salvarlo. Lo salvo?",
+                                 QMessageBox.Save | QMessageBox.Discard | QMessageBox.Cancel, QMessageBox.Save)
+        if r == QMessageBox.Save:
+            return self._plan_save()
+        if r == QMessageBox.Discard:
+            self._plan_load()
+        return r == QMessageBox.Discard
+
+    def _plan_lot(self, v):
+        if self.plan is not None:
+            self.plan.lot(v)
+            self._plan_draw()
+
+    def _plan_choose(self, step, v):
+        try:
+            self.plan.choose(step, v)
+            self.plan_msg.setText("")
+        except Blocked as x:
+            self.plan_msg.setText(_pill(AMBER, html.escape(str(x), False)))
+        self._plan_draw()
+
+    def _plan_draw(self):
+        p, e = self.plan, lambda x: html.escape(x, False).replace("\n", "<br>")
+        vals, opts = p.values(), p.options()
+        try:
+            tale = p.tell()
+        except Exception:      # noqa: BLE001 - è solo una spiegazione: le scelte devono restare usabili
+            logging.getLogger(__name__).exception("il mio piano")
+            tale = {}
+        for f, b in self.plan_btns.items():
+            b.setChecked(f == self.plan_fid)
+        self.plan_about.setText("Vale per tutti i canali, tranne dove hai scelto diverso." if self.plan_fid is None else
+                                f"Vale solo per {html.escape(p.name, False)}. Quello che non tocchi segue la Base.")
+        for _c, step, name, cb, what in self.plan_rows:
+            title = next(t for k, t, _h in self.STEPS if k == step)
+            name.setText("<b>" + e(title.replace("Mo ", "achustle ") if p.ch == "achustle" else title) + "</b>")
+            cb.blockSignals(True)
+            cb.clear()
+            for v, label in opts[step] + ([(MINE, "A modo tuo")] if vals[step] == MINE else []):
+                cb.addItem(label, v)
+            cb.setCurrentIndex(cb.findData(vals[step]))
+            cb.setEnabled(step != "back" or vals["add"] != "no")
+            cb.blockSignals(False)
+            own = f"<b>{e(p.own_way(step))}</b><br>" if vals[step] == MINE else ""
+            what.setText(own + (f"→ {e(tale[step])}" if tale.get(step) else ""))
+            what.setVisible(bool(what.text()))
+        self.plan_lot.blockSignals(True)
+        self.plan_lot.setValue(float(p.s["fixed_lot"]))
+        self.plan_lot.blockSignals(False)
+        self.plan_lot.setVisible(p.s["lot_mode"] == "fixed")
+        while self.plan_rest.count():
+            old = self.plan_rest.takeAt(0).widget()
+            if old is not None:
+                old.hide()
+                old.deleteLater()
+        self.plan_rest.addWidget(_label("E POI", "section"))
+        rest, others = p.rest(), p.others()
+        for r in rest:
+            sw = Switch(r["on"])
+            sw.toggled.connect(lambda on, i=r["id"]: self._plan_switch(i, on))
+            box = QWidget()
+            bl = QVBoxLayout(box)
+            bl.setContentsMargins(0, 0, 0, 0)
+            self._row(bl, f"<span>{e(r['text'])}</span>", None, sw)
+            self.plan_rest.addWidget(box)
+        if others:
+            more = _label("Altre impostazioni cambiate da te:<br>" + "<br>".join("· " + e(x) for x in others), "muted", wrap=True)
+            more.setTextFormat(Qt.RichText)
+            self.plan_rest.addWidget(more)
+        if not rest and not others:
+            self.plan_rest.addWidget(_label("Nient'altro: il piano qui sopra è tutto quello che farebbe.", "muted", wrap=True))
+        self.plan_save.setVisible(p.changed)
+        self.plan_undo.setVisible(p.changed)
+        if p.changed and not self.plan_msg.text():
+            self.plan_msg.setText(_pill(AMBER, "Non ancora salvato"))
+
+    def _plan_switch(self, i, on):
+        if self.plan.changed:                                # le scelte a metà non si perdono e non si salvano da sole
+            self.plan_msg.setText(_pill(AMBER, "Prima salva il piano o premi «Annulla»."))
+            QTimer.singleShot(0, self._plan_draw)
+            return
+        self._rule_do(lambda: self.engine.rules.switch(i, on))
+        QTimer.singleShot(0, self._plan_load)
+
+    def _plan_save(self) -> bool:
+        old, p = self.engine.settings.get(), self.plan
+        if not p.save():
+            self._plan_load()
+            self.plan_msg.setText(_pill(AMBER, "Nel frattempo qualcosa era cambiato: ho riletto tutto, rifai la scelta."))
+            return False
+        if p.cid is not None and self.folder != self.plan_fid and self.plan_fid in dict(self._folders()):
+            self.open_folder(self.plan_fid)
+        self._applied(p.cid if self.folder == self.plan_fid else None, p.sets, old)
+        self._plan_load()
+        self.plan_msg.setText(_pill(GREEN, "Salvato, vale da subito."))
+        return True
+
+    def _plan_all(self):
+        if self.plan_fid in dict(self._folders()):
+            self.open_folder(self.plan_fid)
+        self.nav.setCurrentRow(self.PAGES.index("Trading"))
 
     # ------------------------------------------------------------ Telegram
     def _page_telegram(self):
@@ -2112,7 +2435,7 @@ class SettingsDialog(QDialog):
                                                                              "Per adesso è tutto come nella Base: quello che cambi qui vale solo per lui.")
             n = sum(str(r.get("cid")) == self.folder for r in self.engine.rules.rows)
             if n:
-                text += f"<br>Regole solo sue: {n}. Le accendi e le spegni nella pagina Regole."
+                text += f"<br>Regole solo sue: {n}. Le accendi e le spegni in Regole a parole mie."
         lbl = _label(text, wrap=True)
         lbl.setTextFormat(Qt.RichText)
         self.lbl_folder = lbl
@@ -2161,9 +2484,14 @@ class SettingsDialog(QDialog):
         if not pack.confirm(self.engine, p["data"]):
             self._pack_says("Nel frattempo le impostazioni sono cambiate: premi di nuovo «Incolla impostazioni».", AMBER)
             return
+        self._applied(cid, p["data"]["sets"], old)
+        self._pack_says("Fatto, vale da subito.", GREEN)
+
+    def _applied(self, cid, sets, old: dict):
+        """Impostazioni cambiate e già salvate da un'altra parte (incollate, o dal piano): la pagina Trading le mostra."""
         if cid is not None:                          # quello che ha incollato vince sulle modifiche a mano non salvate della stessa cartella
             self._keep()
-            done = self._with_groups(p["data"]["sets"])
+            done = self._with_groups(sets)
             self._drafts[self.folder] = {k: v for k, v in self._drafts[self.folder].items() if k not in done}
             self.s["channel_sets"] = self.engine.settings["channel_sets"]
             self._rebuild()
@@ -2172,12 +2500,11 @@ class SettingsDialog(QDialog):
             self._keep()
             self._rebuild()
         self._rules_draw()
-        self._pack_says("Fatto, vale da subito.", GREEN)
 
     def folder_reset(self):
         name = self._folder_name()
         if QMessageBox.question(self, "Torna come la Base", f"Tolgo le impostazioni diverse di {name}? Da adesso segue in tutto la Base.\n\n"
-                                                            "Le regole restano: si tolgono nella pagina Regole.") != QMessageBox.Yes:
+                                                            "Le regole restano: si tolgono in Regole a parole mie.") != QMessageBox.Yes:
             return
         self.engine.settings.set_channel(self.folder, {})
         self.s["channel_sets"] = self.engine.settings["channel_sets"]
@@ -2302,7 +2629,7 @@ class SettingsDialog(QDialog):
                 old.deleteLater()
         self.rules_box.addWidget(_label("LE TUE REGOLE", "section"))
         if not view:
-            self.rules_box.addWidget(_label("Ancora nessuna: valgono le impostazioni della pagina Trading.", "muted", wrap=True))
+            self.rules_box.addWidget(_label("Ancora nessuna: vale quello che hai scelto nel piano.", "muted", wrap=True))
         for r in view:
             sw = Switch(r["on"])
             sw.toggled.connect(lambda on, i=r["id"]: self._rule_do(lambda: self.engine.rules.switch(i, on)))
@@ -2393,10 +2720,13 @@ class SettingsDialog(QDialog):
         self._rebuild()
 
     def _leave_rule(self) -> bool:
-        """Si può uscire? Se c'è una frase non ancora confermata lo chiede."""
+        """Si può uscire? Se c'è un piano non salvato o una frase non ancora confermata lo chiede."""
+        if not self._plan_leave():
+            self.nav.setCurrentRow(self.PAGES.index("Il mio piano"))
+            return False
         if self._rule_data is None and not self._rule_busy and not self.rule_in.toPlainText().strip():
             return True
-        if QMessageBox.question(self, "Regola non confermata", "Nella pagina Regole hai scritto una frase che non è ancora stata confermata.\n\n"
+        if QMessageBox.question(self, "Regola non confermata", "In Regole a parole mie hai scritto una frase che non è ancora stata confermata.\n\n"
                                 "Uscire lo stesso? La frase si perde.") == QMessageBox.Yes:
             return True
         self.nav.setCurrentRow(self.PAGES.index("Regole"))
@@ -3053,7 +3383,7 @@ class SettingsDialog(QDialog):
             if QMessageBox.question(self, "Nessun canale",
                                     "Non hai attivato nessun canale: il programma non riceverà segnali.\n\n"
                                     "Chiudere lo stesso?") != QMessageBox.Yes:
-                self.nav.setCurrentRow(0)
+                self.nav.setCurrentRow(self.PAGES.index("Telegram"))
                 return
         old = self.s
         # solo quello che è cambiato qui: intanto scrivendo al bot potresti aver cambiato altro, e non va rimesso com'era

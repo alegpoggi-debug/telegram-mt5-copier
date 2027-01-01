@@ -830,7 +830,7 @@ class Rules:
         self.turns.clear()
         n = len(data.get("new") or [])
         return "✅ Fatto capo, " + ("vale da subito." if sets or n else "tolta.") + (
-            "\n<i>La accendi e la spegni in Impostazioni → Regole.</i>" if sets or n else "")
+            "\n<i>La accendi e la spegni in Impostazioni → Il mio piano → Regole a parole mie.</i>" if sets or n else "")
 
     def switch(self, i: int, on: bool) -> bool:
         r = next((x for x in self.rows if x["id"] == i), None)

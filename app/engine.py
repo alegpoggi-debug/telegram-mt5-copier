@@ -210,7 +210,7 @@ class Engine:
                            "Trading → Modalità).", "warn")
         if self.settings.merged_from:
             self.ui.on_log(f"Le impostazioni che avevi messo solo per «{self.settings.merged_from}» adesso sono quelle "
-                           "generali (Impostazioni → Trading): il programma si comporta come prima.", "ok")
+                           "generali (Impostazioni → Il mio piano → Tutte le impostazioni): il programma si comporta come prima.", "ok")
         if self.settings["iphone"]:
             await asyncio.to_thread(self.iphone.start)
         self._tasks = {asyncio.create_task(c) for c in (self._state_loop(), self._claude_loop(), self.assistant.run())}
@@ -347,13 +347,6 @@ class Engine:
             getattr(self.buddy, how)(*a, **k)
         except Exception:       # noqa: BLE001
             log.exception("assistente")
-
-    def _show(self, how: str, *a):
-        """Una cosa da far vedere nell'app per iPhone: anche qui, se va male la copia continua."""
-        try:
-            getattr(self.iphone, how)(*a)
-        except Exception:       # noqa: BLE001
-            log.exception("app iPhone")
 
     def _account_changed(self) -> bool:
         """In MetaTrader è stato collegato un altro conto: le operazioni di quello di prima non si sono «chiuse»."""
@@ -554,7 +547,6 @@ class Engine:
             if m.id in ids:
                 return
             ids.append(m.id)
-        self._show("mo", cid, m.id, text, edited)
         # turno del canale: i messaggi dello STESSO canale si eseguono uno alla volta
         # (restano nell'ordine giusto); gli altri canali non aspettano niente
         prev = self._turns.get(cid)
@@ -601,6 +593,10 @@ class Engine:
         if age is not None:
             r["_t"] = time.time() - age            # quando il canale l'ha mandato
         skip = self._skip_reason(r, cid, m.id, age, edited)
+        try:
+            self.rules.moves.ended(r, cid)
+        except Exception:       # noqa: BLE001
+            log.exception("regole sul trade")
         if skip:
             results = [skip]
         else:
@@ -611,7 +607,6 @@ class Engine:
                     r, todo, instead = await self.rules.moves.before(r, text, cid, reply, s)
                 except Exception:       # noqa: BLE001 - si segue Mo come sempre
                     log.exception("regole sul trade")
-            self._show("doing", r, describe(r), who(channel))
             try:
                 results = [] if instead else await self.process(r, s, cid, channel, m.id, reply, text, edited)
                 if todo:
@@ -1132,9 +1127,10 @@ class Engine:
             return [f"{name}: per questo segnale c'è già, non ne aggiungo altre"]
         own = [t for t in (sig.get("tickets") or []) if t not in (sig.get("add_tickets") or [])]
         mine = [p for p in self.my_positions() if p["ticket"] in own]
-        if not mine:
+        was = sig.get("even") if legs and not mine else None      # dopo il TP1 e il pareggio (moves.late)
+        if not mine and not was:
             return [f"{name}: nessuna posizione aperta su questo segnale"]
-        side, sym = mine[0]["side"], mine[0]["symbol"]
+        side, sym = (was or mine[0])["side"], (was or mine[0])["symbol"]
         sgn = 1 if side == "buy" else -1
         pt = self._point(sym) or 0.01
         sl = sl or next((p["sl"] for p in mine if p.get("sl")), None) or sig.get("sl")      # quello di adesso
@@ -1143,12 +1139,12 @@ class Engine:
         q = await self._quote(sym) if self.bridge is not None else None
         info = ((self.state or {}).get("symbols") or {}).get(sym) or {}
         price = (q[1] if side == "buy" else q[0]) if q else \
-            (info.get("ask" if side == "buy" else "bid") or mine[0].get("price_current"))
+            (info.get("ask" if side == "buy" else "bid") or (mine[0].get("price_current") if mine else None))
         if not price:
             return [f"{name}: prezzo attuale non disponibile, non la metto"]
         if sgn * (price - sl) < 100 * pt:
             return [f"{name}: prezzo {price:g} oltre o attaccato allo Stop Loss {sl:g}, non la metto"]
-        best = min((p["price_open"] for p in mine), key=lambda x: sgn * x)
+        best = min([p["price_open"] for p in mine] or [was["open"]], key=lambda x: sgn * x)
         base = sig.get("sl") or sl
         if sgn * (best - price) < max(abs(best - base) * 0.15, 10 * pt):
             return [f"{name}: a {price:g} non è più conveniente della prima ({best:g}), non la metto"]
@@ -1157,7 +1153,8 @@ class Engine:
             return [f"{name}: il segnale non ha un TP, non la metto"]
         n = min(len(tps), max(1, int(s.get("zone_add_tp") or 1)))
         pct = max(10, min(100, int(s.get("zone_add_lot_pct") or 50)))
-        lot = max(0.01, int(max(p["volume"] for p in mine) * pct + 1e-6) / 100)
+        big = max([p["volume"] for p in mine] or [was["lots"]])
+        lot = max(0.01, int(big * pct + 1e-6) / 100)
         s2 = dict(s, order_type_mode="as_signal", pending_expiry_min=0, multi_tp_mode="split", tp_pick=[], max_tps=0,
                   lot_split="", lot_mode="fixed", fixed_lot=lot, sl_adjust_points=0, _pick=None,
                   min_sl_distance_pips=min(int(s.get("min_sl_distance_pips") or 0), 9))   # il canale aggiunge vicino allo SL
@@ -1168,7 +1165,7 @@ class Engine:
         out = [f"{name} chiesta dal canale: {lot:g} lotti a {price:g}, SL {sl:g}, TP{n} {tps[n - 1]:g}"]
         if legs:
             ns = [min(len(tps), x) for x in legs[0]]
-            lot = legs[1] or max(p["volume"] for p in mine)
+            lot = legs[1] or big
             r2["tps"], s2["fixed_lot"] = [tps[x - 1] for x in ns], lot
             out = [f"entrate in più della tua regola: {len(ns)} da {lot:g} lotti a {price:g}, SL {sl:g}, " + ", ".join(f"TP{x} {tps[x - 1]:g}" for x in ns)]
         out += await self.open_signal(r2, s2, key)
@@ -1176,6 +1173,10 @@ class Engine:
         new_t = [t for t in (sig.get("tickets") or []) if t not in before]
         if new_t:
             sig["zone_added"] = True
+            if was:                                    # il trade ricomincia: TP e pareggio valgono di nuovo per le entrate nuove
+                keep = {f"{x['id']}:{int(x.get('t') or 0)}" for x in self.rules.rows if x.get("do") == "add"}
+                sig.update(ruled=[x for x in sig.get("ruled") or [] if x in keep], be_touched=False, tp_seen=0, dip=0.0, top_closed=False)
+                sig.pop("even", None)
             sig["add_tickets"] = list(sig.get("add_tickets") or []) + new_t
             sig["add_entries"] = dict(sig.get("add_entries") or {}, **{str(t): price for t in new_t})
             self.db.save()

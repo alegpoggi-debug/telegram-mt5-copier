@@ -274,14 +274,44 @@ def main():
             r.switch.setChecked(False)
     ANSWER["q"] = QMessageBox.No
     d.save()
-    check(d.isVisible() and d.nav.currentRow() == 0, "avviso se nessun canale è attivo")
+    check(d.isVisible() and d.PAGES[d.nav.currentRow()] == "Telegram", "avviso se nessun canale è attivo")
     ANSWER["q"] = QMessageBox.Yes
     d.rows[2].switch.setChecked(True)
     d.save()
 
     # 3.68: niente Radar, niente Lettore AI, niente ⚙ per canale
-    check(gui.SettingsDialog.PAGES == ["Telegram", "MetaTrader", "Claude", "Trading", "Regole", "Prova un messaggio", "Notifiche", "iPhone"]
+    check(gui.SettingsDialog.PAGES == ["Il mio piano", "Telegram", "MetaTrader", "Claude", "Trading", "Regole", "Prova un messaggio", "Notifiche", "iPhone"]
           and not hasattr(gui, "ChannelSettingsDialog"), "solo le pagine che servono")
+    # 4.06: il mio piano
+    d.nav.setCurrentRow(0)
+    check(not d.plan_bar.isHidden() and d.bottom.isHidden() and d.plan_save.isHidden() and d.nav.item(d.PAGES.index("Trading")).isHidden(), "il piano è la prima pagina")
+    row = {r[1]: r for r in d.plan_rows}
+    d._plan_folder(None)
+
+    def pick(step, v):
+        cb = row[step][3]
+        cb.setCurrentIndex(cb.findData(v))
+        cb.activated.emit(cb.currentIndex())
+    had = eng.settings["follow_close"]
+    pick("close", "no" if had else "yes")
+    pick("add", "add3")
+    check(not d.plan_save.isHidden() and eng.settings["follow_close"] is had and "Apro altre 3" in row["add"][4].text() and row["back"][3].isEnabled(), "scegli e leggi subito cosa fa, senza salvare",
+          row["add"][4].text())
+    ANSWER["q"] = QMessageBox.Cancel
+    check(not d._leave_rule() and d.plan.changed, "uscendo lo chiede")
+    d._plan_save()
+    check(eng.settings["follow_close"] is not had and len(eng.rules.rows) == 1 and d.sw_follow_close.isChecked() is not had if hasattr(d, "sw_follow_close") else eng.settings["follow_close"] is not had,
+          "salvato, e si vede anche in tutte le impostazioni")
+    pick("add", "no")
+    pick("close", "yes" if had else "no")
+    d._plan_save()
+    check(eng.settings["follow_close"] is had and not d.plan.changed and not d.has_unsaved(), "e torna indietro")
+    d.plan_rows[0][3].wheelEvent(type("E", (), {"ignore": lambda self: None})())
+    eng.rules.rows = []
+    eng.rules.save()
+    d._plan_all()
+    check(d.PAGES[d.nav.currentRow()] == "Trading", "tutte le impostazioni a un tocco")
+    ANSWER["q"] = QMessageBox.Yes
     # 3.92: pagina Regole, le impostazioni scritte a parole
     eng.settings.update({"lot_mode": "fixed", "fixed_lot": 0.02, "trailing_points": 0, "be_on_tp1": False, "follow_breakeven": True,
                          "be_after_points": 0})
@@ -353,7 +383,7 @@ def main():
     d.rule_remove(eng.rules.view()[0])
     check(not eng.rules.rows, "e poi la toglie")
     d.rule_in.setPlainText("una frase a metà")
-    d.nav.setCurrentRow(3)
+    d.nav.setCurrentRow(d.PAGES.index("Claude"))
     check(d.bottom.isVisible(), "nelle altre pagine Salva c'è")
     ANSWER["q"] = QMessageBox.No
     d.save()
@@ -702,7 +732,7 @@ def main():
     check(win.pages.currentWidget() is v and v.isVisible() and len(tops()) == n_top,
           "Impostazioni dentro la finestra dell'app, nessuna finestra nuova")
     check(v.btn_back.isVisible() and v.btn_back.text().startswith("←"), "freccia «← Indietro»")
-    check(win.open_settings("MetaTrader") is v and v.nav.currentRow() == 1, "si riapre la stessa pagina")
+    check(win.open_settings("MetaTrader") is v and v.PAGES[v.nav.currentRow()] == "MetaTrader", "si riapre la stessa pagina")
     v.btn_back.click()
     QTest.qWait(100)
     check(win.pages.currentWidget() is win.home and win.settings_view is None, "«← Indietro» torna alla schermata principale")

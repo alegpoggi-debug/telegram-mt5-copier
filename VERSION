@@ -1,5 +1,13 @@
-4.05
-Il Diario è rifatto, e «Rivedi» guarda il prezzo vero di allora.
+4.06
+Nuova pagina «Il mio piano», app iPhone rifatta da capo e niente più messaggi ripetuti.
+- Impostazioni → «Il mio piano»: un trade disegnato dall'inizio alla fine, con 7 punti. Per ognuno scegli da un menu e sotto leggi cosa succederebbe. Parte da quello che hai già: non cambia niente finché non premi «Salva il piano».
+- «Trading» e «Regole» ci sono ancora: si aprono dai due pulsanti in fondo al piano. Le tue regole non si cancellano, al massimo si spengono.
+- App iPhone e iPad: tre pagine separate. «Trade» (posizioni, grafico e novità), «Mo» (i suoi messaggi e cosa ho fatto), «Claude» (solo la chat). Dopo l'aggiornamento chiudi e riapri l'app una volta.
+- Ogni novità arriva una volta sola: se hai l'app in mano la vedi lì, altrimenti arriva su Telegram.
+- Se una tua regola aggiunge entrate quando Mo lo scrive, adesso lo fa anche dopo TP1 preso e resto chiuso a pareggio. Non lo fa se il prezzo era arrivato al TP2 o se Mo aveva già scritto breakeven o di chiudere.
+- Corretto: se una tua regola non riusciva, l'avviso non partiva.
+
+Nella 4.05 (Il Diario è rifatto, e «Rivedi» guarda il prezzo vero di allora):
 - «Rivedi» segue le candele di MetaTrader: TP, SL e pareggio sono quelli veri. Prima bastava che il canale scrivesse «TP2 about to hit» e lo contava come preso.
 - Sotto ogni segnale c'è la storia del trade con l'ora: TP preso, pareggio, ritorno all'entrata.
 - Ogni messaggio ha un'etichetta: segnale, ordine, aggiornamento, trade solo del VIP, commento, la tua regola.

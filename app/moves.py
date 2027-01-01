@@ -17,6 +17,7 @@ log = logging.getLogger(__name__)
 WHO = {"all": "tutto", "first": "le prime entrate", "added": "le entrate aggiunte", "worst": "le entrate peggiori", "far": "l'operazione col TP più lontano"}
 WHO.update({f"tp{i}": f"l'operazione del TP{i}" for i in range(1, 6)})
 DO = ("close", "part", "breakeven", "sl", "tp", "add", "cancel")
+LATE = 6 * 3600                # dopo tanto un trade chiuso a pareggio è storia vecchia: non ci si rientra
 RETRY, EVERY = 24, 5           # MetaTrader non risponde: si riprova per due minuti, come il pareggio automatico
 
 
@@ -216,6 +217,77 @@ class Moves:
             best = max(best, sum(1 for x in f["tps"] if f["sgn"] * (p["tp"] - x) >= -tol))
         return best
 
+    # ---------------------------------------------------------------- dopo il TP1 e il pareggio (4.06)
+    def _finished(self, prev: dict, now: set):
+        """L'ultima posizione di un segnale si è chiusa: da sola, a pareggio? Allora se il canale aggiunge si può rientrare (late)."""
+        eng, shut = self.eng, {}
+        for t, p in prev.items():
+            k = eng.db.key_for(t, p.get("comment", "")) if t not in now else None
+            if k is not None:
+                shut.setdefault(k, []).append(p)
+        if not shut:
+            return
+        live = self.open()
+        for k, ps in shut.items():
+            sig = eng.db.get(k)
+            if not sig or k in live:
+                continue
+            p, sgn = ps[-1], 1 if ps[-1]["side"] == "buy" else -1
+            sl, px, ours = p.get("sl"), p.get("price_current") or 0, time.time() - eng._closed_here.get(p["ticket"], 0) < 60
+            size = abs(p["price_open"] - (sig.get("sl") or p["price_open"]))
+            if ours or not sl or sgn * (sl - p["price_open"]) < 0 or sgn * (px - sl) > 0.3 * size:
+                continue                                      # chiusa da te, da Mo, in guadagno o in perdita: il trade è finito
+            sig["even"] = {"t": time.time(), "side": p["side"], "symbol": p["symbol"], "open": p["price_open"], "lots": p["volume"]}
+            eng.db.save()
+
+    def ended(self, r: dict, cid):
+        """Mo ha scritto «breakeven» o «chiudete»: da qui in poi, se quel trade si chiude, non ci si rientra."""
+        from .rules import KINDS
+        eng, sgn = self.eng, 0
+        keys = [k for k, x in eng.db.data["signals"].items() if x.get("chat_id") == cid]
+        sig = eng.db.get(max(keys, key=int)) if keys else None
+        if not sig or sig.get("said_end"):
+            return
+        sgn = 1 if sig.get("side") == "buy" else -1
+        first = sig.get("ref") or sig.get("entry")
+        lv = r.get("new_sl") if r.get("new_sl") is not None else r.get("also_new_sl")
+        if KINDS.get(r.get("kind"), r.get("kind")) in ("breakeven", "close") or r.get("also_breakeven") or lv is not None and first and sgn * (lv - first) >= 0:
+            sig["said_end"] = True
+            eng.db.save()
+
+    async def late(self, cid) -> tuple:
+        """Niente di aperto e il canale aggiunge entrate: (segnale, "") se ci si può rientrare, (segnale, perché no), (None, "") se non c'è un trade recente.
+        Si può solo se il TP1 è stato preso, il resto si è chiuso da solo a pareggio, e il prezzo non è mai arrivato al TP2 o allo SL."""
+        eng = self.eng
+        keys = [k for k, x in eng.db.data["signals"].items() if x.get("chat_id") == cid]
+        key = int(max(keys, key=int)) if keys else None
+        sig = eng.db.get(key) if key is not None else None
+        try:
+            t = dt.datetime.fromisoformat(sig["time"]).timestamp()
+        except (KeyError, TypeError, ValueError):
+            return None, ""
+        if not sig.get("tickets") or time.time() - t > LATE:
+            return None, ""
+        if sig.get("said_end"):
+            return key, "il canale aveva già detto di mettere il pareggio o di chiudere, quel trade è finito"
+        tps = sorted({float(x) for x in (sig.get("tps") or []) if isinstance(x, (int, float)) and x}, reverse=sig.get("side") == "sell")
+        if not sig.get("even") or not sig.get("sl") or len(tps) < 2 or sig.get("rule_added") or sig.get("zone_added"):
+            return key, "quel trade è già finito"
+        await eng.radar.clock()
+        bars, step = await eng.radar.bars(sig["even"]["symbol"], t)
+        bars = [b for b in bars if b[0] + step > t]
+        if not bars or time.time() - bars[-1][0] > 5 * step + 120:
+            return key, "non riesco a leggere il grafico, e senza non so se il prezzo è già arrivato al TP2"
+        sgn = 1 if sig["even"]["side"] == "buy" else -1
+        best, worst = (max(b[2] for b in bars), min(b[3] for b in bars)) if sgn > 0 else (min(b[3] for b in bars), max(b[2] for b in bars))
+        if sgn * (best - tps[1]) >= 0:
+            return key, "il prezzo era già arrivato al TP2, quel trade è finito"
+        if sgn * (worst - float(sig["sl"])) <= 0:
+            return key, "il prezzo era già arrivato allo Stop Loss, quel trade è finito"
+        if int(sig.get("tp_seen") or 0) < 1 and sgn * (best - tps[0]) < 0:
+            return key, "il TP1 non è stato preso"
+        return key, ""
+
     async def watch(self, prev: dict):
         """A ogni giro (circa un secondo): quali regole sul prezzo scattano. Prima si guardano tutte, poi si agisce."""
         rows = self.rules.active("price")
@@ -223,6 +295,7 @@ class Moves:
         now = {p["ticket"] for p in self.eng.my_positions()}
         for m in [m for m in self.mem if m[1] not in trades]:
             self.mem.pop(m)
+        self._finished(prev or {}, now)
         if not rows:
             return
         for key, items in trades.items():
@@ -280,7 +353,7 @@ class Moves:
         elif bad and r["do"] != "add":
             eng.ui.on_log(f"⚠ Segnale #{key}: non sono riuscito a seguire la regola «{what}», controllalo tu", "warn")
         if ok or not again or n > RETRY:
-            self._say(what, out, bad and not ok)
+            self._say(what, out, [] if ok else bad)
 
     def _say(self, what: str, out: list, bad):
         from .buddy import _clean
@@ -360,16 +433,20 @@ class Moves:
             k = self.eng.db.key_for(it["ticket"], it.get("comment", ""))
             if k in trades and k not in keys:
                 keys.append(k)
-        todo, instead, seen = [], False, set()
+        todo, instead, seen, back = [], False, set(), None
+        if not keys and isinstance(r.get("own"), list) and any(x["do"] == "add" for x, _f in rows) \
+                and not any(self.eng.db.get(k).get("chat_id") == cid for k in trades):
+            back, no = await self.late(cid)                   # niente di aperto: TP1 preso e il resto chiuso a pareggio?
+            trades = {**trades, back: []} if back is not None else trades
         for x, flag in rows:
             # aprire operazioni per una frase: solo se il significato l'ha confermato Claude, le parole da sole non bastano
             if x["id"] in seen or x["do"] == "add" and x["if"].get("says") and not isinstance(r.get("own"), list):
                 continue
-            mine = [k for k in ([max(keys)] if x["do"] == "add" and keys else keys) if await rules._true(x, r, text, trade=(k, trades[k]))]
+            mine = [k for k in ([max(keys)] if x["do"] == "add" and keys else [back] if x["do"] == "add" and back is not None else keys) if await rules._true(x, r, text, trade=(k, trades[k]))]
             if not mine:
                 continue
             seen.add(x["id"])
-            todo.append((x, mine))
+            todo.append((dict(x, _no=no) if back is not None and no else x, mine))
             if x["do"] == "add":                              # le aggiunge la regola: non anche il programma
                 r = dict(r, also_add=False)
                 instead = instead or main == "add_entry"
@@ -396,6 +473,9 @@ class Moves:
             if out:
                 await self.fresh()
             out.append(f"regola tua: {what}")
+            if x.get("_no"):
+                out.append(f"segnale #{keys[0]}: non aggiungo entrate, {x['_no']}")
+                continue
             for key in keys:
                 sig = eng.db.get(key) or {}
                 last = (sig.get("ruled_at") or {}).get(rk)
