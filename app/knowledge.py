@@ -25,7 +25,7 @@ TERMS: list[tuple[list[str], str, str]] = [
      "Lo indica il canale nel segnale e il programma lo mette subito su MetaTrader."),
     (["take profit", "takeprofit", "tp", "target"], "Take Profit (TP)",
      "È il prezzo a cui l'operazione si chiude da sola in guadagno. Se il segnale ha più TP (TP1, TP2…), il "
-     "programma può aprire una posizione per ogni TP o usarne uno solo: lo scegli in Impostazioni → Il mio piano → Altre impostazioni."),
+     "programma può aprire una posizione per ogni TP o usarne uno solo: lo scegli in Impostazioni → Altre impostazioni."),
     (["pareggio", "break even", "breakeven", "be", "risk free"], "Pareggio (break even)",
      "Vuol dire spostare lo Stop Loss al prezzo di entrata: da quel momento, se il prezzo torna indietro, "
      "l'operazione si chiude in pari invece che in perdita. Il programma lo fa quando il canale lo chiede, dopo il "
@@ -79,7 +79,7 @@ TERMS: list[tuple[list[str], str, str]] = [
      "Vuol dire chiudere solo una parte del lotto (per esempio metà) per incassare una parte del guadagno e lasciare "
      "correre il resto."),
     (["tp1", "tp2", "tp3", "tp multipli", "piu tp"], "TP multipli",
-     "Molti segnali hanno più obiettivi: TP1 (vicino), TP2, TP3 (più lontani). In Impostazioni → Il mio piano → Altre impostazioni scegli se "
+     "Molti segnali hanno più obiettivi: TP1 (vicino), TP2, TP3 (più lontani). In Impostazioni → Altre impostazioni scegli se "
      "aprire una posizione per ogni TP o usarne uno solo; puoi anche mettere a pareggio quando si raggiunge il TP1."),
     (["segnale", "segnali"], "Segnale",
      "È il messaggio del canale che dice cosa fare: BUY o SELL, su quale strumento, a che prezzo, con Stop Loss e "
@@ -88,12 +88,12 @@ TERMS: list[tuple[list[str], str, str]] = [
      "È il canale Telegram da cui arrivano i segnali. Scegli quale copiare in Impostazioni → Telegram."),
     (["modalita prova", "prova", "dry run", "simulazione"], "Modalità prova",
      "Con la modalità prova il programma legge i segnali e scrive cosa farebbe, ma non apre ordini veri. Si cambia "
-     "in Impostazioni → Il mio piano → Altre impostazioni."),
+     "in Impostazioni → Altre impostazioni."),
     (["conto demo", "demo"], "Conto demo",
      "È un conto con soldi finti offerto dal broker: perfetto per provare il programma senza rischi."),
     (["conto reale", "reale"], "Conto reale",
      "È il conto con soldi veri. Per sicurezza il programma ci apre operazioni solo se lo permetti in "
-     "Impostazioni → Il mio piano → Altre impostazioni."),
+     "Impostazioni → Altre impostazioni."),
     (["ponte", "ea", "expert advisor", "telegrambridge", "bridge"], "Ponte (TelegramBridge)",
      "È il piccolo programma che gira dentro MetaTrader e riceve gli ordini dal Copier. Deve restare sul grafico, "
      "con Algo Trading acceso."),
@@ -149,7 +149,7 @@ TERMS: list[tuple[list[str], str, str]] = [
      "perde. Chiedimi «medie del mese» per vederlo."),
     (["rischio", "rischio per operazione", "money management", "gestione del rischio"], "Rischio per operazione",
      "È quanto saresti disposto a perdere se un'operazione va a Stop Loss. Il programma può calcolare il lotto in "
-     "base a una percentuale del saldo o a un importo fisso (Impostazioni → Il mio piano → Altre impostazioni → Calcolo del lotto)."),
+     "base a una percentuale del saldo o a un importo fisso (Impostazioni → Altre impostazioni → Quanto rischio → Calcolo del lotto)."),
     (["oro", "xauusd", "gold", "xau"], "Oro (XAUUSD)",
      "È il prezzo dell'oro in dollari per oncia. Si muove molto (anche 20-30 $ al giorno), quindi offre occasioni ma "
      "anche rischio: per questo è tra gli strumenti più usati dai canali di segnali."),
@@ -177,7 +177,7 @@ TERMS: list[tuple[list[str], str, str]] = [
 
 TERMS += [
     (["tp hit", "tp raggiunto", "tp1 hit", "tp preso"], "«TP raggiunto»",
-     "È il messaggio con cui il canale avvisa che un obiettivo è stato preso. In Impostazioni → Il mio piano → Altre impostazioni scegli cosa fare "
+     "È il messaggio con cui il canale avvisa che un obiettivo è stato preso. In Impostazioni → Altre impostazioni scegli cosa fare "
      "quando arriva: niente, chiudere una parte, mettere a pareggio, o tutte e due."),
     (["chiuso dal canale", "chiusa dal canale", "chiudete"], "Chiuso dal canale",
      "Il canale ha scritto di chiudere (per esempio «chiudete ora») prima che si arrivasse a TP o SL: il programma ha "

@@ -1,6 +1,13 @@
-4.09
-Opus legge messaggi e regole, e «Prova un messaggio» funziona con tutti i messaggi
+4.10
+Impostazioni rifatte: tutto in vista, un clic e vale
 
+- «Il mio piano»: niente più menu da aprire. Ogni scelta è una fila di bottoni, in tre gruppi: arriva un segnale, il prezzo si muove, il canale scrive.
+- In alto scegli per chi: tutti i canali o uno solo, senza cambiare pagina. In «Tutti i canali» vedi anche quale canale fa diverso.
+- «Close worst entries» acceso, e «take profits» si rifà ogni volta che il canale lo scrive, senza aspettare 10 minuti. Si cambiano lì, con un clic.
+- «Altre impostazioni» è nel menu: gruppi chiusi con scritto com'è adesso, e spiegazioni più corte.
+- Tutte le altre scelte, le regole e i canali restano come li avevi.
+
+Nella 4.09 (Opus legge messaggi e regole, e «Prova un messaggio» funziona con tutti i messaggi):
 - I messaggi dei canali e le regole che scrivi a parole tue li legge Opus. Tutto il resto (la chiacchierata sul bot, gli aggiornamenti, «Rivedi») lo fa Sonnet, come prima.
 - Se Opus non si può usare (limite finito o non disponibile) lo stesso messaggio lo legge Sonnet, e dopo 10 minuti si riprova con Opus.
 - I due si passano le informazioni: Sonnet sa cosa ha letto Opus e perché, e cosa gli hai scritto nelle regole; Opus sa di cosa hai parlato con Sonnet.

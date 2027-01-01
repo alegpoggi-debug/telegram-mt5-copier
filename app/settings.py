@@ -76,6 +76,7 @@ DEFAULTS = {
     "channel_overrides": {},  # impostazioni per canale delle versioni prima della 3.68 (restano salvate, non usate)
     "channel_sets": {},  # 4.02: le impostazioni proprie di un canale, {"id canale": {chiave: valore}}; il resto viene dalla Base
     "general_before_merge": {},  # 3.68: le generali com'erano prima di prendere quelle del canale (non si perde niente)
+    "asked_410": False,               # fatto una volta: «close worst entries» acceso e «take profits» senza attesa
     "overrides_merged": False,  # 3.68: quelle del canale copiato sono già diventate le generali
     "removed_chats": [],
     # notifiche su Telegram (bot dell'utente)
@@ -401,6 +402,18 @@ def one_breakeven(data: dict, changed: dict | None = None):
             data[k] = 0 if k == "be_after_points" else False
 
 
+def asked_410(data: dict):
+    """Una volta sola (4.10), chiesto da chi usa il programma: «close worst entries» si segue, e «take profits» si rifà ogni volta che il
+    canale lo scrive. Anche nelle cartelle dei canali che avevano un valore loro. Poi valgono le scelte di sempre."""
+    if data.get("asked_410"):
+        return
+    data["asked_410"] = True
+    want = {"follow_close_worst": True, "take_again_min": 0}
+    data.update(want)
+    for own in (data.get("channel_sets") or {}).values():
+        own.update({k: v for k, v in want.items() if k in own})
+
+
 def own_sets(general: dict, own: dict, changed: dict, keep=()) -> dict:
     """Le impostazioni proprie di un canale dopo una modifica. Quello che torna uguale alla Base segue di nuovo la Base, tranne le chiavi in
     keep (incollate apposta per questo canale). Lotto, TP e pareggio si tengono interi: mezzo gruppo si mescolerebbe con la Base."""
@@ -456,8 +469,9 @@ class SettingsStore:
                 self.data["be_before_one"] = {k: self.data.get(k) for k in ("be_on_tp1", "be_after_points",
                                                                             "follow_breakeven")}
             one_breakeven(self.data)
+            asked_410(self.data)
         else:
-            self.data["overrides_merged"] = True        # installazione nuova: niente da unire
+            self.data["overrides_merged"] = self.data["asked_410"] = True        # installazione nuova: niente da unire
         self.save()
         if isinstance(saved, dict):
             try:                                            # copia buona di riserva, una volta a ogni avvio

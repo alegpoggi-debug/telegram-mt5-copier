@@ -12,7 +12,30 @@ from app import plan as P
 from app import rules as R
 
 
+def once():
+    """4.10: «close worst entries» acceso e «take profits» senza attesa, una volta sola e senza toccare altro."""
+    import json
+    import tempfile
+    from pathlib import Path
+    from app.settings import DEFAULTS, SettingsStore
+    f = Path(tempfile.mkdtemp()) / "s.json"
+    old = dict(DEFAULTS, follow_close_worst=False, take_again_min=10, fixed_lot=0.03, overrides_merged=True, be_before_one={"x": 1}, channel_sets={"-1": {"take_again_min": 5, "fixed_lot": 0.02}, "-2": {"follow_move_sl": False}})
+    old.pop("asked_410")
+    f.write_text(json.dumps(old), encoding="utf-8")
+    s = SettingsStore(f)
+    new = s.get()
+    check(new["follow_close_worst"] is True and new["take_again_min"] == 0 and new["channel_sets"]["-1"]["take_again_min"] == 0, "acceso, anche nella cartella che aveva un valore suo")
+    diff = {k for k in old if new[k] != old[k]}
+    check(diff == {"follow_close_worst", "take_again_min", "channel_sets"} and new["channel_sets"] == {"-1": {"take_again_min": 0, "fixed_lot": 0.02}, "-2": {"follow_move_sl": False}}, "il resto non si tocca", diff)
+    s.update({"follow_close_worst": False, "take_again_min": 7})
+    new = SettingsStore(f).get()
+    check(new["follow_close_worst"] is False and new["take_again_min"] == 7, "poi vale quello che scegli tu")
+    new = SettingsStore(Path(tempfile.mkdtemp()) / "s.json").get()
+    check(new["take_again_min"] == 10 and new["asked_410"], "installazione nuova: valori di serie")
+
+
 async def main():
+    once()
     L = await F.Lab().start()
     e, rules = L.eng, L.eng.rules
     base = e.settings.get()
@@ -47,9 +70,9 @@ async def main():
     x = await pack.plan(e, open("tests/mo.txt", encoding="utf-8").read(), CID, "GTMoFx")
     pack.confirm(e, x["data"])
     p = new()
-    check(p.values() == {"tps": "12", "tp1": "be", "add": "add3", "back": "swap", "half": "smart", "say": "yes", "close": "yes"}, "la cartella di Mo si legge tutta", p.values())
+    check(p.values() == {"tps": "12", "tp1": "be", "add": "add3", "back": "swap", "half": "smart", "worst": "no", "say": "yes", "close": "yes"}, "la cartella di Mo si legge tutta", p.values())
     t = p.tell()
-    check("TP3" in t["add"] and "TP1 è già stato preso" in t["add"] and "due livelli" in t["half"] and "pareggio" in t["back"], "e si racconta", t)
+    check("TP3" in t["add"] and "TP1 è già stato preso" in t["add"] and "prezzi diversi" in t["half"] and "pareggio" in t["back"], "e si racconta", t)
     check(not p.changed and p.rest() == ([], 6), "guardare non cambia niente")
     before = copy.deepcopy(rules.rows)
     p.choose("half", "pct")
@@ -106,10 +129,10 @@ async def main():
         p.choose(k, P.SAME)
         p.save()
     check(all(new().same(k) for k in P.KEYS) and not e.settings["channel_sets"], "tutto come tutti", e.settings["channel_sets"])
-    e.settings.set_channel(CID, {"take_percent": 77})
+    e.settings.set_channel(CID, {"trailing_points": 77})
     p = new()
-    check(p.others() == [("take_percent", p.others()[0][1])] and "77" in p.others()[0][1], "le altre impostazioni sue si vedono", p.others())
-    p.drop("take_percent")
+    check(p.others() == [("trailing_points", p.others()[0][1])] and "77" in p.others()[0][1], "le altre impostazioni sue si vedono", p.others())
+    p.drop("trailing_points")
     check(p.changed and p.save() and not e.settings["channel_sets"], "e si tolgono")
 
     # 4.08: spenta la sua, non torna fuori quella per tutti

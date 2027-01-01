@@ -1018,7 +1018,7 @@ class Assistant:
         elif _has(t, r"foto|grafic"):
             msg = "Scrivimi «fammi vedere l'ultima operazione» o «grafico dell'oro»; poi «la precedente» per andare indietro."
         elif _has(t, r"lott|rischi|impostaz"):
-            msg = ("Le impostazioni si cambiano dall'app sul Mac: Impostazioni → Il mio piano → Altre impostazioni. "
+            msg = ("Le impostazioni si cambiano dall'app sul Mac: Impostazioni → Altre impostazioni. "
                    "Qui posso dirti quelle attuali: scrivimi «che lotto uso?».")
         elif _has(t, r"canal"):
             msg = "I canali da copiare si scelgono nell'app: Impostazioni → Telegram. Qui posso dirti quali copio e come rendono."
@@ -1152,7 +1152,7 @@ class Assistant:
                          + " · chiusure " + ("✅" if general.get("notify_close", True) else "❌")
                          + " · riepilogo " + (f"alle {general.get('notify_summary_time', '22:00')} ✅"
                                               if general.get("notify_summary", True) else "❌"))
-        lines.append("\nSi cambiano dall'app sul Mac: Impostazioni → Il mio piano → Altre impostazioni. Le notifiche "
+        lines.append("\nSi cambiano dall'app sul Mac: Impostazioni → Altre impostazioni. Le notifiche "
                      "anche da qui («riepilogo alle 21»).")
         await self.say("\n".join(lines))
 
@@ -1219,7 +1219,7 @@ class Assistant:
                      "alto ⚠️ (notizie, notte o mercato poco attivo: i segnali a mercato partono più in negativo)")
             lines.append(f"{name} ({html.escape(sym)}): spread <b>{pts} punti</b> ({num(ask - bid, 2 if gold else 5)}) — "
                          f"{judge}")
-        await self.say("💹 " + "\n".join(lines) + "\n<i>Spread massimo per entrare: Impostazioni → Il mio piano → Altre impostazioni → Entrata.</i>")
+        await self.say("💹 " + "\n".join(lines) + "\n<i>Spread massimo per entrare: Impostazioni → Altre impostazioni → Quando entrare.</i>")
 
     async def do_market(self, _text):
         """Forex e oro: aperti da domenica 17:00 a venerdì 17:00 ora di New York; l'oro fa una pausa ogni giorno
@@ -1876,7 +1876,7 @@ class Assistant:
             return
         if any(r.startswith("[PROVA") for r in res):
             await self.say(head + "🧪 L'ho letto ma il programma è in <b>modalità prova</b>, quindi non apre ordini veri. "
-                           "Si cambia nell'app: Impostazioni → Il mio piano → Altre impostazioni → Modalità prova.")
+                           "Si cambia nell'app: Impostazioni → Altre impostazioni → Prova o soldi veri → Modalità prova.")
             return
         reasons = [self._explain(r.replace("NON eseguito: ", "")) for r in res if r]
         await self.say(head + "⛔️ Non l'ho copiato perché:\n" + "\n".join("• " + r for r in reasons or
@@ -1987,7 +1987,7 @@ class Assistant:
     NAV = [
         (r"notific|riepilog|bot", "Impostazioni → <b>Notifiche</b>."),
         (r"lott|rischi|distanza|attesa|aspetta|margine|pareggio|trailing|spread|massim|minim|tp|stop|prova",
-         "Impostazioni → <b>Trading</b>."),
+         "Impostazioni → <b>Il mio piano</b>."),
         (r"canal|telegram|account", "Impostazioni → <b>Telegram</b>: lì scegli il canale da copiare (interruttore «Copia»). "
                                     "Se manca un canale premi «Aggiorna elenco»."),
         (r"metatrader|mt5|ponte|bridge|ea\b", "Impostazioni → <b>MetaTrader</b>."),
@@ -2010,7 +2010,7 @@ class Assistant:
          "«Compila» la prima volta), trascinalo su un grafico e accendi Algo Trading."),
         (r"notific|bot", "Impostazioni → Notifiche: crea un bot gratis con @BotFather, incolla il codice e premi "
                          "«Collega». Da qui puoi anche dirmi «non mandarmi il riepilogo» o «riepilogo alle 21»."),
-        (r"prova|demo|simulaz", "Impostazioni → Il mio piano → Altre impostazioni → «Modalità prova»: legge i segnali e scrive cosa farebbe, "
+        (r"prova|demo|simulaz", "Impostazioni → Altre impostazioni → «Modalità prova»: legge i segnali e scrive cosa farebbe, "
                                 "senza aprire ordini veri."),
     ]
 
@@ -2021,7 +2021,7 @@ class Assistant:
                 await self.say("🧭 " + where)
                 return
         await self.say("🧭 Quasi tutto si trova in <b>Impostazioni</b> (in alto a destra nella Home): Telegram (canali), "
-                       "MetaTrader, Trading (lotto, rischio, TP…), Prova un messaggio e Notifiche. Dimmi cosa "
+                       "MetaTrader, Il mio piano (lotto, TP, pareggio…), Altre impostazioni, Prova un messaggio e Notifiche. Dimmi cosa "
                        "cerchi e ti dico dov'è.")
 
     async def do_change_settings(self, text):
@@ -2045,7 +2045,7 @@ class Assistant:
                    "risk_money": f"rischio {num(s['risk_money'])} {ccy} per segnale"}.get(s["lot_mode"], "")
         await self.say("🔒 Per sicurezza le impostazioni di trading si cambiano solo dall'app sul Mac: così nessuno, e "
                        "nessun errore di battitura, può cambiarle da qui.\n"
-                       "Dove: Impostazioni → <b>Trading</b>.\n"
+                       "Dove: Impostazioni → <b>Il mio piano</b>.\n"
                        f"Adesso: <b>{now}</b>.\n\n"
                        "Da qui invece puoi cambiare le notifiche («riepilogo alle 21», «non mandarmi le notifiche delle "
                        "chiusure») e applicare a un canale le impostazioni trovate da «Migliora impostazioni» (scrivimi "

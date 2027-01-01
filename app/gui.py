@@ -116,6 +116,16 @@ QPushButton#folder:checked {{ background: {TEXT}; border-color: {TEXT}; color: {
 QPushButton#small {{ background: {SURFACE2}; border: 1px solid {BORDER}; border-radius: 11px; padding: 4px 12px;
   font-size: 12px; font-weight: 600; }}
 QPushButton#small:hover {{ border-color: {TEXT}; }}
+QFrame#segbox {{ background: {SURFACE2}; border: 1px solid {BORDER}; border-radius: 16px; }}
+QPushButton#seg {{ background: transparent; border: none; border-radius: 13px; padding: 6px 12px; color: {TEXT}; font-weight: 500; }}
+QPushButton#seg:hover {{ background: {BORDER}; }}
+QPushButton#seg:checked {{ background: {INK}; color: #fbf7ef; font-weight: 600; }}
+QPushButton#who {{ background: {SURFACE}; border: 1px solid {BORDER}; border-radius: 17px; padding: 8px 18px; color: {TEXT}; font-weight: 600; }}
+QPushButton#who:hover {{ border-color: {TEXT}; }}
+QPushButton#who:checked {{ background: {INK}; border-color: {INK}; color: #fbf7ef; }}
+QPushButton#link {{ background: transparent; border: none; color: {GOLD_DK}; padding: 0; font-size: 12px; font-weight: 600; text-align: left; }}
+QPushButton#link:hover {{ color: {TEXT}; }}
+QPushButton#fold {{ background: transparent; border: none; padding: 0; font-size: 15px; font-weight: 600; color: {TEXT}; text-align: left; }}
 QPushButton#smallDanger {{ background: {SURFACE}; border: 1px solid #ebc4bb; border-radius: 11px; padding: 4px 12px;
   font-size: 12px; font-weight: 600; color: {RED}; }}
 QTableWidget {{ background: transparent; border: none; gridline-color: transparent; selection-background-color: {SURFACE2};
@@ -1091,62 +1101,40 @@ class DiaryRow(QFrame):
             b.setStyleSheet(f"color: {col}; border-color: {col};" if on else "")
 
 
-class PlanPicture(QWidget):
-    """Il disegno del piano: un trade dall'inizio alla fine, coi punti numerati. Toccando un numero si va alla sua scelta."""
-    picked = Signal(int)
-    LEVELS = (("TP2", 0.17), ("TP1", 0.36), ("Entrata", 0.57), ("Stop Loss", 0.93))
-    PATH = ((0.10, 0.57), (0.17, 0.64), (0.27, 0.36), (0.34, 0.48), (0.45, 0.77), (0.55, 0.57), (0.64, 0.40), (0.75, 0.46), (0.83, 0.30), (0.91, 0.17))
-    DOTS = ((1, 0, ""), (2, 2, ""), (3, 4, "Mo aggiunge"), (4, 5, ""), (5, 6, "«close half»"), (6, 7, "«set breakeven»"), (7, 9, "«close all»"))
+class Seg(QFrame):
+    """Le scelte una accanto all'altra, tutte in vista: un clic e vale."""
+    picked = Signal(object)
 
     def __init__(self):
         super().__init__()
-        self.setFixedHeight(200)
-        self.setCursor(Qt.PointingHandCursor)
+        self.setObjectName("segbox")
+        self.lay = QHBoxLayout(self)
+        self.lay.setContentsMargins(3, 3, 3, 3)
+        self.lay.setSpacing(2)
+        self.rows, self.btns = None, {}
 
-    def _at(self, i) -> QPointF:
-        x, y = self.PATH[i]
-        return QPointF(62 + x * (self.width() - 100), 8 + y * (self.height() - 16))
+    def show_rows(self, rows: list, now):
+        if rows != self.rows:
+            self.rows = list(rows)
+            while self.lay.count():
+                old = self.lay.takeAt(0).widget()
+                old.hide()
+                old.deleteLater()
+            self.btns = {}
+            for v, text in rows:
+                b = _btn(text, lambda _c=False, v=v: self._hit(v), "seg")
+                b.setCheckable(True)
+                self.btns[v] = b
+                self.lay.addWidget(b)
+        self.now = now
+        for v, b in self.btns.items():
+            b.setChecked(v == now)
 
-    def paintEvent(self, _e):
-        g = QPainter(self)
-        g.setRenderHint(QPainter.Antialiasing)
-        f = QFont(self.font())
-        f.setPixelSize(11)
-        g.setFont(f)
-        w, h = self.width(), self.height()
-        for (name, y), col in zip(self.LEVELS, (GREEN, GREEN, INK, RED)):
-            yy = 8 + y * (h - 16)
-            g.setPen(QPen(QColor(col), 1, Qt.DashLine))
-            g.drawLine(QPointF(66, yy), QPointF(w - 4, yy))
-            g.setPen(QColor(col))
-            g.drawText(QRectF(0, yy - 9, 62, 18), Qt.AlignLeft | Qt.AlignVCenter, name)
-        g.setPen(QPen(QColor(GOLD), 3, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
-        g.drawPolyline(QPolygonF([self._at(i) for i in range(len(self.PATH))]))
-        for n, i, word in self.DOTS:
-            c = self._at(i)
-            if word:
-                g.setPen(QColor(MUTED))
-                tw = g.fontMetrics().horizontalAdvance(word) + 8
-                spot = QRectF(c.x() - tw / 2, c.y() + (-31 if n in (5, 7) else 15), tw, 16)
-                g.fillRect(spot, QColor(SURFACE))
-                g.drawText(spot, Qt.AlignCenter, word)
-            g.setPen(Qt.NoPen)
-            g.setBrush(QColor(INK))
-            g.drawEllipse(c, 12, 12)
-            g.setPen(QColor(SURFACE))
-            b = QFont(f)
-            b.setBold(True)
-            g.setFont(b)
-            g.drawText(QRectF(c.x() - 12, c.y() - 12, 24, 24), Qt.AlignCenter, str(n))
-            g.setFont(f)
-        g.end()
-
-    def mousePressEvent(self, e):
-        p = e.position()
-        for n, i, _w in self.DOTS:
-            c = self._at(i)
-            if abs(c.x() - p.x()) < 18 and abs(c.y() - p.y()) < 18:
-                self.picked.emit(n)
+    def _hit(self, v):
+        for x, b in self.btns.items():
+            b.setChecked(x == self.now)         # lo accende la pagina, quando è salvato davvero
+        if v != self.now:
+            self.picked.emit(v)
 
 
 class TallPage(QWidget):
@@ -1192,7 +1180,7 @@ class SettingsDialog(QDialog):
     diary_done = Signal(dict)
     radar_done = Signal(int)
     rule_ready = Signal(dict)
-    PAGES = ["Il mio piano", "Telegram", "MetaTrader", "Claude", "Trading", "Prova un messaggio", "Notifiche", "iPhone"]
+    PAGES = ["Il mio piano", "Trading", "Telegram", "MetaTrader", "Claude", "Prova un messaggio", "Notifiche", "iPhone"]
 
     def __init__(self, parent, engine, start_page=None, embedded=False):
         super().__init__(parent)
@@ -1210,6 +1198,7 @@ class SettingsDialog(QDialog):
         self.rows: list[ChannelRow] = []
         self._loaded_chats = False
         self.folder = None                     # cartella aperta in Trading: None = Base, altrimenti l'id del canale (testo)
+        self.open_folds: set = set()           # gruppi aperti in «Altre impostazioni»
         self._drafts: dict = {}                # cartella → modifiche non ancora salvate
         self._ref: dict = {}                   # valori della cartella del canale prima di toccarla
 
@@ -1217,14 +1206,12 @@ class SettingsDialog(QDialog):
         self.nav.setObjectName("nav")
         self.nav.setFixedWidth(180)
         self.stack = QStackedWidget()
-        for name, page in (("Il mio piano", self._page_plan()), ("Telegram", self._page_telegram()), ("MetaTrader", self._page_mt5()),
+        for name, page in (("Il mio piano", self._page_plan()), ("Trading", self._page_trading()), ("Telegram", self._page_telegram()), ("MetaTrader", self._page_mt5()),
                            ("Claude", self._page_claude()),
-                           ("Trading", self._page_trading()), ("Prova un messaggio", self._page_test()),
+                           ("Prova un messaggio", self._page_test()),
                            ("Notifiche", self._page_notify()), ("iPhone", self._page_iphone())):
-            QListWidgetItem(name, self.nav)
+            QListWidgetItem("Altre impostazioni" if name == "Trading" else name, self.nav)
             self.stack.addWidget(self._scroll(page))
-            if name == "Trading":            # ci si arriva dal piano: nel menu una voce sola per tutte le scelte
-                self.nav.item(self.nav.count() - 1).setHidden(True)
         self.nav.currentRowChanged.connect(self._go)
         idx = self.PAGES.index(start_page) if start_page in self.PAGES else 0
         self.nav.setCurrentRow(idx)
@@ -1307,7 +1294,6 @@ class SettingsDialog(QDialog):
         lay.setContentsMargins(4, 4, 8, 4)
         lay.setSpacing(12)
         if title == "Trading":
-            lay.addWidget(_btn("←  Il mio piano", lambda: self.nav.setCurrentRow(self.PAGES.index("Il mio piano")), "ghost"), 0, Qt.AlignLeft)
             title = "Altre impostazioni"
         lay.addWidget(_label(title, "h1"))
         lay.addWidget(_label(subtitle, "muted", wrap=True))
@@ -1322,6 +1308,49 @@ class SettingsDialog(QDialog):
         self._row(bl, title, desc, control)
         lay.addWidget(box)
         box.setVisible(bool(show))
+
+    def _fold(self, lay, key: str, title: str, now: str):
+        """Un gruppo di impostazioni chiuso: si vede il nome e com'è adesso, si apre con un clic."""
+        c, out = _card(spacing=4)
+        head, says = _btn("", lambda: self._fold_toggle(key), "fold"), _label(now, "muted", wrap=True)
+        out.addWidget(head)
+        out.addWidget(says)
+        wrap = QWidget()
+        inner = QVBoxLayout(wrap)
+        inner.setContentsMargins(0, 12, 0, 0)
+        inner.setSpacing(14)
+        out.addWidget(wrap)
+        lay.addWidget(c)
+        self.folds[key] = {"card": c, "head": head, "wrap": wrap, "title": title}
+        self._fold_show(key)
+        return c, inner
+
+    def _fold_show(self, key):
+        f, on = self.folds[key], key in self.open_folds
+        f["head"].setText(("▾" if on else "▸") + "  " + f["title"])
+        f["wrap"].setVisible(on)
+
+    def _fold_toggle(self, key):
+        self.open_folds ^= {key}
+        self._fold_show(key)
+
+    def _folds_now(self, s) -> dict:
+        """Com'è adesso ogni gruppo, in una riga."""
+        n2 = lambda x: f"{x:.2f}".replace(".", ",")      # noqa: E731
+        lot = {"fixed": f"{n2(s['fixed_lot'])} lotti fissi", "risk_percent": f"rischio {s['risk_percent']:g}% del saldo"}.get(s["lot_mode"], f"rischio {s['risk_money']:g} a segnale")
+        wait = f"aspetta il prezzo del segnale fino a {s['zone_wait_seconds'] // 60} minuti" if s["zone_wait"] and s["zone_wait_seconds"] >= 60 else \
+            f"aspetta il prezzo del segnale fino a {s['zone_wait_seconds']} secondi" if s["zone_wait"] else "entra subito"
+        side = {"buy": " · solo BUY", "sell": " · solo SELL"}.get(s["direction_filter"], "")
+        return {"mode": ("Modalità prova: non apre niente" if s["dry_run"] else "Apre operazioni vere") + (" · conto reale permesso" if s["allow_real"] else " · solo conto demo"),
+                "size": f"{lot} · mai più di {n2(s['max_lot_per_trade'])} a operazione · al massimo {s['max_open_trades']} aperte insieme",
+                "signals": ("I doppioni si saltano" if s["ignore_duplicates"] else "I doppioni si eseguono") + " · senza Stop Loss: " + {
+                    "ignore": "non entra", "default": "mette il tuo SL", "none": "entra lo stesso"}.get(s["no_sl_mode"], ""),
+                "enter": wait[:1].upper() + wait[1:] + (f" · spread massimo {s['max_spread_points']} punti" if s["max_spread_points"] else " · nessun limite di spread") + side,
+                "stop": ("Trailing stop a " + str(s["trailing_points"]) + " punti" if s["trailing_points"] else "Trailing stop spento") + " · pareggio " + (
+                    "all'entrata del canale" if s["be_price"] == "channel" else "all'entrata del programma"),
+                "parts": ("Ordini in più verso lo SL: " + (f"fino a {s['scale_in_count']}" if s["scale_in"] else "no")) + " · chiude le peggiori da solo: " + {
+                    "back": "quando il prezzo torna lì", "tp1": "al TP1"}.get(s["close_top_mode"], "no"),
+                "msgs": "Nuovo SL: " + ("sì" if s["follow_move_sl"] else "no") + " · nuovo TP: " + ("sì" if s["follow_move_tp"] else "no")}
 
     def _row(self, lay, title, desc, control):
         """Riga impostazione: titolo + spiegazione a sinistra, comando a destra."""
@@ -1340,27 +1369,39 @@ class SettingsDialog(QDialog):
         lay.addLayout(r)
 
     # ------------------------------------------------------------ il mio piano (4.07)
-    STEPS = (("tps", "Arriva il segnale"), ("tp1", "Il prezzo tocca il TP1: le altre"), ("add", "Il prezzo scende e il canale aggiunge entrate"),
-             ("back", "Il prezzo torna alle prime entrate"), ("half", "Scrive «close half» o «take some profits»"),
-             ("say", "Scrive «set breakeven»"), ("close", "Scrive «close all»"))
+    GROUPS = (("Quando arriva un segnale", (("tps", "Quali TP copio", ""),)),
+              ("Quando il prezzo si muove", (("tp1", "Tocca il TP1", "Cosa faccio con le altre operazioni. Pareggio = lo Stop Loss va al prezzo di entrata, così non ci perdi."),
+                                             ("back", "Va contro e poi torna alle prime entrate", ""))),
+              ("Quando il canale scrive", (("half", "«Take some profits»", "Se dice quanto, per esempio «close half», chiudo quanto dice lui."),
+                                           ("worst", "«Close worst entries»", "Le peggiori sono quelle entrate al prezzo meno buono. Se hanno tutte lo stesso prezzo non chiudo niente."),
+                                           ("say", "«Set breakeven»", ""),
+                                           ("close", "«Close all»", ""),
+                                           ("add", "«Adding more entries»", ""))))
+    STEPS = tuple((k, t) for _g, rows in GROUPS for k, t, _h in rows)
 
     def _page_plan(self):
-        w, lay = self._page("Il mio piano", "Tutto in una pagina: cosa fare in ogni momento del trade, per tutti i canali e per ognuno. Ogni scelta vale subito.")
-        c, l0 = _card(spacing=0)
-        pic = PlanPicture()
-        pic.picked.connect(lambda n: self.stack.widget(0).ensureWidgetVisible(self.plan_rows[self.STEPS[n - 1][0]]["card"], 0, 40))
-        l0.addWidget(pic)
-        lay.addWidget(c)
-        box = QWidget()                                  # i 7 punti: si rifà solo se cambiano i canali
-        self.plan_steps = QVBoxLayout(box)
-        self.plan_steps.setContentsMargins(0, 0, 0, 0)
-        self.plan_steps.setSpacing(10)
+        w, lay = self._page("Il mio piano", "Scegli cosa deve fare il programma: un clic e vale subito. Le righe con → sono un esempio, con un trade finto.")
+        box = QWidget()
+        self.plan_tabs = QHBoxLayout(box)                # per chi sto scegliendo
+        self.plan_tabs.setContentsMargins(0, 0, 0, 0)
+        self.plan_tabs.setSpacing(8)
         lay.addWidget(box)
+        self.lbl_plan_for = _label("", "muted", wrap=True)
+        lay.addWidget(self.lbl_plan_for)
+        self.plan_rows = {}
+        for title, rows in self.GROUPS:
+            c, l1 = _card(spacing=18)
+            l1.addWidget(_label(title, "h2"))
+            if rows[0][0] == "tps":
+                l1.addWidget(self._lot_line())
+            for step, name, hint in rows:
+                l1.addWidget(self._plan_line(step, name, hint))
+            lay.addWidget(c)
 
         c, l1 = _card(spacing=12)
         self.rules_card = c
         l1.addWidget(_label("LE TUE REGOLE", "section"))
-        l1.addWidget(_label("Quello che non c'è nei 7 punti lo scrivi a parole. Claude ti fa vedere cosa ha capito, e vale solo dopo il tuo sì.", "muted", wrap=True))
+        l1.addWidget(_label("Vuoi una cosa che qui sopra non c'è? Scrivila a parole tue. Claude ti fa vedere cosa ha capito, e vale solo dopo il tuo sì.", "muted", wrap=True))
         self.rule_in = QPlainTextEdit()
         self.rule_in.setPlaceholderText("Esempio: dopo le 20 non aprire niente")
         self.rule_in.setFixedHeight(76)
@@ -1400,7 +1441,7 @@ class SettingsDialog(QDialog):
         lay.addWidget(c)
 
         c, l3 = _card(spacing=8)
-        self.btn_story = _btn("▸  Racconta un trade intero", self._story_toggle, "ghost")
+        self.btn_story = _btn("▸  Guarda un trade d'esempio dall'inizio alla fine", self._story_toggle, "ghost")
         l3.addWidget(self.btn_story, 0, Qt.AlignLeft)
         self.story_wrap = QWidget()
         l4 = QVBoxLayout(self.story_wrap)
@@ -1414,7 +1455,6 @@ class SettingsDialog(QDialog):
         l3.addWidget(self.story_wrap)
         self.story_wrap.hide()
         lay.addWidget(c)
-        lay.addWidget(_btn("Altre impostazioni (rischio, orari, spread, incolla…)", lambda: self.nav.setCurrentRow(self.PAGES.index("Trading")), "ghost"), 0, Qt.AlignLeft)
         lay.addStretch(1)
 
         self.plan_bar = QWidget()                            # resta in vista anche scorrendo
@@ -1425,7 +1465,8 @@ class SettingsDialog(QDialog):
         self.plan_undo = _btn("Annulla la scelta", self._plan_undo)
         self.plan_undo.hide()
         bar.addWidget(self.plan_undo)
-        self.plan_rows, self.rule_sw, self._plan_last, self._plan_cols, self._plan_sig = {}, {}, None, None, None
+        self.plan_fid, self.plan_btns = None, {}
+        self.rule_sw, self._plan_last, self._plan_cols, self._plan_sig = {}, None, None, None
         self._story_for, self._story_btns, self._story_html = None, {}, None
         self._rule_data, self._rule_busy = None, False
         self.rule_ready.connect(self._rule_got)
@@ -1438,58 +1479,102 @@ class SettingsDialog(QDialog):
     def _channels(self) -> dict:
         return {str(c["id"]): " ".join(str(c["name"]).split()) for c in self.engine.settings["tg_channels"]}
 
-    def _plan_grid(self, cols: dict):
-        """I 7 punti, con un menu per «Tutti i canali» e uno per ogni canale, uno accanto all'altro."""
-        while self.plan_steps.count():
-            old = self.plan_steps.takeAt(0).widget()
-            old.hide()
-            old.deleteLater()
-        self.plan_rows = {}
-        for n, (step, title) in enumerate(self.STEPS, 1):
-            c, l1 = _card(margins=14, spacing=8)
-            row = QHBoxLayout()
-            row.setSpacing(10)
-            num = _label(str(n))
-            num.setFixedSize(24, 24)
-            num.setAlignment(Qt.AlignCenter)
-            num.setStyleSheet(f"background:{INK}; color:{SURFACE}; border-radius:12px; font-weight:700;")
-            row.addWidget(num)
-            row.addWidget(_label(f"<b>{title}</b>", wrap=True), 1)
-            l1.addLayout(row)
-            grid = QGridLayout()
-            grid.setHorizontalSpacing(10)
-            grid.setVerticalSpacing(4)
-            cells = {}
-            for i, (fid, name) in enumerate(cols.items()):
-                y, x = i // 4 * 3, i % 4
-                head = _label(html.escape(name if len(name) <= 24 else name[:23] + "…", False), "muted")
-                grid.addWidget(head, y, x)
-                grid.setColumnStretch(x, 1)
-                lot = None
-                if step == "tps":
-                    lot = CalmSpin()
-                    lot.setRange(0.01, 100)
-                    lot.setDecimals(2)
-                    lot.setSingleStep(0.01)
-                    lot.setSuffix(" lotti l'una")
-                    lot.setMinimumWidth(0)
-                    lot.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
-                    _clean_spin(lot)
-                    lot.editingFinished.connect(lambda f=fid, b=lot: self._plan_lot(f, b.value()))
-                    grid.addWidget(lot, y + 1, x)
-                cb = CalmCombo()
-                cb.setStyleSheet("QComboBox { min-width: 60px; }")
-                cb.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
-                cb.setSizeAdjustPolicy(QComboBox.AdjustToMinimumContentsLengthWithIcon)
-                cb.activated.connect(lambda _i, k=step, f=fid, b=cb: self._plan_choose(k, f, b.currentData()))
-                grid.addWidget(cb, y + 2, x)
-                cells[fid] = {"cb": cb, "lot": lot, "head": head}
-            l1.addLayout(grid)
-            what = _label("", "muted", wrap=True)
-            what.setTextFormat(Qt.RichText)
-            l1.addWidget(what)
-            self.plan_steps.addWidget(c)
-            self.plan_rows[step] = {"card": c, "cells": cells, "what": what}
+    def _plan_head(self, name: str) -> tuple:
+        """Il titolo di una scelta e, a destra, se è solo di quel canale («Torna come tutti»)."""
+        box = QWidget()
+        lay = QVBoxLayout(box)
+        lay.setContentsMargins(0, 0, 0, 0)
+        lay.setSpacing(6)
+        row = QHBoxLayout()
+        row.addWidget(_label(f"<b>{html.escape(name, False)}</b>", wrap=True), 1)
+        own = _btn("Solo suo · torna come tutti", lambda: None, "link")
+        row.addWidget(own)
+        lay.addLayout(row)
+        return box, lay, own
+
+    def _lot_line(self) -> QWidget:
+        box, lay, self.lot_own = self._plan_head("Quanto metto in ogni operazione")
+        self.lot_own.clicked.connect(lambda: self._plan_drop(self.plan_fid, "fixed_lot"))
+        row = QHBoxLayout()
+        row.setSpacing(6)
+        self.plan_lot = CalmSpin()
+        self.plan_lot.setRange(0.01, 100)
+        self.plan_lot.setDecimals(2)
+        self.plan_lot.setSingleStep(0.01)
+        self.plan_lot.setSuffix(" lotti")
+        _clean_spin(self.plan_lot, 120)
+        self.plan_lot.editingFinished.connect(lambda: self._plan_lot(self.plan_fid, self.plan_lot.value()))
+        less, more = (_btn(t, lambda _c=False, d=d: self._plan_lot(self.plan_fid, max(0.01, self.plan_lot.value() + d)), "small") for t, d in (("−", -0.01), ("+", 0.01)))
+        for b in (less, more):
+            b.setFixedSize(34, 30)
+        self.lot_row = QWidget()
+        self.lot_row.setLayout(row)
+        row.setContentsMargins(0, 0, 0, 0)
+        for x in (less, self.plan_lot, more):
+            row.addWidget(x)
+        row.addStretch(1)
+        lay.addWidget(self.lot_row)
+        self.lbl_lot = _label("", "muted", wrap=True)
+        lay.addWidget(self.lbl_lot)
+        return box
+
+    def _plan_line(self, step: str, name: str, hint: str) -> QWidget:
+        """Una scelta: titolo, bottoni, e sotto cosa succede davvero con un trade d'esempio."""
+        box, lay, own = self._plan_head(name)
+        own.clicked.connect(lambda: self._plan_choose(step, self.plan_fid, SAME))
+        if hint:
+            lay.addWidget(_label(hint, "muted", wrap=True))
+        seg = Seg()
+        seg.picked.connect(lambda v: self._plan_choose(step, self.plan_fid, v))
+        lay.addWidget(seg, 0, Qt.AlignLeft)
+        row = self.plan_rows[step] = {"box": box, "seg": seg, "own": own}
+        if step == "half":
+            row["more"] = QWidget()
+            m = QHBoxLayout(row["more"])
+            m.setContentsMargins(0, 2, 0, 2)
+            m.setSpacing(8)
+            m.addWidget(_label("Quanto"))
+            row["pct"] = CalmInt()
+            row["pct"].setRange(1, 100)
+            row["pct"].setSuffix(" %")
+            _clean_spin(row["pct"], 76)
+            row["pct"].editingFinished.connect(lambda: self._plan_take(percent=row["pct"].value()))
+            m.addWidget(row["pct"])
+            m.addSpacing(10)
+            m.addWidget(_label("Se lo riscrive"))
+            row["again"] = Seg()
+            row["again"].picked.connect(lambda v: self._plan_take(again=v))
+            m.addWidget(row["again"])
+            m.addStretch(1)
+            lay.addWidget(row["more"])
+        row["what"] = _label("", "muted", wrap=True)
+        row["what"].setTextFormat(Qt.RichText)
+        lay.addWidget(row["what"])
+        row["others"] = _btn("", lambda: self._plan_open(row["first"]), "link")      # in «Tutti i canali»: chi fa diverso
+        lay.addWidget(row["others"], 0, Qt.AlignLeft)
+        return box
+
+    def _plan_open(self, fid):
+        """Per chi sto scegliendo: tutti i canali, o uno solo. La pagina resta questa."""
+        self.plan_fid = fid
+        self.rule_for.setCurrentIndex(max(0, self.rule_for.findData(fid)))
+        self._plan_draw()
+
+    def _plan_heads(self, cols: dict):
+        """I canali tra cui scegliere, in alto."""
+        while self.plan_tabs.count():
+            old = self.plan_tabs.takeAt(0).widget()
+            if old is not None:
+                old.hide()
+                old.deleteLater()
+        self.plan_btns = {}
+        for fid, name in cols.items():
+            b = _btn((name if len(name) <= 22 else name[:21] + "…").replace("&", "&&"), lambda _c=False, f=fid: self._plan_open(f), "who")
+            b.setCheckable(True)
+            b.setToolTip(html.escape(name))
+            self.plan_btns[fid] = b
+            self.plan_tabs.addWidget(b)
+        self.plan_tabs.addStretch(1)
         self.rule_for.clear()
         for fid, name in cols.items():
             self.rule_for.addItem(name if len(name) <= 30 else name[:29] + "…", fid)
@@ -1503,7 +1588,7 @@ class SettingsDialog(QDialog):
 
     def _rules_draw(self):
         """Ogni due secondi: se qualcosa è cambiato da un'altra parte (bot, app, altre impostazioni) la pagina si aggiorna da sola."""
-        if any(x["cb"].view().isVisible() for r in self.plan_rows.values() for x in r["cells"].values()) or self._plan_state() == self._plan_sig:
+        if self.plan_lot.hasFocus() or self.plan_rows["half"]["pct"].hasFocus() or self._plan_state() == self._plan_sig:
             return
         self._plan_draw()
 
@@ -1512,41 +1597,51 @@ class SettingsDialog(QDialog):
         cols = {None: "Tutti i canali", **self._channels()}
         if cols != self._plan_cols:
             self._plan_cols = cols
-            self._plan_grid(cols)
-        e = lambda x: html.escape(x, False).replace("\n", "<br>")      # noqa: E731
-        plans = {fid: self._plan(fid) for fid in cols}
-        data = {}
-        for fid, p in plans.items():
-            vals = p.values()
-            try:
-                tale = p.tell()
-            except Exception:      # noqa: BLE001 - è solo una spiegazione: le scelte devono restare usabili
-                logging.getLogger(__name__).exception("il mio piano")
-                tale = {}
-            data[fid] = vals, p.options(), tale
+            self._plan_heads(cols)
+        if self.plan_fid not in cols:
+            self.plan_fid = None
+        fid, e = self.plan_fid, lambda x: html.escape(x, False).replace("\n", "<br>")      # noqa: E731
+        plans = {f: self._plan(f) for f in cols}
+        vals = {f: p.values() for f, p in plans.items()}
+        p, opts = plans[fid], plans[fid].options()
+        try:
+            tale = p.tell()
+        except Exception:      # noqa: BLE001 - è solo una spiegazione: le scelte devono restare usabili
+            logging.getLogger(__name__).exception("il mio piano")
+            tale = {}
+        for f, b in self.plan_btns.items():
+            b.setChecked(f == fid)
+        n = sum(not p.same(k) for k in self.plan_rows) if fid is not None else 0
+        self.lbl_plan_for.setText("Quello che scegli qui vale per tutti i canali, tranne dove un canale ha una scelta sua." if fid is None else
+                                  f"Quello che scegli qui vale solo per {cols[fid]}. " + (
+                                      "Adesso fa tutto come gli altri." if not n else ("Una scelta è solo sua" if n == 1 else f"{n} scelte sono solo sue") + ", il resto è come per tutti."))
+        lots = {f: x.s["fixed_lot"] if x.s["lot_mode"] == "fixed" else None for f, x in plans.items()}
+        fixed = lots[fid] is not None
+        self.lot_row.setVisible(fixed)
+        self.plan_lot.blockSignals(True)
+        self.plan_lot.setValue(float(p.s["fixed_lot"]))
+        self.plan_lot.blockSignals(False)
+        self.lot_own.setVisible(fid is not None and "fixed_lot" in p.mine)
+        apart = [f"{cols[f]}: " + (f"{v:.2f}".replace(".", ",") if v else "calcolato") for f, v in lots.items() if fid is None and f is not None and v != lots[None]]
+        self.lbl_lot.setText(" · ".join(([] if fixed else ["Il lotto lo calcola il programma dal rischio: si cambia in «Altre impostazioni → Quanto rischio»."]) + apart))
+        self.lbl_lot.setVisible(bool(self.lbl_lot.text()))
         for step, row in self.plan_rows.items():
-            says = []
-            for fid, cell in row["cells"].items():
-                p, (vals, opts, tale) = plans[fid], data[fid]
-                cb, same = cell["cb"], p.same(step)
-                cb.blockSignals(True)
-                cb.clear()
-                for v, label in ([(SAME, "Come tutti")] if fid is not None else []) + opts[step] + ([(MINE, "A modo tuo")] if vals[step] == MINE and not same else []):
-                    cb.addItem(label, v)
-                cb.setCurrentIndex(cb.findData(SAME if same else vals[step]))
-                cb.setToolTip(dict(opts[step]).get(vals[step], p.own_way(step) if vals[step] == MINE else ""))
-                cb.view().setMinimumWidth(cb.view().sizeHintForColumn(0) + 30)
-                cb.blockSignals(False)
-                if cell["lot"] is not None:
-                    cell["lot"].blockSignals(True)
-                    cell["lot"].setValue(float(p.s["fixed_lot"]))
-                    cell["lot"].blockSignals(False)
-                    cell["lot"].setVisible(p.s["lot_mode"] == "fixed")
-                lot_own = step == "tps" and fid is not None and p.s["fixed_lot"] != plans[None].s["fixed_lot"]
-                if fid is None or not same or lot_own:
-                    own = e(p.own_way(step)) + " " if vals[step] == MINE else ""
-                    says.append((self._plan_cols[fid], own + (e(tale[step]) if tale.get(step) else "")))
-            row["what"].setText("".join(f'<p style="margin:0 0 3px 0;"><span style="color:{INK};"><b>{e(n)}</b></span> → {t}</p>' for n, t in says if t))
+            now = vals[fid][step]
+            row["seg"].show_rows(opts[step] + ([(MINE, "A modo tuo")] if now == MINE else []), now)
+            row["own"].setVisible(fid is not None and not p.same(step))
+            row["what"].setText((e(p.own_way(step)) + " " if now == MINE else "") + (e("→ " + tale[step]) if tale.get(step) and now != "no" else ""))
+            row["what"].setVisible(bool(row["what"].text()))
+            diff = [f for f in cols if f is not None and fid is None and not plans[f].same(step) and (vals[f][step] != now or now == MINE)]
+            row["others"].setVisible(bool(diff))
+            if diff:
+                row["first"] = diff[0]
+                row["others"].setText(" · ".join(f"{cols[f]}: {dict(plans[f].options()[step]).get(vals[f][step], 'a modo suo')}" for f in diff).replace("&", "&&") + "  ›")
+        row, again = self.plan_rows["half"], int(p.s["take_again_min"])
+        row["more"].setVisible(vals[fid]["half"] == "pct")
+        row["pct"].blockSignals(True)
+        row["pct"].setValue(int(p.s["take_percent"]))
+        row["pct"].blockSignals(False)
+        row["again"].show_rows([(0, "Lo rifaccio"), (again or 10, f"Solo dopo {again or 10} minuti")], again)
         self._rules_list(plans)
         self._story_draw()
 
@@ -1586,7 +1681,7 @@ class SettingsDialog(QDialog):
                 for k, t in others:
                     line(t, "", _btn("Come tutti", lambda _c=False, f=fid, k=k: self._plan_drop(f, k), "ghost"))
             if n:
-                self.plan_rules_box.addWidget(_label("1 regola è già nei punti qui sopra." if n == 1 else f"{n} regole sono già nei punti qui sopra.", "muted", wrap=True))
+                self.plan_rules_box.addWidget(_label("1 regola è già nelle scelte qui sopra." if n == 1 else f"{n} regole sono già nelle scelte qui sopra.", "muted", wrap=True))
             elif not rest and not others:
                 self.plan_rules_box.addWidget(_label("Ancora nessuna.", "muted"))
 
@@ -1598,14 +1693,20 @@ class SettingsDialog(QDialog):
             self._plan_draw()
             self.plan_msg.setText(_pill(AMBER, html.escape(str(x), False)))
             return
-        both = " Anche l'altro punto del pareggio: vanno insieme." if v == SAME and step in ("tp1", "say") else ""
-        self._plan_apply(p, f"punto {[k for k, _t in self.STEPS].index(step) + 1}.{both}")
+        both = " Anche l'altra scelta sul pareggio: vanno insieme." if v == SAME and step in ("tp1", "say") else ""
+        self._plan_apply(p, f"{dict(self.STEPS)[step]} → {'come tutti' if v == SAME else dict(p.options()[step]).get(v, '')}.{both}")
 
     def _plan_lot(self, fid, v):
         p = self._plan(fid)
         p.lot(v)
         if p.changed:
             self._plan_apply(p, f"{v:.2f} lotti.".replace(".", ",", 1))
+
+    def _plan_take(self, **kw):
+        p = self._plan(self.plan_fid)
+        p.take(**kw)
+        if p.changed:
+            self._plan_apply(p, "«take some profits».")
 
     def _plan_drop(self, fid, k):
         p = self._plan(fid)
@@ -1659,7 +1760,7 @@ class SettingsDialog(QDialog):
     # ---- un trade raccontato per intero
     def _story_toggle(self):
         self.story_wrap.setVisible(self.story_wrap.isHidden())
-        self.btn_story.setText(("▸" if self.story_wrap.isHidden() else "▾") + "  Racconta un trade intero")
+        self.btn_story.setText(("▸" if self.story_wrap.isHidden() else "▾") + "  Guarda un trade d'esempio dall'inizio alla fine")
         self._story_draw()
 
     def story_open(self, fid):
@@ -2021,13 +2122,12 @@ class SettingsDialog(QDialog):
         s = self._view()
         one = self.folder is not None
         self._be_n = s.get("be_tp_n", 1)
-        w, lay = self._page("Trading", "Lotto, TP, pareggio, entrate in più e chiusure si scelgono in «Il mio piano». Qui c'è il resto: "
-                                       "di solito non serve toccarlo.")
+        w, lay = self._page("Trading", "Di solito non serve toccarle. Apri un gruppo per cambiarlo, poi premi «Salva».")
+        self.folds, now = {}, self._folds_now(s)
         lay.addWidget(self._folder_box(s))
 
         # modalità
-        c1, l1 = _card(spacing=14)
-        l1.addWidget(_label("MODALITÀ", "section"))
+        c1, l1 = self._fold(lay, "mode", "Prova o soldi veri", now["mode"])
         self.sw_dry = Switch(s["dry_run"])
         self._row(l1, "Modalità prova", "Legge i segnali e mostra cosa farebbe, senza aprire ordini.", self.sw_dry)
         self.sw_real = Switch(s["allow_real"])
@@ -2035,12 +2135,9 @@ class SettingsDialog(QDialog):
         if one:
             c1.setParent(w)
             c1.hide()                          # valgono per tutto il conto: si vedono solo nella Base
-        else:
-            lay.addWidget(c1)
 
         # dimensione
-        c2, l2 = _card(spacing=14)
-        l2.addWidget(_label("DIMENSIONE", "section"))
+        c2, l2 = self._fold(lay, "size", "Quanto rischio", now["size"])
         self.cb_lot_mode = CalmCombo()
         for v, t in (("fixed", "Lotto fisso"), ("risk_percent", "% del saldo"), ("risk_money", "Importo fisso")):
             self.cb_lot_mode.addItem(t, v)
@@ -2083,11 +2180,9 @@ class SettingsDialog(QDialog):
         else:
             self._row(l2, "Posizioni aperte al massimo", "Aperte insieme, nello stesso momento, contando tutti i canali. È l'unico limite: oltre "
                       "questo numero non ne apre altre finché non se ne chiude una.", self.sp_maxpos)
-        lay.addWidget(c2)
 
         # segnali
-        c3, l3 = _card(spacing=14)
-        l3.addWidget(_label("SEGNALI", "section"))
+        c3, l3 = self._fold(lay, "signals", "Segnali doppi o senza Stop Loss", now["signals"])
         self.cb_tp = CalmCombo()
         tp_opts = [("split", "Una posizione per ogni TP"), ("first", "Solo il primo TP"), ("last", "Solo l'ultimo TP")]
         if s["multi_tp_mode"] == "index":
@@ -2133,16 +2228,11 @@ class SettingsDialog(QDialog):
         l3.addWidget(self.slpts_wrap)
         self.cb_nosl.currentIndexChanged.connect(lambda _i: self.slpts_wrap.setVisible(self.cb_nosl.currentData() == "default"))
         self.slpts_wrap.setVisible(s["no_sl_mode"] == "default")
-        lay.addWidget(c3)
 
         # entrata: prezzo del segnale, Stop Loss, spread
-        c6, l6 = _card(spacing=14)
-        l6.addWidget(_label("ENTRATA", "section"))
+        c6, l6 = self._fold(lay, "enter", "Quando entrare", now["enter"])
         self.sw_zone = Switch(s["zone_wait"])
-        self._row(l6, "Aspetta il prezzo del segnale", "Se il prezzo attuale è fuori dalla fascia del segnale (es. "
-                  "2345–2350) o lontano dal suo prezzo (es. BUY NOW 2345), aspetta che ci arrivi. Se non arriva in "
-                  "tempo, il segnale viene ignorato. Se il prezzo è già migliore (BUY più basso, SELL più alto, "
-                  "ma non oltre lo SL) entra subito.", self.sw_zone)
+        self._row(l6, "Aspetta il prezzo del segnale", "Se il prezzo è scappato aspetta che torni; se non torna in tempo lascia perdere. Se è già migliore entra subito.", self.sw_zone)
         self.sp_zone_sec = CalmInt()
         self.sp_zone_sec.setRange(0, 7200)
         self.sp_zone_sec.setSuffix(" secondi")
@@ -2158,23 +2248,19 @@ class SettingsDialog(QDialog):
         zw.setContentsMargins(0, 0, 0, 0)
         zw.setSpacing(14)
         self._row(zw, "Tempo massimo di attesa", "Quanto aspettare che il prezzo rientri. 0 = non aspetta.", self.sp_zone_sec)
-        self._row(zw, "Margine", "Quanto può essere lontano il prezzo dalla fascia o dal prezzo del segnale. "
-                  "Oro: 100 punti = 1 dollaro.",
+        self._row(zw, "Margine", "Di quanto può essere peggiore del prezzo del segnale. 100 punti = 1 dollaro.",
                   self.sp_zone_margin)
         l6.addWidget(self.zone_wrap)
         self.sw_zone.toggled.connect(self.zone_wrap.setVisible)
         self.zone_wrap.setVisible(s["zone_wait"])
         self.sw_late = Switch(s["skip_past_tp1"])
-        self._row(l6, "Non entrare oltre il primo TP", "Se quando arriva il segnale il prezzo ha già superato il primo "
-                  "TP, il segnale è in ritardo: aspetta che il prezzo torni prima del TP (per il tempo di attesa qui "
-                  "sopra), altrimenti lo lascia perdere.", self.sw_late)
+        self._row(l6, "Non entrare oltre il primo TP", "Se il prezzo ha già passato il TP1 il segnale è arrivato tardi: aspetta che torni, o lascia perdere.", self.sw_late)
         self.sp_sl_min = CalmInt()
         self.sp_sl_min.setRange(0, 100000)
         self.sp_sl_min.setSuffix(" pips")
         self.sp_sl_min.setValue(s["min_sl_distance_pips"])
         _clean_spin(self.sp_sl_min)
-        self._row(l6, "Distanza minima dallo Stop Loss", "Non entra se il prezzo è a questa distanza dallo SL o meno "
-                  "(o se l'ha già superato). Oro: 1 pip = 10 punti = 0,10 $. 0 = nessun controllo.", self.sp_sl_min)
+        self._row(l6, "Distanza minima dallo Stop Loss", "Non entra se il prezzo è già così vicino allo Stop Loss. 10 pips = 1 dollaro. 0 = spento.", self.sp_sl_min)
         self.sp_spread = CalmInt()
         self.sp_spread.setRange(0, 100000)
         self.sp_spread.setSuffix(" punti")
@@ -2203,8 +2289,7 @@ class SettingsDialog(QDialog):
         self._row(l6, "Direzione", "Copia tutti i segnali, oppure solo i BUY o solo i SELL.", self.cb_dir)
 
         # gestione
-        c4, l4 = _card(spacing=14)
-        l4.addWidget(_label("GESTIONE", "section"))
+        c4, l4 = self._fold(lay, "stop", "Pareggio e Stop Loss", now["stop"])
         # un pareggio solo per volta (3.73)
         self.cb_be = CalmCombo()
         for v, t in (("channel", "Quando lo dice il canale"), ("tp1", "Da solo al TP1"), ("tp2", "Da solo al TP2"),
@@ -2232,33 +2317,26 @@ class SettingsDialog(QDialog):
                      ("program", "Al prezzo in cui è entrato il programma")):
             self.cb_be_price.addItem(t, v)
         self.cb_be_price.setCurrentIndex(max(0, self.cb_be_price.findData(s["be_price"])))
-        self._row(l4, "Pareggio: dove va lo SL", "Come il canale: lo SL va esattamente al prezzo di entrata scritto nel "
-                  "segnale, anche se il programma è entrato più su o più giù (per esempio nel margine). Vale per il "
-                  "pareggio del canale e per quelli automatici. Se il canale non ha scritto il prezzo si usa quello del "
-                  "programma, e il registro dice perché. Il bottone «Pareggio» usa il prezzo del programma.",
+        self._row(l4, "Pareggio: dove va lo SL", "Al prezzo scritto dal canale, oppure a quello in cui sei entrato davvero tu.",
                   self.cb_be_price)
         self.sp_be_off = CalmInt()
         self.sp_be_off.setRange(-10000, 10000)
         self.sp_be_off.setSuffix(" punti")
         self.sp_be_off.setValue(s["be_offset_points"])
         _clean_spin(self.sp_be_off)
-        self._row(l4, "Margine del pareggio", "Quando il pareggio va al prezzo del programma (bottone «Pareggio», o "
-                  "canale senza prezzo scritto): lo Stop Loss va all'entrata più questi punti, per coprire spread e "
-                  "commissioni.", self.sp_be_off)
+        self._row(l4, "Margine del pareggio", "Qualche punto sopra la tua entrata, per coprire spread e commissioni. Vale quando il canale non ha scritto il prezzo.", self.sp_be_off)
         self.sp_trail = CalmInt()
         self.sp_trail.setRange(0, 1000000)
         self.sp_trail.setSuffix(" punti")
         self.sp_trail.setValue(s["trailing_points"])
         _clean_spin(self.sp_trail)
-        self._row(l4, "Trailing stop", "Quando un'operazione guadagna più di questi punti, lo Stop Loss la segue a "
-                  "questa distanza (si sposta solo in guadagno). 0 = no.", self.sp_trail)
+        self._row(l4, "Trailing stop", "Lo Stop Loss segue il prezzo a questa distanza, solo in guadagno. 100 punti = 1 dollaro. 0 = spento.", self.sp_trail)
         self.cb_tphit = CalmCombo()
         for v, t in (("nothing", "Non fare nulla"), ("breakeven", "SL a pareggio"), ("partial", "Chiudi una parte"),
                      ("partial_be", "Chiudi una parte e SL a pareggio")):
             self.cb_tphit.addItem(t, v)
         self.cb_tphit.setCurrentIndex(max(0, self.cb_tphit.findData(s["tp_hit_action"])))
-        self._row(l4, "Messaggio «TP raggiunto»", "Cosa fare quando il canale scrive che un TP è stato preso. Il "
-                  "pareggio lo mette solo se qui sopra hai scelto «Quando lo dice il canale».", self.cb_tphit)
+        self._row(l4, "Messaggio «TP raggiunto»", "Cosa fa quando il canale scrive che un TP è stato preso.", self.cb_tphit)
         self.sp_tphit_pct = CalmInt()
         self.sp_tphit_pct.setRange(1, 99)
         self.sp_tphit_pct.setSuffix(" %")
@@ -2275,8 +2353,7 @@ class SettingsDialog(QDialog):
         self.tphit_wrap.setVisible(s["tp_hit_action"] in ("partial", "partial_be"))
 
         # gestione del rischio (3.68): entrate in più e chiusura delle entrate più alte
-        c8, l8 = _card(spacing=14)
-        l8.addWidget(_label("GESTIONE DEL RISCHIO", "section"))
+        c8, l8 = self._fold(lay, "parts", "Entrate in più e chiusure a pezzi", now["parts"])
         self.sw_add_entry = Switch(s["follow_add_entry"])
         self._own_row(l8, False, "Aggiungi un'entrata quando lo dice il canale", "Quando Mo scrive che sta aggiungendo entrate («placed my "
                   "last entries here»), entra anche lui con lo SL del segnale, anche se Mo non lo ripete. Una sola per segnale, "
@@ -2300,9 +2377,7 @@ class SettingsDialog(QDialog):
         self.add_wrap.setVisible(s["follow_add_entry"])
         self.sw_add_entry.toggled.connect(self.add_wrap.setVisible)
         self.sw_scale = Switch(s.get("scale_in", False))
-        self._row(l8, "Entrate in più se il prezzo scende verso lo SL", "Dopo l'entrata mette ordini in attesa più vicini "
-                  "allo Stop Loss, con lo stesso SL e gli stessi TP. Gli ordini non presi si cancellano al TP1 o quando il "
-                  "segnale si chiude.", self.sw_scale)
+        self._row(l8, "Mette ordini in più verso lo Stop Loss", "Se il prezzo va contro entri anche più in basso. Quelli non presi si cancellano al TP1.", self.sw_scale)
         self.sp_scale_n = CalmInt()
         self.sp_scale_n.setRange(1, 5)
         self.sp_scale_n.setValue(int(s.get("scale_in_count", 2)))
@@ -2334,11 +2409,9 @@ class SettingsDialog(QDialog):
         for v, t in (("off", "Mai da solo"), ("back", "Quando il prezzo torna lì"), ("tp1", "Al TP1")):
             self.cb_top.addItem(t, v)
         self.cb_top.setCurrentIndex(max(0, self.cb_top.findData(s.get("close_top_mode", "off"))))
-        self._row(l8, "Chiudi le entrate più alte", "Solo se hai entrate a livelli davvero diversi: chiude le peggiori "
-                  "(BUY: le più alte, SELL: le più basse) e tiene le migliori. «Quando il prezzo torna lì» le chiude a "
-                  "circa zero. Con un'entrata sola non fa niente.", self.cb_top)
+        self._row(l8, "Chiude le entrate peggiori da solo", "Anche se il canale non lo scrive. «Quando il prezzo torna lì» le chiude a circa zero.", self.cb_top)
         self.sw_close_worst = Switch(s.get("follow_close_worst", False))
-        self._row(l8, "Segui «chiudete le entrate peggiori» del canale", "Quando GTMoFx scrive «close worst/top "
+        self._own_row(l8, False, "Segui «chiudete le entrate peggiori» del canale", "Quando GTMoFx scrive «close worst/top "
                   "entries»: chiude le tue entrate più alte, con la stessa regola (solo se sono a livelli diversi).",
                   self.sw_close_worst)
 
@@ -2366,54 +2439,28 @@ class SettingsDialog(QDialog):
         tk = QVBoxLayout(self.take_wrap)
         tk.setContentsMargins(0, 0, 0, 0)
         tk.setSpacing(14)
-        self._row(tk, "«Take profits»: livelli da togliere", "Se hai entrate a livelli diversi: quanti ne chiude ogni volta, dal peggiore. Se "
-                  "sono tutti quelli aperti chiude tutto il trade. Vale anche per «chiudete le entrate peggiori», che però "
-                  "ne lascia sempre uno.", self.sp_take_lv)
-        self._row(tk, "«Take profits»: percentuale da togliere", "Se sono tutte allo stesso livello: quanto chiude ogni volta. 100 = tutto.",
+        self._row(tk, "Quanti prezzi chiudere ogni volta", "Con entrate a prezzi diversi: 1 = chiude solo quelle al prezzo peggiore, 2 = anche quelle dopo. "
+                  "Vale per «take profits» e «close worst entries».", self.sp_take_lv)
+        self._own_row(tk, False, "«Take profits»: percentuale da togliere", "Se sono tutte allo stesso livello: quanto chiude ogni volta. 100 = tutto.",
                   self.sp_take_pct)
-        self._row(tk, "«Take profits»: quale TP chiude prima", "Le posizioni da 0,01 non si dividono: ne chiude alcune intere, cominciando "
-                  "da questo TP. Una sola da 0,01 resta aperta.", self.cb_take_tp)
-        self._row(tk, "«Take profits»: può rifarlo dopo", "Se il canale lo riscrive prima, sullo stesso trade non chiude altro. 0 = lo fa ogni "
-                  "volta.", self.sp_take_min)
+        self._row(tk, "«Take profits»: quale chiude prima", "Le operazioni da 0,01 non si dividono: ne chiude una intera. Quella col TP…", self.cb_take_tp)
+        self._row(tk, "«Take profits» riscritto: dopo quanto lo rifà", "0 = lo rifà ogni volta che il canale lo scrive.", self.sp_take_min)
         l8.addWidget(self.take_wrap)
         self.take_wrap.setVisible(s["follow_partial"])
         self.sw_partial.toggled.connect(self.take_wrap.setVisible)
 
         # istruzioni del canale e protezione
-        c7, l7 = _card(spacing=14)
-        l7.addWidget(_label("MESSAGGI DEL CANALE", "section"))
+        c7, l7 = self._fold(lay, "msgs", "Nuovo SL e nuovo TP dal canale", now["msgs"])
         self.sw_move_sl = Switch(s["follow_move_sl"])
-        self._row(l7, "Segui «sposta lo SL a …»", "Quando il canale scrive un nuovo Stop Loss (anche solo «SL: 4990»), "
-                  "lo sposta. Solo se è dalla parte giusta del prezzo e non lontanissimo (errori di battitura).",
+        self._row(l7, "Segui «sposta lo SL a …»", "Quando il canale scrive un nuovo Stop Loss, lo sposta.",
                   self.sw_move_sl)
         self.sw_move_tp = Switch(s["follow_move_tp"])
-        self._row(l7, "Segui «sposta il TP a …»", "Quando il canale scrive un nuovo Take Profit (anche «TP2 a 3660»), "
-                  "lo sposta, con gli stessi controlli dello SL.", self.sw_move_tp)
+        self._row(l7, "Segui «sposta il TP a …»", "Quando il canale scrive un nuovo Take Profit, lo sposta.", self.sw_move_tp)
         self.sw_protect = Switch(s["protect_chatter"])
-        self._row(l7, "Protezione dai messaggi che non sono istruzioni", "Commenti e racconti («ho aggiunto un'entrata "
-                  "a 3633 e ho fatto…», «I closed…»), domande, riepiloghi dei risultati e pubblicità non diventano mai "
-                  "segnali né istruzioni. Consigliato: acceso.", self.sw_protect)
+        self._row(l7, "Protezione dai messaggi che non sono istruzioni", "Racconti, domande, risultati e pubblicità non fanno partire niente. Lasciala accesa.", self.sw_protect)
 
-        # in vista le cose che contano; il resto dietro «Altre impostazioni» (si salvano tutte lo stesso)
-        lay.addWidget(c8)
-        lay.addWidget(c4)
-        self.more_wrap = QWidget()
-        ml = QVBoxLayout(self.more_wrap)
-        ml.setContentsMargins(0, 0, 0, 0)
-        ml.setSpacing(12)
-        for c in (c6, c7):
-            ml.addWidget(c)
-        self.btn_more = _btn("Altre impostazioni  ▾", self._toggle_more)
-        lay.addWidget(self.btn_more, 0, Qt.AlignLeft)
-        lay.addWidget(self.more_wrap)
-        self.more_wrap.hide()
         lay.addStretch(1)
         return w
-
-    def _toggle_more(self):
-        show = self.more_wrap.isHidden()
-        self.more_wrap.setVisible(show)
-        self.btn_more.setText("Meno impostazioni  ▴" if show else "Altre impostazioni  ▾")
 
     LOT_SPEC = {
         "fixed": ("Lotto per posizione", "Es. 0,01 = micro lotto.", 0.01, 100, 2, 0.01, ""),
@@ -2505,10 +2552,10 @@ class SettingsDialog(QDialog):
 
     # ------------------------------------------------------------ cartelle: Base e una per canale
     def _folders(self) -> list:
-        return [(None, "Base")] + [(str(c["id"]), str(c["name"])) for c in self.s["tg_channels"]]
+        return [(None, "Tutti i canali")] + [(str(c["id"]), str(c["name"])) for c in self.s["tg_channels"]]
 
     def _folder_name(self, fid=None) -> str:
-        return " ".join(dict(self._folders()).get(self.folder if fid is None else fid, "Base").split())
+        return " ".join(dict(self._folders()).get(self.folder if fid is None else fid, "Tutti i canali").split())
 
     def _base(self) -> dict:
         """La Base com'è adesso, con le modifiche non ancora salvate."""
@@ -2540,12 +2587,10 @@ class SettingsDialog(QDialog):
     def _rebuild(self):
         """Ridisegna la pagina Trading con la cartella aperta."""
         area = self.stack.widget(self.PAGES.index("Trading"))
-        more, y = self.more_wrap.isHidden(), area.verticalScrollBar().value()
+        y = area.verticalScrollBar().value()
         old = area.takeWidget()
         area.setWidget(self._page_trading())
         old.deleteLater()
-        if not more:
-            self._toggle_more()
         if self.folder is not None:                 # da qui in poi conta solo quello che tocchi tu
             saved = self._saved()
             self._ref = dict(self.trading_values(), **{k: saved.get(k) for k in self._drafts.get(self.folder, {})})
@@ -2588,8 +2633,8 @@ class SettingsDialog(QDialog):
             text = "Valgono per tutti i canali." if len(self.folder_btns) > 1 else "Valgono per tutti i canali. Le cartelle dei canali compaiono quando ne scegli uno in Telegram."
         else:
             own = [f"{n}: <b>{html.escape(v, False)}</b>" for n, _a, v in pack.changes(self._base(), self._saved())]
-            text = f"Solo per <b>{html.escape(self._folder_name(), False)}</b>. " + ("Diverso dalla Base: " + " · ".join(own) + "." if own else
-                                                                             "Per adesso è tutto come nella Base: quello che cambi qui vale solo per lui.")
+            text = f"Solo per <b>{html.escape(self._folder_name(), False)}</b>. " + ("Diverso dagli altri: " + " · ".join(own) + "." if own else
+                                                                             "Per adesso è tutto come per gli altri: quello che cambi qui vale solo per lui.")
             n = sum(str(r.get("cid")) == self.folder for r in self.engine.rules.rows)
             if n:
                 text += f"<br>Regole solo sue: {n}. Le accendi e le spegni in «Il mio piano»."
@@ -2604,7 +2649,7 @@ class SettingsDialog(QDialog):
         row.addWidget(copy)
         row.addStretch(1)
         if self.folder is not None and self.folder in self.s["channel_sets"]:
-            row.addWidget(_btn("Torna come la Base", self.folder_reset, "ghost"))
+            row.addWidget(_btn("Torna come tutti", self.folder_reset, "ghost"))
         lay.addLayout(row)
         self.lbl_pack = _label("", "muted", wrap=True)
         self.lbl_pack.setTextFormat(Qt.RichText)
@@ -2632,7 +2677,7 @@ class SettingsDialog(QDialog):
         if "say" in p:
             self._pack_says(html.escape(p["say"], False), AMBER)
             return
-        where = f"solo per {html.escape(name, False)}" if cid is not None else "nella Base, per tutti i canali"
+        where = f"solo per {html.escape(name, False)}" if cid is not None else "per tutti i canali"
         if QMessageBox.question(self, "Incolla impostazioni", f"<b>Cambio questo, {where}:</b><br><br>" + "<br>".join(p["lines"])
                                 + "".join(f"<br><br>ℹ️ {x}" for x in p["notes"]) + "<br><br>Va bene?") != QMessageBox.Yes:
             self._pack_says("Non ho cambiato niente.")
@@ -2660,14 +2705,14 @@ class SettingsDialog(QDialog):
 
     def folder_reset(self):
         name = self._folder_name()
-        if QMessageBox.question(self, "Torna come la Base", f"Tolgo le impostazioni diverse di {name}? Da adesso segue in tutto la Base.\n\n"
+        if QMessageBox.question(self, "Torna come tutti", f"Tolgo le impostazioni diverse di {name}? Da adesso segue in tutto «Tutti i canali».\n\n"
                                                             "Le regole restano: si tolgono in «Il mio piano».") != QMessageBox.Yes:
             return
         self.engine.settings.set_channel(self.folder, {})
         self.s["channel_sets"] = self.engine.settings["channel_sets"]
         self._ref, self._drafts[self.folder] = {}, {}
         self._rebuild()
-        self._pack_says("Fatto: adesso è tutto come nella Base.", GREEN)
+        self._pack_says("Fatto: adesso è tutto come per gli altri.", GREEN)
 
     @staticmethod
     def _with_groups(keys) -> set:

@@ -91,41 +91,41 @@ def is_question(text: str) -> bool:
 
 
 # ============================================================================ impostazioni
-TRADING = "Impostazioni → Il mio piano → Altre impostazioni"
+TRADING = "Impostazioni → Altre impostazioni"
 NOTIFY = "Impostazioni → Notifiche"
 NOGUI = "non si cambia dalla finestra: è un valore di base (se ti serve diverso dimmelo)"
 
 # chiave, nome, dove, parole con cui la chiami, spiegazione
 SETTINGS: list[tuple[str, str, str, list[str], str]] = [
-    ("dry_run", "Modalità prova", TRADING + " → Modalità", ["modalita prova", "in prova", "dry run", "prova",
+    ("dry_run", "Modalità prova", TRADING + " → Prova o soldi veri", ["modalita prova", "in prova", "dry run", "prova",
      "ordini veri", "soldi veri", "apre davvero", "finto"],
      "Se è accesa il programma legge i segnali e scrive cosa farebbe, ma non apre ordini veri."),
-    ("allow_real", "Consenti conto reale", TRADING + " → Modalità", ["conto reale", "reale", "soldi veri",
+    ("allow_real", "Consenti conto reale", TRADING + " → Prova o soldi veri", ["conto reale", "reale", "soldi veri",
      "conto vero"], "Se è spenta, sul conto REALE non apre niente (sul conto demo sì)."),
-    ("lot", "Lotto", TRADING + " → Dimensione", ["lotto", "lotti", "lot", "dimensione",
+    ("lot", "Lotto", "Impostazioni → Il mio piano", ["lotto", "lotti", "lot", "dimensione",
      "quanto investo", "volume", "rischio per segnale", "percentuale di rischio", "rischio percentuale",
      "importo fisso", "quanto rischio per segnale", "size", "rischio per operazione", "quanto rischio per operazione",
      "rischio massimo per operazione", "rischio a operazione", "rischio per trade", "quanto rischio a trade"],
      "Lotto fisso per ogni posizione, oppure un rischio per segnale (% del saldo o importo fisso): in quel caso il "
      "lotto lo calcola il programma dalla distanza dello Stop Loss."),
-    ("max_lot_per_trade", "Lotto massimo per posizione", TRADING + " → Dimensione", ["lotto massimo",
+    ("max_lot_per_trade", "Lotto massimo per posizione", TRADING + " → Quanto rischio", ["lotto massimo",
      "massimo lotto", "lotti massimi per operazione"], "Nessuna posizione supera questo lotto, qualunque sia il calcolo."),
     ("max_open_trades", "Posizioni aperte al massimo", TRADING, ["operazioni al massimo", "posizioni massime",
      "massimo di operazioni", "quante operazioni al massimo", "massimo posizioni", "limite di operazioni",
      "quante posizioni puo aprire", "per strumento", "per simbolo", "stesso strumento", "stesso simbolo"],
      "Quante posizioni possono essere aperte insieme. Oltre questo numero i segnali nuovi non vengono copiati."),
-    ("multi_tp_mode", "Segnali con più TP", TRADING + " → Entrata", ["piu tp", "tp multipli",
+    ("multi_tp_mode", "Segnali con più TP", "Impostazioni → Il mio piano", ["piu tp", "tp multipli",
      "una posizione per ogni tp", "solo il primo tp", "solo l ultimo tp", "tanti tp", "diversi tp", "tp1 tp2",
      "posizione per tp", "ogni tp"],
      "Con più TP nel segnale: una posizione per ogni TP (ognuna si chiude al suo TP), oppure una posizione sola con "
      "il primo, l'ultimo o un TP scelto."),
-    ("tp_pick", "TP da copiare", TRADING + " → Segnali", ["primi tp", "solo i primi tp",
+    ("tp_pick", "TP da copiare", "Impostazioni → Il mio piano", ["primi tp", "solo i primi tp",
      "tp da copiare", "quali tp", "scegliere i tp", "solo il secondo tp", "solo il tp2", "solo tp2", "solo il terzo tp",
      "primi 3 tp", "primi tre tp", "primi 2 tp", "primi due tp", "primi 4 tp", "solo 3 tp", "solo tre tp", "massimo tp",
      "massimo di tp", "numero di tp", "quanti tp copia", "quanti tp usa", "tp massimi", "max tp", "ignora gli altri tp",
      "tp in piu"],
-     "Dal menu a tendina spunti quali TP del segnale copiare: tutti, solo i primi 3, solo il TP2… (con una posizione per ogni TP apre una posizione per ciascun TP scelto). Se il segnale non ha nessuno dei TP scelti uso il suo ultimo TP. Tutti spuntati = tutti i TP, anche TP6, TP7…"),
-    ("lot_split", "Ripartizione del lotto tra i TP", TRADING + " → Segnali", ["ripartizione", "ripartizione del lotto",
+     "In «Quali TP copio» scegli con un clic: tutti, solo TP1, TP1 e TP2, i primi 3. Un'altra combinazione, per esempio solo il TP2, scrivila a parole nelle regole, nella stessa pagina. Se il segnale non ha nessuno dei TP scelti uso il suo ultimo TP."),
+    ("lot_split", "Ripartizione del lotto tra i TP", TRADING + " → Segnali doppi o senza Stop Loss", ["ripartizione", "ripartizione del lotto",
      "dividere il lotto", "percentuali dei tp", "lotto tra i tp", "split"],
      "Con «una posizione per ogni TP» dice quanta parte del lotto va a ogni TP (es. 50,30,20). Vuoto = parti uguali."),
     ("order_type_mode", "Tipo di ordine", NOGUI, ["tipo di ordine", "sempre a mercato", "ordine pendente",
@@ -134,7 +134,7 @@ SETTINGS: list[tuple[str, str, str, list[str], str]] = [
     ("max_entry_distance_points", "Distanza massima dall'entrata", NOGUI, ["distanza massima dall entrata",
      "troppo lontano dall entrata", "distanza massima"], "Se il prezzo è già più lontano di così dall'entrata del "
      "segnale non entra (0 = nessun controllo)."),
-    ("skip_past_tp1", "Non entrare oltre il primo TP", TRADING + " → Entrata", ["oltre il primo tp",
+    ("skip_past_tp1", "Non entrare oltre il primo TP", TRADING + " → Quando entrare", ["oltre il primo tp",
      "primo tp superato", "segnale in ritardo", "segnali in ritardo", "in ritardo", "tp gia superato",
      "superato il primo tp", "entrare oltre"],
      "Se quando arriva il segnale il prezzo ha già superato il primo TP, il segnale è in ritardo: il programma aspetta "
@@ -143,17 +143,17 @@ SETTINGS: list[tuple[str, str, str, list[str], str]] = [
     ("pending_expiry_min", "Scadenza degli ordini pendenti", NOGUI, ["scadenza", "ordini pendenti scadono",
      "scadenza ordini", "quanto dura un ordine pendente"], "Dopo quanti minuti un ordine limit/stop non eseguito si "
      "cancella da solo (0 = mai)."),
-    ("no_sl_mode", "Segnali senza Stop Loss", TRADING + " → Entrata", ["senza stop loss",
+    ("no_sl_mode", "Segnali senza Stop Loss", TRADING + " → Segnali doppi o senza Stop Loss", ["senza stop loss",
      "senza sl", "senza stop", "manca lo sl", "sl predefinito", "stop predefinito"],
      "Cosa fare con un segnale senza SL: ignorarlo, usare uno SL predefinito (in punti) o aprire senza SL (rischioso). "
      "Se il canale manda lo SL in un secondo messaggio, aspetta qualche minuto i livelli."),
     ("no_tp_mode", "Segnali senza Take Profit", NOGUI, ["senza tp", "senza take profit", "manca il tp",
      "tp predefinito"], "Aprire senza TP oppure con un TP predefinito (in punti)."),
-    ("sl_adjust_points", "Stop Loss più largo di", TRADING + " → Entrata", ["sl piu largo",
+    ("sl_adjust_points", "Stop Loss più largo di", TRADING + " → Quando entrare", ["sl piu largo",
      "allarga lo sl", "stop piu largo", "sl piu lontano", "allargare lo stop", "sl diverso dal segnale",
      "sl piu largo del segnale"], "Sposta lo SL più lontano dall'entrata di questi punti rispetto al segnale (negativo "
      "= più vicino, 0 = come il segnale). Serve a non farsi chiudere per un soffio."),
-    ("tp_adjust_points", "Take Profit anticipato di", TRADING + " → Entrata", ["anticipa il tp",
+    ("tp_adjust_points", "Take Profit anticipato di", TRADING + " → Quando entrare", ["anticipa il tp",
      "tp anticipato", "tp piu vicino", "anticipare il tp"], "Avvicina il TP all'entrata di questi punti (più facile da "
      "prendere). Negativo = più lontano, 0 = come il segnale."),
     ("default_symbol", "Simbolo se il segnale non lo dice", NOGUI, ["simbolo predefinito", "simbolo di base",
@@ -161,31 +161,31 @@ SETTINGS: list[tuple[str, str, str, list[str], str]] = [
     ("reverse", "Inverti i segnali", NOGUI, ["inverti", "invertire", "al contrario", "segnali invertiti",
      "fare il contrario"], "BUY diventa SELL e viceversa, con SL e TP predefiniti (quelli del canale non hanno più "
      "senso)."),
-    ("direction_filter", "Direzioni ammesse", TRADING + " → Entrata", ["solo buy", "solo sell",
+    ("direction_filter", "Direzioni ammesse", TRADING + " → Quando entrare", ["solo buy", "solo sell",
      "solo i buy", "solo i sell", "direzioni", "direzione", "solo acquisti", "solo vendite"],
      "Copia tutti i segnali, oppure solo i BUY o solo i SELL."),
-    ("zone_wait", "Aspetta il prezzo del segnale", TRADING + " → Entrata", ["aspetta il prezzo",
+    ("zone_wait", "Aspetta il prezzo del segnale", TRADING + " → Quando entrare", ["aspetta il prezzo",
      "attesa del prezzo", "aspettare il prezzo", "fascia di entrata", "fascia", "zona di entrata",
      "entra al prezzo del segnale", "prezzo del segnale"],
      "Se il prezzo è fuori dalla fascia del segnale (o lontano dal suo prezzo) aspetta che ci arrivi; se non arriva in "
      "tempo il segnale viene ignorato. Se il prezzo è già migliore (BUY più basso, SELL più alto) entra subito."),
-    ("zone_wait_seconds", "Tempo massimo di attesa del prezzo", TRADING + " → Entrata",
+    ("zone_wait_seconds", "Tempo massimo di attesa del prezzo", TRADING + " → Quando entrare",
      ["quanto aspetta", "tempo di attesa", "tempo massimo di attesa", "secondi di attesa", "per quanto aspetta",
       "quanto tempo aspetta", "quanti secondi", "quanti minuti", "minuti di attesa", "quanto aspettare"],
      "Quanto aspettare che il prezzo rientri (vale anche per i segnali in ritardo e lo "
      "spread troppo alto). 0 = non aspetta."),
-    ("zone_margin_points", "Margine dell'attesa del prezzo", TRADING + " → Entrata",
+    ("zone_margin_points", "Margine dell'attesa del prezzo", TRADING + " → Quando entrare",
      ["margine dell attesa", "margine della fascia", "margine di entrata", "margine del prezzo", "quanto lontano",
       "margine dell attesa del prezzo", "margine della zona"], "Quanto può essere lontano il prezzo dalla fascia (o dal prezzo) del segnale, dalla parte "
      "sfavorevole. Oro: 100 punti = 1 dollaro."),
-    ("min_sl_distance_pips", "Distanza minima dallo Stop Loss", TRADING + " → Entrata",
+    ("min_sl_distance_pips", "Distanza minima dallo Stop Loss", TRADING + " → Quando entrare",
      ["distanza minima dallo stop", "distanza dallo sl", "troppo vicino allo sl", "vicino allo stop",
       "distanza minima"], "Se il prezzo è già a questa distanza dallo SL o meno, non entra: sarebbe un'operazione con "
      "pochissimo margine (1 pip = 10 punti)."),
-    ("max_spread_points", "Spread massimo", TRADING + " → Entrata", ["spread massimo", "limite di spread",
+    ("max_spread_points", "Spread massimo", TRADING + " → Quando entrare", ["spread massimo", "limite di spread",
      "limite allo spread"], "Se lo spread è più alto, aspetta (per il tempo di attesa) o non entra "
      "(0 = nessun controllo)."),
-    ("ignore_duplicates", "Protezione dai messaggi doppi", TRADING + " → Entrata", ["doppi", "doppioni",
+    ("ignore_duplicates", "Protezione dai messaggi doppi", TRADING + " → Segnali doppi o senza Stop Loss", ["doppi", "doppioni",
      "messaggi doppi", "segnali doppi", "segnale ripetuto", "stesso segnale due volte", "duplicati"],
      "Lo stesso segnale (stessi livelli) mandato più volte entro qualche minuto si copia una volta sola."),
     ("hours", "Orari, giorni e limiti della giornata", "non si imposta: copia sempre", ["orari", "orario", "fascia oraria",
@@ -202,61 +202,61 @@ SETTINGS: list[tuple[str, str, str, list[str], str]] = [
     ("symbol_aliases", "Nomi alternativi dei simboli", NOGUI, ["nomi alternativi", "alias", "nome del simbolo",
      "simbolo non trovato"], "Se il canale chiama uno strumento con un nome diverso dal tuo broker (es. GOLD → "
      "XAUUSD.m): di solito il programma lo trova da solo."),
-    ("hustle_min_rr", "Rapporto minimo per achustle VIP", TRADING + " → Gestione del rischio",
+    ("hustle_min_rr", "Rapporto minimo per achustle VIP", TRADING + " → Entrate in più e chiusure a pezzi",
      ["rapporto minimo", "rapporto rischio rendimento", "rischio rendimento", "risk reward", "achustle"],
      "Solo per achustle: non entra se il TP è troppo vicino rispetto allo SL. Con 1,4 un segnale con SL 70 e TP 100 pips entra, con SL 80 "
      "e TP 100 no. 0 = spento."),
-    ("scale_in", "Entrate in più verso lo Stop Loss", TRADING + " → Gestione del rischio",
+    ("scale_in", "Entrate in più verso lo Stop Loss", TRADING + " → Entrate in più e chiusure a pezzi",
      ["entrate in piu", "entrata in piu verso lo sl", "mediare", "aggiungere entrate", "scale in", "piu entrate"],
      "Dopo l'entrata mette ordini in attesa più vicini allo Stop Loss, con lo stesso SL e gli stessi TP: se il prezzo "
      "scende entri anche a un prezzo migliore. Attenzione: se poi il prezzo tocca lo SL perdi anche su quelle. Quelle non "
      "prese si cancellano al TP1 o quando il segnale si chiude."),
-    ("close_top_mode", "Chiudi le entrate più alte", TRADING + " → Gestione del rischio",
+    ("close_top_mode", "Chiudi le entrate più alte", TRADING + " → Entrate in più e chiusure a pezzi",
      ["chiudi le entrate piu alte", "entrate piu alte", "chiudere le entrate alte", "operazioni piu alte"],
      "Solo se hai entrate a livelli diversi: chiude le peggiori (BUY: le più alte, SELL: le più basse) e tiene le "
      "migliori, quando il prezzo torna lì o al TP1. Con un'entrata sola non fa niente."),
-    ("follow_close_worst", "Segui «chiudete le entrate peggiori»", TRADING + " → Gestione del rischio",
+    ("follow_close_worst", "Segui «chiudete le entrate peggiori»", "Impostazioni → Il mio piano",
      ["entrate peggiori", "close worst entries", "worst entries", "close top entries"],
      "Quando il canale scrive «close worst/top entries» chiude le tue entrate peggiori, solo se sono a livelli diversi."),
-    ("be_on_tp1", "Pareggio da solo al TP", TRADING + " → Gestione",
+    ("be_on_tp1", "Pareggio da solo al TP", "Impostazioni → Il mio piano",
      ["pareggio dopo il primo tp", "pareggio dopo tp1", "be dopo tp1", "pareggio automatico dopo il tp",
       "pareggio al tp1", "dopo il primo tp", "breakeven dopo tp1"],
      "Quando il prezzo arriva al TP che scegli (TP1 o TP2), lo SL delle posizioni ancora aperte di quel segnale va a "
      "pareggio (all'entrata scritta dal canale)."),
-    ("be_price", "Pareggio: dove va lo SL", TRADING + " → Gestione", ["dove va lo sl",
+    ("be_price", "Pareggio: dove va lo SL", TRADING + " → Pareggio e Stop Loss", ["dove va lo sl",
      "pareggio dove", "dove mette lo sl", "prezzo del pareggio", "pareggio entrata canale", "pareggio al prezzo",
      "dove lo mette"],
      "Di base lo SL va esattamente al prezzo di entrata scritto dal canale, anche se il programma è entrato più su o "
      "più giù: così non chiudi a pareggio quando il canale è ancora dentro. Se il canale non ha scritto il prezzo, o il "
      "prezzo è già oltre, si usa l'entrata del programma e il registro dice perché. Il bottone «Pareggio» usa il "
      "prezzo del programma."),
-    ("be_offset_points", "Margine del pareggio", TRADING + " → Gestione", ["margine del pareggio",
+    ("be_offset_points", "Margine del pareggio", TRADING + " → Pareggio e Stop Loss", ["margine del pareggio",
      "pareggio piu", "offset del pareggio", "punti del pareggio", "pareggio con margine"],
      "Solo quando il pareggio va al prezzo del programma (bottone «Pareggio», o canale senza prezzo scritto): lo SL va "
      "all'entrata più questi punti, per coprire spread e commissioni."),
-    ("be_after_points", "Pareggio automatico dopo X punti", TRADING + " → Gestione",
+    ("be_after_points", "Pareggio automatico dopo X punti", TRADING + " → Pareggio e Stop Loss",
      ["pareggio dopo x punti", "pareggio automatico dopo", "pareggio dopo punti", "pareggio automatico",
       "be automatico"], "Quando un'operazione guadagna questi punti, lo SL va a pareggio da solo (0 = no)."),
-    ("trailing_points", "Trailing stop", TRADING + " → Gestione", ["trailing", "trailing stop",
+    ("trailing_points", "Trailing stop", TRADING + " → Pareggio e Stop Loss", ["trailing", "trailing stop",
      "stop che segue", "segue il prezzo", "sl che segue"],
      "Quando un'operazione guadagna più di questi punti, lo SL la segue a questa distanza (si sposta solo in "
      "guadagno). 0 = spento."),
-    ("tp_hit_action", "Quando il canale scrive «TP raggiunto»", TRADING + " → Gestione",
+    ("tp_hit_action", "Quando il canale scrive «TP raggiunto»", TRADING + " → Pareggio e Stop Loss",
      ["tp raggiunto", "tp preso", "tp hit", "quando scrive tp", "messaggio tp"],
      "Cosa fare quando il canale scrive «TP1 preso»: niente, SL a pareggio, chiudere una parte, o tutte e due."),
-    ("follow_breakeven", "Pareggio quando lo dice il canale", TRADING + " → Gestione",
+    ("follow_breakeven", "Pareggio quando lo dice il canale", "Impostazioni → Il mio piano",
      ["segui il pareggio", "pareggio del canale", "breakeven del canale", "sl a pareggio del canale"],
      "Quando il canale scrive «SL a pareggio» (breakeven, BE, «SL all'entrata»), lo SL va a pareggio. Si sceglie un "
      "pareggio solo: questo, oppure quello automatico al TP o dopo X punti."),
-    ("follow_move_sl", "Segui «sposta lo SL a …»", TRADING + " → Messaggi del canale",
+    ("follow_move_sl", "Segui «sposta lo SL a …»", TRADING + " → Nuovo SL e nuovo TP dal canale",
      ["sposta lo sl", "nuovo sl", "nuovo stop", "move sl", "sl a"], "Quando il canale scrive un nuovo SL, lo sposta."),
-    ("follow_move_tp", "Segui «sposta il TP a …»", TRADING + " → Messaggi del canale",
+    ("follow_move_tp", "Segui «sposta il TP a …»", TRADING + " → Nuovo SL e nuovo TP dal canale",
      ["sposta il tp", "nuovo tp", "move tp"], "Quando il canale scrive un nuovo TP, lo sposta."),
-    ("follow_add_entry", "Aggiungi un'entrata quando lo dice il canale", TRADING + " → Gestione del rischio",
+    ("follow_add_entry", "Aggiungi un'entrata quando lo dice il canale", "Impostazioni → Il mio piano",
      ["aggiungi un entrata", "entrata in piu", "seconda entrata", "aggiungere", "re entry"],
      "Quando il canale scrive di aggiungere un'entrata apre un'altra posizione dello stesso segnale, con SL e TP del "
      "segnale anche se non li ripete: piccola, una sola, e solo se il prezzo è migliore della prima. Da solo non lo fa mai."),
-    ("protect_chatter", "Protezione dai messaggi che non sono istruzioni", TRADING + " → Messaggi del canale",
+    ("protect_chatter", "Protezione dai messaggi che non sono istruzioni", TRADING + " → Nuovo SL e nuovo TP dal canale",
      ["protezione dai messaggi", "messaggi che non sono istruzioni", "commenti", "chiacchiere", "pubblicita",
       "racconti", "protezione"],
      "Commenti, racconti («ho chiuso a +50»), domande, riepiloghi dei risultati e pubblicità non diventano mai "
@@ -271,19 +271,19 @@ SETTINGS: list[tuple[str, str, str, list[str], str]] = [
      "lo apre. Modifiche di messaggi vecchi (ore dopo) non chiudono niente."),
     ("follow_close", "Segui «chiudete»", NOGUI, ["segui chiudete", "chiudete del canale", "quando dice chiudete"],
      "Quando il canale scrive di chiudere, chiude le posizioni di quel segnale."),
-    ("follow_partial", "Segui «prendete profitto»", TRADING + " → Gestione del rischio", ["chiudete meta", "chiusura parziale", "parziale",
+    ("follow_partial", "Segui «prendete profitto»", "Impostazioni → Il mio piano", ["chiudete meta", "chiusura parziale", "parziale",
      "chiudi meta"], "Se il canale dice quanto («chiudete metà») chiude quella parte. Se non dice quanto: i livelli "
      "peggiori o la percentuale scelti nelle impostazioni. Lo fa sempre, anche in perdita."),
-    ("take_levels", "Prendete profitto: livelli da togliere", TRADING + " → Gestione del rischio",
+    ("take_levels", "Prendete profitto: livelli da togliere", TRADING + " → Entrate in più e chiusure a pezzi",
      ["livelli da togliere", "livelli da chiudere", "quanti livelli togli", "quanti livelli chiudi"],
      "Se le entrate sono a livelli diversi e il canale non dice quanto: quanti livelli chiudo ogni volta, dal peggiore."),
-    ("take_percent", "Prendete profitto: percentuale da togliere", TRADING + " → Gestione del rischio",
+    ("take_percent", "Prendete profitto: percentuale da togliere", "Impostazioni → Il mio piano",
      ["percentuale da togliere", "percentuale da chiudere"],
      "Se le entrate sono tutte allo stesso livello e il canale non dice quanto: quanta parte chiudo ogni volta."),
-    ("take_tp_first", "Prendete profitto: quale TP chiude prima", TRADING + " → Gestione del rischio",
+    ("take_tp_first", "Prendete profitto: quale TP chiude prima", TRADING + " → Entrate in più e chiusure a pezzi",
      ["quale tp chiude prima", "quale tp chiudi prima"],
      "Le posizioni da 0,01 non si dividono: ne chiudo alcune intere, cominciando da questo TP."),
-    ("take_again_min", "Prendete profitto: può rifarlo dopo", TRADING + " → Gestione del rischio",
+    ("take_again_min", "Prendete profitto: può rifarlo dopo", "Impostazioni → Il mio piano",
      ["minuti prima di rifare prendete profitto", "dopo quanto puo rifare prendete profitto"],
      "Minuti prima che un altro «prendete profitto» sullo stesso trade chiuda un altro pezzo."),
     ("follow_cancel", "Segui «cancellate l'ordine»", NOGUI, ["cancellate l ordine", "cancella l ordine",
@@ -707,8 +707,7 @@ def kind_answer(kind: str, s: dict, r: dict | None = None, text: str = "") -> st
         return f"niente: {_esc(r.get('info') or 'messaggio da ignorare')}."
     if kind == "close_worst":
         if not s.get("follow_close_worst"):
-            return ("niente: «Esegui chiudete le entrate peggiori» è spento (Impostazioni → Il mio piano → Altre impostazioni → Gestione del "
-                    "rischio).")
+            return ("niente: a «Close worst entries» hai scelto «Niente» (Impostazioni → Il mio piano).")
         return ("chiuderei le tue entrate peggiori (BUY: le più alte; SELL: le più basse) e terrei le migliori, ma solo se "
                 "hai entrate a livelli davvero diversi (per esempio con le entrate in più). Con un'entrata sola non "
                 "chiudo niente." + (" Poi lo SL a pareggio sulle altre." if r.get("also_breakeven") and
@@ -779,7 +778,7 @@ FEATURES = [  # (domanda, risposta); {…} = valori del momento
      "commissioni, swap)."),
     (r"\bconto (reale|vero)\b|\bsoldi veri\b",
      "💼 <b>Conto reale</b>\nSì, funziona anche sul conto reale. Per sicurezza le aperture sul reale sono bloccate finché non "
-     "accendi «Consenti conto reale» (Impostazioni → Il mio piano → Altre impostazioni → Modalità). Prima prova sul demo; parti con un lotto "
+     "accendi «Consenti conto reale» (Impostazioni → Altre impostazioni → Prova o soldi veri). Prima prova sul demo; parti con un lotto "
      "piccolo."),
     (r"\b(piu conti|due conti|altro conto|un secondo conto|piu metatrader|due metatrader)\b",
      "👥 <b>Più conti</b>\nIl programma lavora con il MetaTrader collegato (un conto alla volta). Per cambiare conto basta "
@@ -808,7 +807,7 @@ FEATURES = [  # (domanda, risposta); {…} = valori del momento
      r"un |ciascun )?canal\w*\b|\b(ogni canale|canale per canale|ciascun canale)\b.*\b(impostazion\w*|divers\w*|lott\w*|"
      r"regol\w*)\b",
      "⚙️ <b>Impostazioni per canale</b>\nDalla 3.68 non ci sono più: il programma segue un canale solo e usa le "
-     "impostazioni generali (Impostazioni → Il mio piano → Altre impostazioni). Chiedimi «che impostazioni ho?»."),
+     "impostazioni generali (Impostazioni → Altre impostazioni). Chiedimi «che impostazioni ho?»."),
     (r"\b(risultat\w*|pips|guadagn\w*|profitt\w*|numeri)\b.*\b(divers\w*|meno|non tornano|non corrispond\w*|piu bass\w*|"
      r"peggior\w*)\b.*\b(canal\w*|miei|mio|io)\b|\bcanal\w*\b.*\b(dice|scrive|dichiara|fa vedere|mostra|pubblica)\b.*\b("
      r"pips|guadagn\w*|risultat\w*|vint\w*)\b.*\b(io|miei|mio|meno|divers\w*|invece)\b",
@@ -1023,7 +1022,7 @@ class QA:
         if s.get("paused"):
             bad.append("la copia è IN PAUSA: scrivimi «riprendi»")
         if s.get("dry_run"):
-            bad.append("MODALITÀ PROVA accesa: leggo i segnali ma non apro ordini veri (Impostazioni → Il mio piano → Altre impostazioni)")
+            bad.append("MODALITÀ PROVA accesa: leggo i segnali ma non apro ordini veri (Impostazioni → Altre impostazioni)")
         acc = st.get("account") or {}
         if acc.get("trade_mode") == 2 and not s.get("allow_real"):
             bad.append("conto REALE con «Consenti conto reale» spento: aperture bloccate")
@@ -1160,7 +1159,7 @@ class QA:
                 row += "\n   Probabilmente: " + "; oppure ".join(causes)
             lines.append(row)
         return ("⚖️ <b>Perché lo SL è a pareggio</b>\n" + "\n".join(lines)
-                + "\n<i>Il pareggio va esattamente all'entrata scritta dal canale (Impostazioni → Il mio piano → Altre impostazioni → Gestione → "
+                + "\n<i>Il pareggio va esattamente all'entrata scritta dal canale (Impostazioni → Altre impostazioni → Pareggio e Stop Loss → "
                   "«Pareggio: dove va lo SL»). Nell'Attività dell'app c'è la riga con il motivo.</i>")
 
     # ------------------------------------------------------------ perché più posizioni / perché quel lotto
@@ -1186,7 +1185,7 @@ class QA:
                          + _yn(s.get("follow_add_entry", False)) + "), ha mandato di nuovo il segnale con un livello "
                          "diverso (la protezione dai doppi blocca solo quelli identici), oppure due canali hanno mandato "
                          "segnali simili.")
-            lines.append("📍 Impostazioni → Il mio piano → Altre impostazioni → Entrata → «Segnali con più TP». Chiedimi "
+            lines.append("📍 Impostazioni → Il mio piano → «Quali TP copio». Chiedimi "
                          "«perché ha aperto?» per vedere il messaggio e cosa ho fatto.")
             return "\n".join(lines)
         if _any(t, r"\blott\w*\b") and _any(t, r"\b(divers\w*|sbagliat\w*|piu grande|piu piccol\w*|piu alt\w*|piu bass\w*|"
@@ -1217,7 +1216,7 @@ class QA:
                         custom.append(_esc(cname))
             if custom:
                 lines.append("• Canali con il lotto personalizzato (⚙): " + ", ".join(custom[:5]) + ".")
-            lines.append("📍 Impostazioni → Il mio piano → Altre impostazioni → Dimensione.")
+            lines.append("📍 Impostazioni → Altre impostazioni → Quanto rischio.")
             return "\n".join(lines)
         return None
 
@@ -1753,7 +1752,7 @@ class QA:
                                  "prudente è non rischiare più dell'1-2% del saldo per segnale.")
         else:
             lines.append("Non ho ancora operazioni chiuse per fare i conti: parti piccolo.")
-        lines.append("<i>Il lotto si cambia nell'app: Impostazioni → Il mio piano → Altre impostazioni → Dimensione.</i>")
+        lines.append("<i>Il lotto si cambia nell'app: Impostazioni → Il mio piano.</i>")
         return "\n".join(lines)
 
     async def _more_profit(self) -> str:

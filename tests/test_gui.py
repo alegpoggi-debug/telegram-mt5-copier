@@ -280,40 +280,68 @@ def main():
     d.save()
 
     # 3.68: niente Radar, niente Lettore AI, niente ⚙ per canale
-    check(gui.SettingsDialog.PAGES == ["Il mio piano", "Telegram", "MetaTrader", "Claude", "Trading", "Prova un messaggio", "Notifiche", "iPhone"]
+    check(gui.SettingsDialog.PAGES == ["Il mio piano", "Trading", "Telegram", "MetaTrader", "Claude", "Prova un messaggio", "Notifiche", "iPhone"]
           and not hasattr(gui, "ChannelSettingsDialog"), "solo le pagine che servono")
     # 4.07: il mio piano, tutto in una pagina
     d.nav.setCurrentRow(0)
-    check(not d.plan_bar.isHidden() and d.bottom.isHidden() and d.nav.item(d.PAGES.index("Trading")).isHidden(), "il piano è la prima pagina")
+    check(not d.plan_bar.isHidden() and d.bottom.isHidden() and d.nav.item(1).text() == "Altre impostazioni" and not d.nav.item(1).isHidden(), "il piano è la prima pagina")
     ch = next(iter(d._channels()))
-    check(list(d.plan_rows["tps"]["cells"]) == [None, *d._channels()], "tutti i canali e ognuno, affiancati")
+    check(list(d.plan_btns) == [None, *d._channels()] and d.plan_btns[None].isChecked(), "tutti i canali e ognuno, in alto")
 
     def pick(step, fid, v):
-        cb = d.plan_rows[step]["cells"][fid]["cb"]
-        cb.setCurrentIndex(cb.findData(v))
-        cb.activated.emit(cb.currentIndex())
-    shown = lambda step, fid: d.plan_rows[step]["cells"][fid]["cb"].currentData()      # noqa: E731
+        if d.plan_fid != fid:
+            d.plan_btns[fid].click()
+        d.plan_rows[step]["seg"].btns[v].click()
+
+    def shown(step, fid):
+        if d.plan_fid != fid:
+            d.plan_btns[fid].click()
+        row = d.plan_rows[step]
+        on = [v for v, b in row["seg"].btns.items() if b.isChecked()]
+        check(len(on) == 1, "una scelta accesa per volta", (step, on))
+        return on[0], not row["own"].isHidden()
     here = lambda box, i: d.stack.widget(i).isAncestorOf(box.parentWidget())      # noqa: E731
     check(here(d.plan_rules_box, 0) and here(d.taught_box, d.PAGES.index("Claude")) and d.plan_rules_box is not d.taught_box, "ogni elenco nella sua pagina")
     had = eng.settings["follow_close"]
     pick("close", None, "no" if had else "yes")
-    check(eng.settings["follow_close"] is not had and "Salvato" in d.plan_msg.text() and shown("close", ch) == "come", "una scelta vale subito, e il canale la segue")
+    check(eng.settings["follow_close"] is not had and "Salvato" in d.plan_msg.text() and shown("close", ch) == ("no" if had else "yes", False), "una scelta vale subito, e il canale la segue")
     d._plan_undo()
     check(eng.settings["follow_close"] is had and not d.has_unsaved(), "annulla")
     pick("add", ch, "add3")
-    check("Ne aggiungo 3" in d.plan_rows["add"]["cells"][ch]["cb"].currentText() and "Apro altre 3" in d.plan_rows["add"]["what"].text() and eng.rules.rows[0]["cid"] == int(ch)
-          and not d.has_unsaved(), "solo per un canale", d.plan_rows["add"]["what"].text())
-    pick("add", ch, "come")
-    check(shown("add", ch) == "come" and not eng.settings["channel_sets"] and not d.has_unsaved(), "e torna come tutti", eng.settings["channel_sets"])
-    lot = d.plan_rows["tps"]["cells"][ch]["lot"]
-    lot.setValue(0.09)
-    lot.editingFinished.emit()
-    check(eng.settings_for(int(ch))["fixed_lot"] == 0.09 and eng.settings["fixed_lot"] != 0.09, "lotto di un canale", eng.settings["channel_sets"])
+    check(shown("add", ch) == ("add3", True) and "Apro altre 3" in d.plan_rows["add"]["what"].text() and eng.rules.rows[0]["cid"] == int(ch)
+          and d.rule_for.currentData() == ch and not d.has_unsaved(), "solo per un canale", d.plan_rows["add"]["what"].text())
+    d.plan_btns[None].click()
+    other = d.plan_rows["add"]["others"]
+    check(not other.isHidden() and "Ne apro 3" in other.text(), "in «Tutti i canali» si vede chi fa diverso", other.text())
+    other.click()
+    check(d.plan_fid == ch, "e con un clic ci vai")
+    d.plan_rows["add"]["own"].click()
+    check(shown("add", ch) == ("no", False) and not eng.settings["channel_sets"] and not d.has_unsaved(), "e torna come tutti", eng.settings["channel_sets"])
+    d.plan_lot.setValue(0.09)
+    d.plan_lot.editingFinished.emit()
+    check(eng.settings_for(int(ch))["fixed_lot"] == 0.09 and eng.settings["fixed_lot"] != 0.09 and not d.lot_own.isHidden(), "lotto di un canale", eng.settings["channel_sets"])
     d._plan_undo()
-    check(not eng.settings["channel_sets"] and abs(d.plan_rows["tps"]["cells"][ch]["lot"].value() - eng.settings["fixed_lot"]) < 1e-9, "annullato anche quello")
+    check(not eng.settings["channel_sets"] and abs(d.plan_lot.value() - eng.settings["fixed_lot"]) < 1e-9 and d.lot_own.isHidden(), "annullato anche quello")
+    # «close worst» e «take profits» stanno qui
+    d.plan_btns[None].click()
+    eng.settings.update({"follow_partial": True, "follow_close_worst": False, "take_again_min": 10})
+    d._rules_draw()
+    pick("worst", None, "yes")
+    check(eng.settings["follow_close_worst"] is True and "Chiudo" in d.plan_rows["worst"]["what"].text(), "«close worst entries» con un clic", d.plan_rows["worst"]["what"].text())
+    half = d.plan_rows["half"]
+    check(not half["more"].isHidden() and half["again"].btns[10].isChecked(), "«take profits»: quanto e ogni quanto")
+    half["again"].btns[0].click()
+    check(eng.settings["take_again_min"] == 0 and half["again"].btns[0].isChecked(), "lo rifà ogni volta")
+    half["pct"].setValue(55)
+    half["pct"].editingFinished.emit()
+    check(eng.settings["take_percent"] == 55 and not d.has_unsaved(), "quanto chiudere")
+    pick("half", None, "no")
+    check(half["more"].isHidden() and not eng.settings["follow_partial"], "«Niente»: il resto sparisce")
+    pick("half", None, "pct")
+    eng.settings.update({"follow_close_worst": False, "take_again_min": 10})
     eng.settings.update({"take_percent": 41})
     d._rules_draw()
-    check("41" in " ".join(d.plan_rows["half"]["cells"][None]["cb"].itemText(i) for i in range(5)), "cambiato da un'altra parte: la pagina si aggiorna da sola")
+    check("41" in half["seg"].btns["pct"].text(), "cambiato da un'altra parte: la pagina si aggiorna da sola")
     eng.settings.update({"take_percent": 30})
     eng.rules.rows = []
     eng.rules.save()
@@ -485,9 +513,11 @@ def main():
     d = gui.SettingsDialog(win, eng, "Trading")
     check(not d.sw_scale.isChecked() and d.scale_wrap.isHidden() and d.cb_top.currentData() == "off"
           and not d.sw_close_worst.isChecked(), "gestione del rischio spenta di base")
-    check(d.more_wrap.isHidden(), "«Altre impostazioni» chiuse")
-    d.btn_more.click()
-    check(not d.more_wrap.isHidden(), "«Altre impostazioni» si aprono")
+    check(all(f["wrap"].isHidden() for f in d.folds.values()), "i gruppi sono chiusi")
+    d.folds["parts"]["head"].click()
+    check([k for k, f in d.folds.items() if not f["wrap"].isHidden()] == ["parts"], "con un clic se ne apre uno")
+    d._rebuild()
+    check([k for k, f in d.folds.items() if not f["wrap"].isHidden()] == ["parts"], "e resta aperto")
     check(not d.sw_add_entry.isChecked() and d.add_wrap.isHidden(), "entrata chiesta dal canale: spenta di base")
     d.sw_add_entry.setChecked(True)
     check(not d.add_wrap.isHidden(), "accesa: si vedono lotto e TP")
@@ -604,11 +634,11 @@ def main():
     d = gui.SettingsDialog(win, eng, "Trading")
     d.show()
     V, G = str(VIP), str(AMICI)
-    check(list(d.folder_btns) == [None, V, G] and d.folder_btns[None].isChecked() and d.sw_dry.parent().isVisible(), "tre cartelle, aperta la Base")
+    check(list(d.folder_btns) == [None, V, G] and d.folder_btns[None].isChecked() and not d.folds["mode"]["card"].isHidden(), "tre cartelle, aperta la Base")
     d.sp_trail.setValue(333)                          # modifica nella Base non ancora salvata
     d.folder_btns[V].click()
     check(d.folder == V and d.folder_btns[V].isChecked() and not d.sp_maxpos.isVisible() and not d.sw_dry.isVisible() and d.sp_trail.value() == 333
-          and "tutto come nella Base" in d.lbl_folder.text() and not d.channel_changes(), "cartella del canale: parte dalla Base", (d.lbl_folder.text(), d.channel_changes()))
+          and "tutto come per gli altri" in d.lbl_folder.text() and not d.channel_changes(), "cartella del canale: parte dalla Base", (d.lbl_folder.text(), d.channel_changes()))
     d.sp_lot.setValue(0.07)
     d.folder_btns[G].click()
     check(abs(d.sp_lot.value() - 0.02) < 1e-9, "l'altro canale non cambia")

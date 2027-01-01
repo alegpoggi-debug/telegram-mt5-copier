@@ -336,7 +336,7 @@ def advice(reasons: list[Reason]) -> str:
         return ("👉 Il canale non è il problema: entri in ritardo. Prova «Aspetta il prezzo del canale» (ordini limite) "
                 "o una distanza massima dall'entrata più piccola.")
     if top.who == "impostazioni":
-        return "👉 Cambia l'impostazione indicata sopra (Impostazioni → Il mio piano → Altre impostazioni): il canale da solo andrebbe meglio."
+        return "👉 Cambia l'impostazione indicata sopra (Impostazioni → Altre impostazioni): il canale da solo andrebbe meglio."
     if top.who == "mercato":
         return ("👉 È il mercato, non il canale: conviene fermarsi finché le acque si calmano (ad esempio evitando gli "
                 "orari delle notizie) e poi ripartire.")

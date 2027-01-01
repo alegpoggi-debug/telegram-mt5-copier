@@ -210,7 +210,7 @@ class Engine:
                            "Trading → Modalità).", "warn")
         if self.settings.merged_from:
             self.ui.on_log(f"Le impostazioni che avevi messo solo per «{self.settings.merged_from}» adesso sono quelle "
-                           "generali (Impostazioni → Il mio piano → Altre impostazioni): il programma si comporta come prima.", "ok")
+                           "generali (Impostazioni → Altre impostazioni): il programma si comporta come prima.", "ok")
         if self.settings["iphone"]:
             await asyncio.to_thread(self.iphone.start)
         self._tasks = {asyncio.create_task(c) for c in (self._state_loop(), self._claude_loop(), self.assistant.run())}
@@ -932,8 +932,7 @@ class Engine:
         if kind == "close_worst":
             out = await self._close_top(pos, s, why="il canale scrive di chiudere le entrate peggiori",
                                          levels=int(s.get("take_levels", 1))) \
-                if s.get("follow_close_worst") else ["«chiudete le entrate peggiori» del canale: spento nelle "
-                                                     "impostazioni (Gestione del rischio), non chiudo niente"]
+                if s.get("follow_close_worst") else ["«close worst entries»: in «Il mio piano» hai scelto «Niente», non chiudo niente"]
             if r.get("also_breakeven") and pos:
                 if s["follow_breakeven"]:
                     await asyncio.sleep(1.2 if any(x.startswith("OK") for x in out) else 0)

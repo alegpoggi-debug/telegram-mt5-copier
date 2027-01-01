@@ -439,7 +439,7 @@ def main():
     t, _d = reply("calo massimo del mese")
     check("Calo massimo" in t and "−18,20 €" in t and "1 perdita di fila" in t, "calo massimo", t)
     t, _d = reply("che lotto uso?")
-    check("<b>Lotto</b>: lotto fisso <b>0,01</b>" in t and "Dimensione" in t, "il lotto attuale e dove si cambia", t)
+    check("<b>Lotto</b>: lotto fisso <b>0,01</b>" in t and "Il mio piano" in t, "il lotto attuale e dove si cambia", t)
     t, _d = reply("che impostazioni ho?")
     check("Lotto" in t and "Modalità reale" in t, "impostazioni attuali", t)
     t, _d = reply("sto guadagnando?")
@@ -529,7 +529,7 @@ def main():
     t, _d = reply("quando arriva il prossimo segnale?")
     check("Non posso sapere" in t and "Di solito arrivano" in t, "prossimo segnale: quando arrivano di solito", t)
     t, _d = reply("dove cambio il lotto?")
-    check("Impostazioni → Il mio piano → Altre impostazioni" in t, "dove si cambia il lotto", t)
+    check("Impostazioni → " in t and ("Il mio piano" in t or "Altre impostazioni" in t), "dove si cambia il lotto", t)
     t, _d = reply("come aggiungo un canale?")
     check("interruttore «Copia»" in t, "come si aggiunge un canale", t)
     t, _d = reply("come collego metatrader?")
@@ -616,8 +616,8 @@ def main():
         ("il programma è gratis?", ["gratis", "niente abbonamenti"]),
         ("la notte copia?", ["Copio a qualsiasi ora", "nessun limite"]),
         ("ho un limite di perdita?", ["nessun limite", "Posizioni aperte al massimo"]),
-        ("posso copiare solo i primi 3 tp?", ["<b>TP da copiare</b>: tutti i TP del segnale", "Segnali"]),
-        ("come faccio a copiare solo il secondo tp?", ["<b>TP da copiare</b>", "menu a tendina"]),
+        ("posso copiare solo i primi 3 tp?", ["<b>TP da copiare</b>: tutti i TP del segnale", "Quali TP copio"]),
+        ("come faccio a copiare solo il secondo tp?", ["<b>TP da copiare</b>", "solo il TP2, scrivila a parole"]),
         ("cosa sono le impostazioni per canale?", ["Impostazioni per canale", "non ci sono più"]),
         # non capite dalle regole: la risposta dalla ricerca in tutto quello che so
         ("il canale manda il segnale in due messaggi separati", ["Se SL e TP arrivano in un messaggio dopo il segnale",

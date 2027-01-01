@@ -29,9 +29,10 @@ FAR = {"on": "take", "if": {"levels": False}, "do": "close", "who": "far"}
 TPS = {"all": [], "1": [1], "12": [1, 2], "123": [1, 2, 3]}
 ADDS = {"add2": [1, 2], "add3": [1, 2, 3]}
 SEEN = {"fixed_lot", "tp_pick", "max_tps", "multi_tp_mode", "be_on_tp1", "be_tp_n", "be_after_points", "follow_breakeven", "follow_add_entry",
-        "follow_partial", "follow_close", "dry_run", "allow_real"}        # impostazioni che si vedono già nei punti
+        "follow_partial", "take_percent", "take_again_min", "follow_close_worst", "follow_close", "dry_run", "allow_real"}        # impostazioni che si vedono già nei punti
 
-KEYS = {"tps": TOGETHER[1], "tp1": TOGETHER[2], "say": TOGETHER[2], "add": {"follow_add_entry"}, "back": {"close_top_mode"}, "half": {"follow_partial"},
+KEYS = {"tps": TOGETHER[1], "tp1": TOGETHER[2], "say": TOGETHER[2], "add": {"follow_add_entry"}, "back": {"close_top_mode"}, "half": {"follow_partial", "take_percent", "take_again_min"},
+        "worst": {"follow_close_worst"},
         "close": {"follow_close"}}               # le impostazioni di ogni punto
 
 ON = ("price", "message", "add_entry", "take", "breakeven", "close")
@@ -133,6 +134,7 @@ class Plan:
                       else "one" if s["follow_add_entry"] else "no")
         out["back"] = ("swap" if same(back, SHUT, EVEN) else "shut" if same(back, SHUT) else MINE) if back else MINE if s["close_top_mode"] == "back" else "no"
         out["half"] = ("smart" if same(take, WORST, FAR) else MINE) if take else "pct" if s["follow_partial"] else "no"
+        out["worst"] = "yes" if s["follow_close_worst"] else "no"
         out["say"] = MINE if self._on("breakeven") else "yes" if s["follow_breakeven"] else "no"
         out["close"] = MINE if self._on("close") else "yes" if s["follow_close"] else "no"
         return out
@@ -142,11 +144,12 @@ class Plan:
         lot = adds[0].get("lot") if adds else None
         each = f" da {str(lot).replace('.', ',')}" if lot else ""
         return {
-            "tps": [("all", "Tutti i TP"), ("1", "Solo TP1"), ("12", "TP1 e TP2"), ("123", "TP1, TP2 e TP3")],
-            "tp1": [("be", "A pareggio"), ("hold", "Lascio tutto")],
-            "add": [("add3", f"Ne aggiungo 3{each}"), ("add2", f"Ne aggiungo 2{each}"), ("one", "Ne aggiungo 1 piccola"), ("no", "Non aggiungo")],
-            "back": [("swap", "Via le prime, pareggio"), ("shut", "Via solo le prime"), ("no", "Lascio tutto")],
+            "tps": [("all", "Tutti"), ("1", "Solo TP1"), ("12", "TP1 e TP2"), ("123", "I primi 3")],
+            "tp1": [("be", "Le altre a pareggio"), ("hold", "Niente")],
+            "add": [("add3", f"Ne apro 3{each}"), ("add2", f"Ne apro 2{each}"), ("one", "1 piccola"), ("no", "Niente")],
+            "back": [("swap", "Chiudo le prime + pareggio"), ("shut", "Chiudo le prime"), ("no", "Niente")],
             "half": [("smart", "Chiudo le peggiori"), ("pct", f"Chiudo il {s['take_percent']}%"), ("no", "Niente")],
+            "worst": [("yes", "Chiudo le peggiori"), ("no", "Niente")],
             "say": [("yes", "Tutto a pareggio"), ("no", "Niente")],
             "close": [("yes", "Chiudo tutto"), ("no", "Niente")]}
 
@@ -250,9 +253,18 @@ class Plan:
         elif step == "half":
             self._swap("half", [WORST, FAR] if v == "smart" else [])
             self._set(follow_partial=v != "no")
+        elif step == "worst":
+            self._set(follow_close_worst=v == "yes")
         elif step == "close":
             self._swap("close", [])
             self._set(follow_close=v == "yes")
+
+    def take(self, percent=None, again=None):
+        """«Take some profits»: quanto chiudere, e dopo quanti minuti rifarlo se lo riscrive (0 = ogni volta)."""
+        if percent is not None and percent != self.s["take_percent"]:
+            self._set(take_percent=int(percent))
+        if again is not None and again != self.s["take_again_min"]:
+            self._set(take_again_min=int(again))
 
     def lot(self, v: float):
         if round(v, 2) != self.s["fixed_lot"]:
@@ -265,7 +277,7 @@ class Plan:
 
     def tell(self) -> dict:
         """Punto → cosa succede, con un trade d'esempio."""
-        out = {"back": "Serve solo se al punto 3 aggiungo entrate."}
+        out = {"back": "Conta solo se a «Adding more entries» ne apro altre."}
         t = self.story()
         out["tps"] = t.open()
         out["tp1"] = t.touch(1) or "Niente."
@@ -279,12 +291,16 @@ class Plan:
                 out["add"] += "\nAnche se il TP1 è già stato preso e il resto si è chiuso a pareggio. Non se il prezzo era arrivato al TP2, o se aveva già scritto «set breakeven»."
         t = self.story()
         t.open()
-        out["half"] = t.message("take", 50) or "Niente."
+        out["half"] = t.message("take") or "Niente."
         t = self.story()
         t.open()
         t.add()
         if t.added:
-            out["half"] = f"Con un livello solo: {out['half']}\nCon due livelli: {t.message('take', 50) or 'Niente.'}"
+            out["half"] = f"Se hanno tutte lo stesso prezzo: {out['half']}\nSe hanno prezzi diversi: {t.message('take') or 'Niente.'}"
+        t = self.story()
+        t.open()
+        t.pos += [t._new(t.low, p["tpn"], p["volume"], added=True) for p in list(t.pos)]       # le peggiori ci sono solo con entrate a prezzi diversi
+        out["worst"] = f"Con entrate a {t.entry:g} e a {t.low:g}: {t._close(t._groups(t.pos)[0])}" if self.s["follow_close_worst"] else "Niente."
         for k, on in (("say", "breakeven"), ("close", "close")):
             t = self.story()
             t.open()
