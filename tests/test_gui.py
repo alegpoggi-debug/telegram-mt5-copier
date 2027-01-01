@@ -280,38 +280,41 @@ def main():
     d.save()
 
     # 3.68: niente Radar, niente Lettore AI, niente ⚙ per canale
-    check(gui.SettingsDialog.PAGES == ["Il mio piano", "Telegram", "MetaTrader", "Claude", "Trading", "Regole", "Prova un messaggio", "Notifiche", "iPhone"]
+    check(gui.SettingsDialog.PAGES == ["Il mio piano", "Telegram", "MetaTrader", "Claude", "Trading", "Prova un messaggio", "Notifiche", "iPhone"]
           and not hasattr(gui, "ChannelSettingsDialog"), "solo le pagine che servono")
-    # 4.06: il mio piano
+    # 4.07: il mio piano, tutto in una pagina
     d.nav.setCurrentRow(0)
-    check(not d.plan_bar.isHidden() and d.bottom.isHidden() and d.plan_save.isHidden() and d.nav.item(d.PAGES.index("Trading")).isHidden(), "il piano è la prima pagina")
-    row = {r[1]: r for r in d.plan_rows}
-    d._plan_folder(None)
+    check(not d.plan_bar.isHidden() and d.bottom.isHidden() and d.nav.item(d.PAGES.index("Trading")).isHidden(), "il piano è la prima pagina")
+    ch = next(iter(d._channels()))
+    check(list(d.plan_rows["tps"]["cells"]) == [None, *d._channels()], "tutti i canali e ognuno, affiancati")
 
-    def pick(step, v):
-        cb = row[step][3]
+    def pick(step, fid, v):
+        cb = d.plan_rows[step]["cells"][fid]["cb"]
         cb.setCurrentIndex(cb.findData(v))
         cb.activated.emit(cb.currentIndex())
+    shown = lambda step, fid: d.plan_rows[step]["cells"][fid]["cb"].currentData()      # noqa: E731
     had = eng.settings["follow_close"]
-    pick("close", "no" if had else "yes")
-    pick("add", "add3")
-    check(not d.plan_save.isHidden() and eng.settings["follow_close"] is had and "Apro altre 3" in row["add"][4].text() and row["back"][3].isEnabled(), "scegli e leggi subito cosa fa, senza salvare",
-          row["add"][4].text())
-    ANSWER["q"] = QMessageBox.Cancel
-    check(not d._leave_rule() and d.plan.changed, "uscendo lo chiede")
-    d._plan_save()
-    check(eng.settings["follow_close"] is not had and len(eng.rules.rows) == 1 and d.sw_follow_close.isChecked() is not had if hasattr(d, "sw_follow_close") else eng.settings["follow_close"] is not had,
-          "salvato, e si vede anche in tutte le impostazioni")
-    pick("add", "no")
-    pick("close", "yes" if had else "no")
-    d._plan_save()
-    check(eng.settings["follow_close"] is had and not d.plan.changed and not d.has_unsaved(), "e torna indietro")
-    d.plan_rows[0][3].wheelEvent(type("E", (), {"ignore": lambda self: None})())
+    pick("close", None, "no" if had else "yes")
+    check(eng.settings["follow_close"] is not had and "Salvato" in d.plan_msg.text() and shown("close", ch) == "come", "una scelta vale subito, e il canale la segue")
+    d._plan_undo()
+    check(eng.settings["follow_close"] is had and not d.has_unsaved(), "annulla")
+    pick("add", ch, "add3")
+    check("Ne aggiungo 3" in d.plan_rows["add"]["cells"][ch]["cb"].currentText() and "Apro altre 3" in d.plan_rows["add"]["what"].text() and eng.rules.rows[0]["cid"] == int(ch)
+          and not d.has_unsaved(), "solo per un canale", d.plan_rows["add"]["what"].text())
+    pick("add", ch, "come")
+    check(shown("add", ch) == "come" and not eng.settings["channel_sets"] and not d.has_unsaved(), "e torna come tutti", eng.settings["channel_sets"])
+    lot = d.plan_rows["tps"]["cells"][ch]["lot"]
+    lot.setValue(0.09)
+    lot.editingFinished.emit()
+    check(eng.settings_for(int(ch))["fixed_lot"] == 0.09 and eng.settings["fixed_lot"] != 0.09, "lotto di un canale", eng.settings["channel_sets"])
+    d._plan_undo()
+    check(not eng.settings["channel_sets"] and abs(d.plan_rows["tps"]["cells"][ch]["lot"].value() - eng.settings["fixed_lot"]) < 1e-9, "annullato anche quello")
+    eng.settings.update({"take_percent": 41})
+    d._rules_draw()
+    check("41" in " ".join(d.plan_rows["half"]["cells"][None]["cb"].itemText(i) for i in range(5)), "cambiato da un'altra parte: la pagina si aggiorna da sola")
+    eng.settings.update({"take_percent": 30})
     eng.rules.rows = []
     eng.rules.save()
-    d._plan_all()
-    check(d.PAGES[d.nav.currentRow()] == "Trading", "tutte le impostazioni a un tocco")
-    ANSWER["q"] = QMessageBox.Yes
     # 3.92: pagina Regole, le impostazioni scritte a parole
     eng.settings.update({"lot_mode": "fixed", "fixed_lot": 0.02, "trailing_points": 0, "be_on_tp1": False, "follow_breakeven": True,
                          "be_after_points": 0})
@@ -329,7 +332,7 @@ def main():
         def close(self):
             pass
     eng.buddy.make = Fake
-    d = gui.SettingsDialog(win, eng, "Regole")
+    d = gui.SettingsDialog(win, eng, "Il mio piano")
     d.show()
 
     def say(text, reply):
@@ -366,13 +369,14 @@ def main():
     QTest.qWait(50)
     check(len(eng.rules.rows) == 3, "lotto e pareggio stanno nell'elenco, ognuno con il suo interruttore", eng.rules.rows)
     check(eng.rules.view()[0]["text"] == "Pareggio da solo al TP2" and "Pareggio" in eng.rules.view()[0]["base"], "il pareggio in una frase", eng.rules.view()[0])
-    d.rules_box.itemAt(2).widget().findChild(gui.Switch).click()
+    d._rule_do(lambda: eng.rules.switch(eng.rules.view()[1]["id"], False))
     check(eng.settings["fixed_lot"] == 0.02 and abs(d.sp_lot.value() - 0.02) < 1e-9 and d.sp_trail.value() == 250, "spenta: torna il lotto di base, anche in Trading",
           (eng.settings["fixed_lot"], d.sp_lot.value(), d.sp_trail.value(), eng.rules.view()))
     ANSWER["q"] = QMessageBox.Yes
     for x in eng.rules.view()[:2]:
         d.rule_remove(x)
-    sw = d.rules_box.itemAt(1).widget().findChild(gui.Switch)
+    QTest.qWait(50)
+    sw = d.rule_sw[eng.rules.rows[0]["id"]]
     check(len(eng.rules.rows) == 1 and sw.isChecked(), "una regola nuova compare nell'elenco")
     sw.click()
     check(not eng.rules.active("signal"), "si spegne con l'interruttore")
@@ -387,7 +391,7 @@ def main():
     check(d.bottom.isVisible(), "nelle altre pagine Salva c'è")
     ANSWER["q"] = QMessageBox.No
     d.save()
-    check(d.isVisible() and d.PAGES[d.nav.currentRow()] == "Regole" and eng.settings["trailing_points"] == 0, "frase non confermata: avvisa prima di uscire")
+    check(d.isVisible() and d.PAGES[d.nav.currentRow()] == "Il mio piano" and eng.settings["trailing_points"] == 0, "frase non confermata: avvisa prima di uscire")
     ANSWER["q"] = QMessageBox.Yes
     eng.rules.confirm({"sets": {"fixed_lot": 0.05, "be_tp_n": 2}, "was": {}})        # intanto cambiato dal bot
     d.save()
@@ -640,12 +644,13 @@ def main():
     d.sp_trail.setValue(222)
     d.pack_paste()
     check(eng.settings["take_percent"] == 61 and d.sp_take_pct.value() == 61 and d.sp_trail.value() == 222 and eng.settings["trailing_points"] == 333, "nella Base: vale per tutti")
+    d._story_toggle()
     check(list(d._story_btns) == [V, G] and d._story_btns[V].isChecked() and "al massimo" not in d.lbl_story.text() and "Apro 2 operazioni da 0,01: TP1 (4416), TP2 (4422)" in d.lbl_story.text(),
           "«Cosa farebbe»: una cartella per canale, con le sue impostazioni", d.lbl_story.text()[:400])
     d._story_btns[G].click()
     check("da 0,02" in d.lbl_story.text() and d._story_btns[G].isChecked(), "l'altro canale con le sue", d.lbl_story.text()[:400])
     d._story_btns[V].click()
-    d.nav.setCurrentRow(d.PAGES.index("Regole"))
+    d.nav.setCurrentRow(0)
     d.resize(940, 1500)
     QTest.qWait(80)
     d.grab().save(str(TMP / "racconto.png"))

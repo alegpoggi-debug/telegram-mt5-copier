@@ -198,9 +198,11 @@ class Moves:
                 return True
         return False
 
-    def seed(self, r: dict):
-        """Regola riaccesa: per i trade già aperti non parte in quel momento, aspetta che succeda di nuovo."""
+    def seed(self, r: dict, cid=None):
+        """Regola riaccesa: per i trade già aperti non parte in quel momento, aspetta che succeda di nuovo. Con cid solo quelli di quel canale."""
         for key in self.open():
+            if cid is not None and str((self.eng.db.get(key) or {}).get("chat_id")) != str(cid):
+                continue
             self.mem[self.rk(r), key] = {"in": True, "dip": 0.0}
 
     def _taken(self, key, f: dict, prev: dict, now: set) -> int:

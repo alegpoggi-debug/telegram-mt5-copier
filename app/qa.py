@@ -91,7 +91,7 @@ def is_question(text: str) -> bool:
 
 
 # ============================================================================ impostazioni
-TRADING = "Impostazioni → Il mio piano → Tutte le impostazioni"
+TRADING = "Impostazioni → Il mio piano → Altre impostazioni"
 NOTIFY = "Impostazioni → Notifiche"
 NOGUI = "non si cambia dalla finestra: è un valore di base (se ti serve diverso dimmelo)"
 
@@ -707,7 +707,7 @@ def kind_answer(kind: str, s: dict, r: dict | None = None, text: str = "") -> st
         return f"niente: {_esc(r.get('info') or 'messaggio da ignorare')}."
     if kind == "close_worst":
         if not s.get("follow_close_worst"):
-            return ("niente: «Esegui chiudete le entrate peggiori» è spento (Impostazioni → Il mio piano → Tutte le impostazioni → Gestione del "
+            return ("niente: «Esegui chiudete le entrate peggiori» è spento (Impostazioni → Il mio piano → Altre impostazioni → Gestione del "
                     "rischio).")
         return ("chiuderei le tue entrate peggiori (BUY: le più alte; SELL: le più basse) e terrei le migliori, ma solo se "
                 "hai entrate a livelli davvero diversi (per esempio con le entrate in più). Con un'entrata sola non "
@@ -779,7 +779,7 @@ FEATURES = [  # (domanda, risposta); {…} = valori del momento
      "commissioni, swap)."),
     (r"\bconto (reale|vero)\b|\bsoldi veri\b",
      "💼 <b>Conto reale</b>\nSì, funziona anche sul conto reale. Per sicurezza le aperture sul reale sono bloccate finché non "
-     "accendi «Consenti conto reale» (Impostazioni → Il mio piano → Tutte le impostazioni → Modalità). Prima prova sul demo; parti con un lotto "
+     "accendi «Consenti conto reale» (Impostazioni → Il mio piano → Altre impostazioni → Modalità). Prima prova sul demo; parti con un lotto "
      "piccolo."),
     (r"\b(piu conti|due conti|altro conto|un secondo conto|piu metatrader|due metatrader)\b",
      "👥 <b>Più conti</b>\nIl programma lavora con il MetaTrader collegato (un conto alla volta). Per cambiare conto basta "
@@ -808,7 +808,7 @@ FEATURES = [  # (domanda, risposta); {…} = valori del momento
      r"un |ciascun )?canal\w*\b|\b(ogni canale|canale per canale|ciascun canale)\b.*\b(impostazion\w*|divers\w*|lott\w*|"
      r"regol\w*)\b",
      "⚙️ <b>Impostazioni per canale</b>\nDalla 3.68 non ci sono più: il programma segue un canale solo e usa le "
-     "impostazioni generali (Impostazioni → Il mio piano → Tutte le impostazioni). Chiedimi «che impostazioni ho?»."),
+     "impostazioni generali (Impostazioni → Il mio piano → Altre impostazioni). Chiedimi «che impostazioni ho?»."),
     (r"\b(risultat\w*|pips|guadagn\w*|profitt\w*|numeri)\b.*\b(divers\w*|meno|non tornano|non corrispond\w*|piu bass\w*|"
      r"peggior\w*)\b.*\b(canal\w*|miei|mio|io)\b|\bcanal\w*\b.*\b(dice|scrive|dichiara|fa vedere|mostra|pubblica)\b.*\b("
      r"pips|guadagn\w*|risultat\w*|vint\w*)\b.*\b(io|miei|mio|meno|divers\w*|invece)\b",
@@ -1023,7 +1023,7 @@ class QA:
         if s.get("paused"):
             bad.append("la copia è IN PAUSA: scrivimi «riprendi»")
         if s.get("dry_run"):
-            bad.append("MODALITÀ PROVA accesa: leggo i segnali ma non apro ordini veri (Impostazioni → Il mio piano → Tutte le impostazioni)")
+            bad.append("MODALITÀ PROVA accesa: leggo i segnali ma non apro ordini veri (Impostazioni → Il mio piano → Altre impostazioni)")
         acc = st.get("account") or {}
         if acc.get("trade_mode") == 2 and not s.get("allow_real"):
             bad.append("conto REALE con «Consenti conto reale» spento: aperture bloccate")
@@ -1160,7 +1160,7 @@ class QA:
                 row += "\n   Probabilmente: " + "; oppure ".join(causes)
             lines.append(row)
         return ("⚖️ <b>Perché lo SL è a pareggio</b>\n" + "\n".join(lines)
-                + "\n<i>Il pareggio va esattamente all'entrata scritta dal canale (Impostazioni → Il mio piano → Tutte le impostazioni → Gestione → "
+                + "\n<i>Il pareggio va esattamente all'entrata scritta dal canale (Impostazioni → Il mio piano → Altre impostazioni → Gestione → "
                   "«Pareggio: dove va lo SL»). Nell'Attività dell'app c'è la riga con il motivo.</i>")
 
     # ------------------------------------------------------------ perché più posizioni / perché quel lotto
@@ -1186,7 +1186,7 @@ class QA:
                          + _yn(s.get("follow_add_entry", False)) + "), ha mandato di nuovo il segnale con un livello "
                          "diverso (la protezione dai doppi blocca solo quelli identici), oppure due canali hanno mandato "
                          "segnali simili.")
-            lines.append("📍 Impostazioni → Il mio piano → Tutte le impostazioni → Entrata → «Segnali con più TP». Chiedimi "
+            lines.append("📍 Impostazioni → Il mio piano → Altre impostazioni → Entrata → «Segnali con più TP». Chiedimi "
                          "«perché ha aperto?» per vedere il messaggio e cosa ho fatto.")
             return "\n".join(lines)
         if _any(t, r"\blott\w*\b") and _any(t, r"\b(divers\w*|sbagliat\w*|piu grande|piu piccol\w*|piu alt\w*|piu bass\w*|"
@@ -1217,7 +1217,7 @@ class QA:
                         custom.append(_esc(cname))
             if custom:
                 lines.append("• Canali con il lotto personalizzato (⚙): " + ", ".join(custom[:5]) + ".")
-            lines.append("📍 Impostazioni → Il mio piano → Tutte le impostazioni → Dimensione.")
+            lines.append("📍 Impostazioni → Il mio piano → Altre impostazioni → Dimensione.")
             return "\n".join(lines)
         return None
 
@@ -1753,7 +1753,7 @@ class QA:
                                  "prudente è non rischiare più dell'1-2% del saldo per segnale.")
         else:
             lines.append("Non ho ancora operazioni chiuse per fare i conti: parti piccolo.")
-        lines.append("<i>Il lotto si cambia nell'app: Impostazioni → Il mio piano → Tutte le impostazioni → Dimensione.</i>")
+        lines.append("<i>Il lotto si cambia nell'app: Impostazioni → Il mio piano → Altre impostazioni → Dimensione.</i>")
         return "\n".join(lines)
 
     async def _more_profit(self) -> str:

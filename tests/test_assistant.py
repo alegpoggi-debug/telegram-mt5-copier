@@ -529,7 +529,7 @@ def main():
     t, _d = reply("quando arriva il prossimo segnale?")
     check("Non posso sapere" in t and "Di solito arrivano" in t, "prossimo segnale: quando arrivano di solito", t)
     t, _d = reply("dove cambio il lotto?")
-    check("Impostazioni → Il mio piano → Tutte le impostazioni" in t, "dove si cambia il lotto", t)
+    check("Impostazioni → Il mio piano → Altre impostazioni" in t, "dove si cambia il lotto", t)
     t, _d = reply("come aggiungo un canale?")
     check("interruttore «Copia»" in t, "come si aggiunge un canale", t)
     t, _d = reply("come collego metatrader?")

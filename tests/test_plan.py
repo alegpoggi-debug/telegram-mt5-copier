@@ -50,7 +50,7 @@ async def main():
     check(p.values() == {"tps": "12", "tp1": "be", "add": "add3", "back": "swap", "half": "smart", "say": "yes", "close": "yes"}, "la cartella di Mo si legge tutta", p.values())
     t = p.tell()
     check("TP3" in t["add"] and "TP1 è già stato preso" in t["add"] and "due livelli" in t["half"] and "pareggio" in t["back"], "e si racconta", t)
-    check(not p.changed and not p.rest(), "guardare non cambia niente")
+    check(not p.changed and p.rest() == ([], 6), "guardare non cambia niente")
     before = copy.deepcopy(rules.rows)
     p.choose("half", "pct")
     check(p.changed and rules.rows == before and new().values()["half"] == "smart", "finché non salvi non cambia niente")
@@ -78,15 +78,64 @@ async def main():
     # cose fatte a modo suo
     await fresh({"on": "price", "at": {"tp": 1}, "do": "part", "percent": 50}, {"on": "signal", "do": "lots", "lot": 0.02}, be_on_tp1=False, follow_breakeven=True)
     p = new(None)
-    check(p.values()["tp1"] == P.MINE and "50%" in p.own_way("tp1") and len(p.rest()) == 1, "una regola sua si vede e resta", (p.values(), p.rest()))
+    check(p.values()["tp1"] == P.MINE and "50%" in p.own_way("tp1") and len(p.rest()[0]) == 2, "una regola sua si vede e resta", (p.values(), p.rest()))
     p.choose("close", "no")
     p.save()
     check(new(None).values()["tp1"] == P.MINE and rules.rows[0]["active"], "cambiando altro non si tocca")
-    try:
-        new().choose("tp1", "hold")
-        check(False, "doveva fermarsi")
-    except P.Blocked as x:
-        check("Base" in str(x) and rules.rows[0]["active"], "dalla cartella non si spegne una regola di tutti")
+    p = new()
+    p.choose("tp1", "hold")
+    check(p.save() and new().values()["tp1"] == "hold" and new(None).values()["tp1"] == P.MINE and rules.rows[0]["active"] and not rules.here(rules.rows[0], CID)
+          and rules.here(rules.rows[0], CID - 1), "una regola di tutti si spegne per un canale solo", rules.rows)
+    check("Non vale per" in next(r["hint"] for r in new(None).rest()[0] if r["id"] == 1), "e si legge", new(None).rest())
+    check(p.undo() and new().same("tp1") and rules.here(rules.rows[0], CID) and "not" not in rules.rows[0], "annulla la scelta")
+    p = new()
+    p.choose("tp1", "hold")
+    p.save()
+    p = new()
+    p.choose("tp1", P.SAME)
+    check(p.save() and new().same("tp1") and not e.settings["channel_sets"].get(str(CID)), "come tutti")
+    p = new()
+    p.choose("half", "smart")
+    p.choose("tps", "1")
+    p.save()
+    check([k for k in P.KEYS if not new().same(k)] == ["tps", "half"] and new(None).values()["tps"] == "all", "solo quello che scegli è suo")
+    e.rules.confirm({"sets": {}, "new": []})
+    check(not p.undo() and new().values()["half"] == "smart", "intanto è cambiato altro: annulla non tocca niente")
+    for k in ("half", "tps"):
+        p = new()
+        p.choose(k, P.SAME)
+        p.save()
+    check(all(new().same(k) for k in P.KEYS) and not e.settings["channel_sets"], "tutto come tutti", e.settings["channel_sets"])
+    e.settings.set_channel(CID, {"take_percent": 77})
+    p = new()
+    check(p.others() == [("take_percent", p.others()[0][1])] and "77" in p.others()[0][1], "le altre impostazioni sue si vedono", p.others())
+    p.drop("take_percent")
+    check(p.changed and p.save() and not e.settings["channel_sets"], "e si tolgono")
+
+    # una frase che vale per un canale solo
+    got = {}
+    e.buddy.on = lambda: True
+    rules._ask = lambda text, cid=None, name="": got["d"]
+    await fresh({"on": "price", "at": {"tp": 1}, "do": "breakeven"}, {"on": "price", "at": {"tp": 1}, "do": "breakeven", "cid": CID, "cname": "GTMoFx"})
+    half = {"on": "price", "at": {"tp": 1}, "do": "part", "percent": 50}
+    got["d"] = {"items": [half]}
+    x = await rules.plan("al tp1 chiudi metà")
+    check(any("ha già una regola sua" in n for n in x["notes"]), "per tutti: avvisa che Mo ha la sua", x)
+    got["d"] = {"items": [dict(half, **{"if": {"channel": "mo"}})]}
+    x = await rules.plan("per mo al tp1 chiudi metà")
+    check(x["data"]["new"][0].get("cid") == CID, "«per Mo» dal bot finisce nella sua cartella, se no non scatterebbe", x["data"])
+    got["d"] = {"items": [half, {"set": "fixed_lot", "value": 0.05}], "remove": [1, 2]}
+    x = await rules.plan("al tp1 chiudi metà e lotto 0,05", CID, "GTMoFx")
+    check(x["data"]["gone"] == [2] and x["data"]["skip"] == [1] and "non vale più" in " ".join(x["lines"]), "quella per tutti non si cancella da un canale", x)
+    check(rules.confirm(x["data"]).startswith("✅") and e.settings["fixed_lot"] != 0.05 and e.settings_for(CID)["fixed_lot"] == 0.05
+          and [(r["id"], r.get("cid"), r.get("not")) for r in rules.rows] == [(1, None, [str(CID)]), (2, CID, None)], "vale solo lì", rules.rows)
+    got["d"] = {"items": [{"set": "max_open_trades", "value": 5}]}
+    check("una sola per tutti" in (await rules.plan("massimo 5", CID, "GTMoFx"))["say"], "quelle uniche si cambiano per tutti")
+    got["d"] = {"items": [], "say": "boh"}
+    check("say" in await rules.plan("ciao", CID, "GTMoFx"), "non capisce: niente da confermare")
+    del e.buddy.on, rules._ask
+    R2 = R.Rules(e)
+    check([r.get("not") for r in R2.rows] == [[str(CID)], None], "riaprendo il programma resta")
     await fresh(tp_pick=[2, 4])
     check(new(None).values()["tps"] == P.MINE and "TP2, TP4" in new(None).own_way("tps"), "TP scelti a modo suo")
     p = new(None)

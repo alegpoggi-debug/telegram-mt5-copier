@@ -1016,7 +1016,7 @@ class Assistant:
         elif _has(t, r"foto|grafic"):
             msg = "Scrivimi «fammi vedere l'ultima operazione» o «grafico dell'oro»; poi «la precedente» per andare indietro."
         elif _has(t, r"lott|rischi|impostaz"):
-            msg = ("Le impostazioni si cambiano dall'app sul Mac: Impostazioni → Il mio piano → Tutte le impostazioni. "
+            msg = ("Le impostazioni si cambiano dall'app sul Mac: Impostazioni → Il mio piano → Altre impostazioni. "
                    "Qui posso dirti quelle attuali: scrivimi «che lotto uso?».")
         elif _has(t, r"canal"):
             msg = "I canali da copiare si scelgono nell'app: Impostazioni → Telegram. Qui posso dirti quali copio e come rendono."
@@ -1150,7 +1150,7 @@ class Assistant:
                          + " · chiusure " + ("✅" if general.get("notify_close", True) else "❌")
                          + " · riepilogo " + (f"alle {general.get('notify_summary_time', '22:00')} ✅"
                                               if general.get("notify_summary", True) else "❌"))
-        lines.append("\nSi cambiano dall'app sul Mac: Impostazioni → Il mio piano → Tutte le impostazioni. Le notifiche "
+        lines.append("\nSi cambiano dall'app sul Mac: Impostazioni → Il mio piano → Altre impostazioni. Le notifiche "
                      "anche da qui («riepilogo alle 21»).")
         await self.say("\n".join(lines))
 
@@ -1217,7 +1217,7 @@ class Assistant:
                      "alto ⚠️ (notizie, notte o mercato poco attivo: i segnali a mercato partono più in negativo)")
             lines.append(f"{name} ({html.escape(sym)}): spread <b>{pts} punti</b> ({num(ask - bid, 2 if gold else 5)}) — "
                          f"{judge}")
-        await self.say("💹 " + "\n".join(lines) + "\n<i>Spread massimo per entrare: Impostazioni → Il mio piano → Tutte le impostazioni → Entrata.</i>")
+        await self.say("💹 " + "\n".join(lines) + "\n<i>Spread massimo per entrare: Impostazioni → Il mio piano → Altre impostazioni → Entrata.</i>")
 
     async def do_market(self, _text):
         """Forex e oro: aperti da domenica 17:00 a venerdì 17:00 ora di New York; l'oro fa una pausa ogni giorno
@@ -1874,7 +1874,7 @@ class Assistant:
             return
         if any(r.startswith("[PROVA") for r in res):
             await self.say(head + "🧪 L'ho letto ma il programma è in <b>modalità prova</b>, quindi non apre ordini veri. "
-                           "Si cambia nell'app: Impostazioni → Il mio piano → Tutte le impostazioni → Modalità prova.")
+                           "Si cambia nell'app: Impostazioni → Il mio piano → Altre impostazioni → Modalità prova.")
             return
         reasons = [self._explain(r.replace("NON eseguito: ", "")) for r in res if r]
         await self.say(head + "⛔️ Non l'ho copiato perché:\n" + "\n".join("• " + r for r in reasons or
@@ -2008,7 +2008,7 @@ class Assistant:
          "«Compila» la prima volta), trascinalo su un grafico e accendi Algo Trading."),
         (r"notific|bot", "Impostazioni → Notifiche: crea un bot gratis con @BotFather, incolla il codice e premi "
                          "«Collega». Da qui puoi anche dirmi «non mandarmi il riepilogo» o «riepilogo alle 21»."),
-        (r"prova|demo|simulaz", "Impostazioni → Il mio piano → Tutte le impostazioni → «Modalità prova»: legge i segnali e scrive cosa farebbe, "
+        (r"prova|demo|simulaz", "Impostazioni → Il mio piano → Altre impostazioni → «Modalità prova»: legge i segnali e scrive cosa farebbe, "
                                 "senza aprire ordini veri."),
     ]
 

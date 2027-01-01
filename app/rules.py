@@ -19,7 +19,7 @@ from .channels import is_hustle, who
 from .config import DATA_DIR
 from .moves import DO, Moves, action, do_text, moment, when_text
 from .notifier import money, num
-from .settings import SCHEMA, TOGETHER, one_breakeven
+from .settings import CHANNEL_OWN, for_channel, own_sets, SCHEMA, TOGETHER, one_breakeven
 
 log = logging.getLogger(__name__)
 FILE = DATA_DIR / "regole_capo.json"
@@ -399,6 +399,8 @@ class Rules:
         """Vale per questo canale? Quelle della sua cartella solo lì, e lì prendono il posto di quelle per tutti che parlano della stessa cosa."""
         if r.get("cid") is not None:
             return str(r["cid"]) == str(cid)
+        if cid is not None and str(cid) in (r.get("not") or []):        # per tutti, tranne questo canale: l'ha scelto nel piano
+            return False
         return cid is None or not any(x.get("cid") is not None and str(x["cid"]) == str(cid) and self.slot(x) == self.slot(r)
                                       for x in self.active(r["on"]))
 
@@ -687,19 +689,24 @@ class Rules:
         pt = self.eng._point(sym) if sym else 0
         return round(1 / pt) if pt else 100
 
-    def _ask(self, text: str) -> dict | None:
+    def _ask(self, text: str, cid=None, name: str = "") -> dict | None:
         """Bloccante. Claude si apre solo per questa domanda e poi si chiude."""
         b, s = self.eng.buddy, self.eng.settings.get()
+        rules = self.rows
+        if cid is not None:
+            s = for_channel(s, cid)
+            rules = [r for r in rules if r["on"] != "set" and self.here(r, cid)]
         rows = []
         for k, (_k, lab, kind, opts, _h) in SETS.items():
-            if k in QUIET:
+            if k in QUIET or cid is not None and k not in CHANNEL_OWN:
                 continue
             rows.append(f"- {k}: {lab}. {allowed(kind, opts)}. Now: {json.dumps(s.get(k), ensure_ascii=False)}")
-        mine = "\n".join(f"{r['id']}: {self.text(r)}{'' if self.is_on(r) else ' (switched off)'}" for r in self.rows) or "none"
+        mine = "\n".join(f"{r['id']}: {self.text(r)}{'' if self.is_on(r) else ' (switched off)'}" for r in rules) or "none"
         old = "\n".join(f"{w}: {t}" for at, w, t in self.turns if time.time() - at < 600) or "none"
+        only = "" if cid is None else f"THIS IS ONLY ABOUT THE CHANNEL {name!r}: the program already applies it only there, so never add the condition \"channel\".\n\n"
         ses = b.make(b._exe[0], b.model, SYSTEM.replace("{PTS}", str(self._points())))
         try:
-            raw = ses.ask(b._scrub(f"SETTINGS:\n{chr(10).join(rows)}\n\nHIS RULES:\n{mine}\n\nCONVERSATION:\n{old}\n\nHE WRITES:\n{text}"), TIMEOUT)
+            raw = ses.ask(b._scrub(f"SETTINGS:\n{chr(10).join(rows)}\n\nHIS RULES:\n{mine}\n\nCONVERSATION:\n{old}\n\n{only}HE WRITES:\n{text}"), TIMEOUT)
             m = re.search(r"\{.*\}", raw or "", re.S)
             d = json.loads(m.group(0), strict=False) if m else None
             return d if isinstance(d, dict) else None
@@ -718,13 +725,14 @@ class Rules:
         await a.ask("rule", None, "Capo, ho capito così:\n" + "\n".join(p["lines"]) + "".join(f"\nℹ️ {x}" for x in p["notes"]) + "\nConfermi?",
                     data=p["data"])
 
-    async def plan(self, text: str) -> dict:
-        """Cosa ha capito di una frase: {"say"} se deve chiedere o spiegare qualcosa, altrimenti {"lines", "notes", "data"} da confermare."""
+    async def plan(self, text: str, cid=None, name: str = "") -> dict:
+        """Cosa ha capito di una frase: {"say"} se deve chiedere o spiegare qualcosa, altrimenti {"lines", "notes", "data"} da confermare.
+        Con cid vale solo per quel canale (4.07)."""
         b = self.eng.buddy
         text = " ".join(text.split())[:4000]          # anche una strategia intera, raccontata a voce
         if not b.on():
             return {"say": "Capo, per capire le regole a parole mi serve Claude, e adesso non è collegato. Riprova tra poco."}
-        d = await asyncio.to_thread(self._ask, text)
+        d = await asyncio.to_thread(self._ask, text, cid, name)
         if d is None:
             return {"say": "Capo, Claude non mi ha risposto: riscrivimela tra un attimo. Non ho cambiato niente."}
         self.turns.append((time.time(), "owner", text))
@@ -737,13 +745,21 @@ class Rules:
                 if v is None:
                     why = f"quel valore per «{label(k)}» non va bene" if k in SETS else "questa impostazione da qui non la posso toccare"
                     break
+                if cid is not None and k not in CHANNEL_OWN:
+                    say = f"«{label(k)}» è una sola per tutti i canali: riscrivilo scegliendo «Tutti i canali»."
+                    self.turns.append((time.time(), "you", say))
+                    return {"say": say}
                 sets[k] = v
             else:
                 r, why = make(it)
                 if r is None:
                     break
-                new.append(dict(r, said=text[:200]))
+                new.append(self._folder(dict(r, said=text[:200]), cid, name))
         gone = [r for r in self.rows if r["id"] in (d.get("remove") if isinstance(d.get("remove"), list) else [])]
+        skip = []                                      # quelle per tutti non si tolgono da un canale: lì smettono di valere, per gli altri restano
+        if cid is not None:
+            skip = [r for r in gone if r.get("cid") is None and r["on"] != "set"]
+            gone = [r for r in gone if str(r.get("cid")) == str(cid)]
         if not why and len(self.rows) - len(gone) + len(new) > MOST:
             why = f"hai già {MOST} regole: togline una prima"
         if why:
@@ -751,7 +767,7 @@ class Rules:
             self.turns.append((time.time(), "you", say))
             return {"say": say}
         live = self.eng.settings.get()
-        now = dict(live)                               # come sarebbero tolte quelle che vuole togliere
+        now = dict(live) if cid is None else for_channel(live, cid)       # come sarebbero tolte quelle che vuole togliere
         for r in gone:
             if r["on"] == "set" and self.is_on(r):
                 now.update(r["was"])
@@ -763,25 +779,46 @@ class Rules:
         after = dict(now, **sets)
         one_breakeven(after, sets)                     # un pareggio solo per volta: se ne accende uno, l'altro si spegne
         diff = {k: v for k, v in after.items() if v != now.get(k)}
-        if not diff and not new and not gone:
+        if not diff and not new and not gone and not skip:
             say = d.get("say") if isinstance(d.get("say"), str) and d["say"].strip() else ""
             say = b.polite(say or ("è già così, non devo cambiare niente." if sets else "non ho capito bene: me lo ridici con un esempio?"), 700)
             self.turns.append((time.time(), "you", say))
             return {"say": say}
         lines += [f"❌ Tolgo: {html.escape(self.text(r), False)}" + (f" (torna {html.escape(self.base(r), False)})" if r["on"] == "set" and self.is_on(r) else "")
                   for r in gone]
+        lines += [f"❌ Per {html.escape(name, False)} non vale più: {html.escape(self.text(r), False)}" for r in skip]
         lines += [f"⚙️ {html.escape(label(k), False)}: {shown(k, now.get(k))} → <b>{shown(k, v)}</b>" for k, v in diff.items()]
         lines += [f"📏 <b>{html.escape(self.text(r), False)}</b>" for r in new]
         self.turns.append((time.time(), "you", "asked to confirm: " + re.sub(r"<[^>]+>", "", "; ".join(lines))))
         notes = await self._notes(new, after)
-        for cid, own in live["channel_sets"].items():             # quel canale ha la sua: questa non lo tocca
-            ch, mine = (getattr(self.eng, "channels", None) or {}).get(int(cid)), [k for k in diff if k in own and k not in QUIET]
+        for c, own in live["channel_sets"].items() if cid is None else ():             # quel canale ha la sua: questa non lo tocca
+            ch, mine = (getattr(self.eng, "channels", None) or {}).get(int(c)), [k for k in diff if k in own and k not in QUIET]
             if ch and mine:
                 notes.append(f"{html.escape(ch, False)} ha la sua cartella: lì «{html.escape(label(mine[0]), False)}» resta {shown(mine[0], own[mine[0]])}.")
+        for r in new if cid is None else ():                       # lo stesso per le regole: in quel canale vince la sua
+            for c, ch in (getattr(self.eng, "channels", None) or {}).items():
+                if r.get("cid") is None and r["if"].get("channel", "mo" if not is_hustle(ch) else "achustle") == ("achustle" if is_hustle(ch) else "mo") \
+                        and any(str(x.get("cid")) == str(c) and self.slot(x) == self.slot(r) for x in self.active(r["on"])):
+                    notes.append(f"{html.escape(ch, False)} ha già una regola sua per lo stesso momento: lì resta valida quella.")
         if isinstance(d.get("say"), str) and d["say"].strip():       # quello che non può fare, o un dubbio: non resta nascosto
             notes.append(html.escape(b.polite(d["say"].strip(), 400), False))
-        return {"lines": lines, "notes": notes,
+        if cid is not None:
+            mine = (live.get("channel_sets") or {}).get(str(cid)) or {}
+            return {"lines": lines, "notes": list(dict.fromkeys(notes)), "data": {
+                "cid": cid, "name": name, "sets": diff, "own": own_sets(live, mine, diff) if diff else mine, "live": live, "said": text[:200], "new": new,
+                "gone": [r["id"] for r in gone], "skip": [r["id"] for r in skip]}}
+        return {"lines": lines, "notes": list(dict.fromkeys(notes)),
                 "data": {"sets": diff, "was": {k: live.get(k) for k in diff}, "said": text[:200], "new": new, "gone": [r["id"] for r in gone]}}
+
+    def _folder(self, r: dict, cid, name: str) -> dict:
+        """Di chi è una regola nuova. «Per Mo…» scritto al bot va nella sua cartella, se lì ce n'è già una per lo stesso momento: se no non scatterebbe."""
+        if cid is None and r["if"].get("channel"):
+            mine = [(c, n) for c, n in (getattr(self.eng, "channels", None) or {}).items() if is_hustle(n) == (r["if"]["channel"] == "achustle")]
+            if len(mine) == 1 and any(str(x.get("cid")) == str(mine[0][0]) and self.slot(x) == self.slot(r) for x in self.active(r["on"])):
+                cid, name = mine[0]
+        if cid is None:
+            return r
+        return dict(r, cid=int(cid), cname=name, **{"if": {k: v for k, v in r["if"].items() if k != "channel"}})
 
     async def _notes(self, new: list[dict], s: dict) -> list[str]:
         out = []
@@ -810,6 +847,8 @@ class Rules:
         """Il capo ha detto sì. Ritorna cosa scrivergli."""
         eng = self.eng
         sets = data.get("sets") or {}
+        if data.get("cid") is not None:
+            return self._confirm_here(data)
         if any(eng.settings[k] != v for k, v in (data.get("was") or {}).items()):
             return "⚠️ Nel frattempo le impostazioni sono cambiate: ridimmelo, così non rovino niente."
         gone = [r for r in self.rows if r["id"] in (data.get("gone") or [])]
@@ -830,7 +869,26 @@ class Rules:
         self.turns.clear()
         n = len(data.get("new") or [])
         return "✅ Fatto capo, " + ("vale da subito." if sets or n else "tolta.") + (
-            "\n<i>La accendi e la spegni in Impostazioni → Il mio piano → Regole a parole mie.</i>" if sets or n else "")
+            "\n<i>La accendi e la spegni in Impostazioni → Il mio piano.</i>" if sets or n else "")
+
+    def _confirm_here(self, data: dict) -> str:
+        """Il sì a una frase che vale per un canale solo."""
+        eng, cid, now = self.eng, data["cid"], self.eng.settings.get()
+        if any(now[k] != data["live"].get(k) for k in (*SETS, "channel_sets")):
+            return "⚠️ Nel frattempo le impostazioni sono cambiate: ridimmelo, così non rovino niente."
+        if data["sets"]:
+            eng.settings.set_channel(cid, data["own"])
+        self.rows = [r for r in self.rows if r["id"] not in data["gone"]]
+        for r in self.rows:
+            if r["id"] in data["skip"]:
+                r["not"] = sorted({*(r.get("not") or []), str(cid)})
+        for r in data["new"]:
+            self.rows.append(dict(r, id=self._next(), active=True, t=time.time()))
+            eng.ui.on_log(f"Regola nuova: {self.text(r)}", "info")
+        self.save()
+        self.turns.clear()
+        eng.ui.on_status(eng.status_snapshot())
+        return "✅ Fatto capo, vale da subito."
 
     def switch(self, i: int, on: bool) -> bool:
         r = next((x for x in self.rows if x["id"] == i), None)

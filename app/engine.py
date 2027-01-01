@@ -210,7 +210,7 @@ class Engine:
                            "Trading → Modalità).", "warn")
         if self.settings.merged_from:
             self.ui.on_log(f"Le impostazioni che avevi messo solo per «{self.settings.merged_from}» adesso sono quelle "
-                           "generali (Impostazioni → Il mio piano → Tutte le impostazioni): il programma si comporta come prima.", "ok")
+                           "generali (Impostazioni → Il mio piano → Altre impostazioni): il programma si comporta come prima.", "ok")
         if self.settings["iphone"]:
             await asyncio.to_thread(self.iphone.start)
         self._tasks = {asyncio.create_task(c) for c in (self._state_loop(), self._claude_loop(), self.assistant.run())}

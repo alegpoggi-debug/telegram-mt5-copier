@@ -208,7 +208,7 @@ async def main():
     check(isinstance(res, dict), "com'è finito ogni trade", res)
     check(json.loads((await c.get("/api/mo?day=2001-01-01&all=1"))[1])["day"] == d1["day"], "un giorno che non c'è: l'ultimo")
 
-    # le regole si scrivono sul Mac (Impostazioni → Il mio piano → Regole a parole mie) o in chat, non in una pagina dell'app
+    # le regole si scrivono sul Mac (Impostazioni → Il mio piano) o in chat, non in una pagina dell'app
     check((await c.get("/api/rules"))[0].status == 404 and not (await c.post("/api/rule", {"text": "x"}))[1].get("ok"), "niente pagina Regole sul telefono")
     q = ph.feed.seq
     await c.post("/api/say", {"text": "da ora in poi se mo scrive high risk metti metà lotto"})
